@@ -29,6 +29,7 @@ jobs:
       - name: Refresh the syllabus
         env:
           SYNC_MESSAGE_FILE: ${{ runner.temp }}/syllabus-message.txt
+          SYNC_NOTIFY_FILE: ${{ runner.temp }}/syllabus-notify.json
         run: |
           node scripts/sync-syllabus.mjs | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -47,3 +48,18 @@ jobs:
           git commit -F "$SYNC_MESSAGE_FILE"
           git pull --rebase --quiet origin main
           git push origin HEAD:main
+
+      # WhatsApp message about the new lessons, through the admin alert gateway
+      # (same MONITOR_SECRET as the jobs sync). A failure here doesn't undo the update.
+      - name: Send the new-lessons message
+        env:
+          MONITOR_SECRET: ${{ secrets.MONITOR_SECRET }}
+          SYNC_NOTIFY_FILE: ${{ runner.temp }}/syllabus-notify.json
+        run: |
+          if [ ! -s "$SYNC_NOTIFY_FILE" ]; then echo "No new lessons, no message."; exit 0; fi
+          curl -fsS --max-time 60 -X POST \
+            -H "Authorization: Bearer $MONITOR_SECRET" \
+            -H "Content-Type: application/json" \
+            --data-binary @"$SYNC_NOTIFY_FILE" \
+            https://admin.vishalpanwar.in/api/admin/notify \
+            || echo "::warning::Couldn't send the new-lessons message"

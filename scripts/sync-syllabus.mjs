@@ -109,3 +109,25 @@ if (process.env.SYNC_MESSAGE_FILE) {
   const title = added.length ? `learn: ${added.length} new lesson${added.length === 1 ? "" : "s"} from FAANGPlus` : "learn: syllabus changes from FAANGPlus";
   await writeFile(process.env.SYNC_MESSAGE_FILE, `${title}\n\n${lines.slice(0, 80).join("\n")}\n`);
 }
+
+// The WhatsApp message (via the admin alert gateway, api/admin/_routes/notify.js),
+// only when there are new lessons: one line per topic, with its new lessons.
+if (process.env.SYNC_NOTIFY_FILE && added.length) {
+  const topics = new Map();
+  for (const l of added) {
+    const key = `${l.course} · ${l.topic}`;
+    topics.set(key, [...(topics.get(key) || []), l]);
+  }
+  const minutes = added.reduce((sum, l) => sum + (l.m || 0), 0);
+  const body = [...topics].slice(0, 15).map(([topic, ls]) => `${topic}: ${ls.map((l) => l.t).join(", ")}`);
+  if (topics.size > 15) body.push(`…and ${topics.size - 15} more topics`);
+  body.push(`${added.length} lesson${added.length === 1 ? "" : "s"}, about ${minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`} of reading.${removed.length ? ` ${removed.length} removed.` : ""}`);
+  await writeFile(process.env.SYNC_NOTIFY_FILE, JSON.stringify({
+    source: "learn",
+    kind: "info",
+    icon: "📚",
+    title: `${added.length} new lesson${added.length === 1 ? "" : "s"} on your study checklist`,
+    lines: body,
+    url: "https://learn.vishalpanwar.in",
+  }));
+}
