@@ -140,6 +140,11 @@ if (laptop && laptop.online) {
   // Job health: a scheduled job that failed, or (hermes) missed its run. One
   // message when it starts and when it's fixed, repeated daily at most.
   const nice = (n) => String(n).replace(/[_@]/g, ' ').replace(/\s+/g, ' ').trim()
+  // A job's alerts go to the same WhatsApp group as its reports: the gateway
+  // routes source monitor:<area> (e.g. monitor:social → SocialMedia). Hermes jobs
+  // carry their area in deliver (vpalerts:social); Media-man timers are social.
+  const jobArea = (j) => (String(j.deliver || '').match(/^vpalerts:([a-z0-9_-]+)/) || [])[1]
+    || (/media-man/.test(`${j.id} ${j.name}`) ? 'social' : '')
   const JOB_REALERT = 24 * 3600e3
   const awakeLongEnough = (laptop.uptimeSec || 0) > 3600 // a just-woken laptop catches up on its own
   const overdue = (laptop.jobs || []).filter((j) => j.enabled && j.kind === 'hermes' && j.nextRun && now - j.nextRun > 30 * 60e3)
@@ -148,12 +153,12 @@ if (laptop && laptop.online) {
     problems.push({ key: 'job:hermes-scheduler', severity: 'critical', realert: JOB_REALERT, text: `Hermes stopped running jobs (${overdue.length} overdue)`, back: 'Hermes is running jobs again',
       head: 'Hermes stopped running jobs', sub: `${overdue.length} jobs overdue, e.g. ${overdue.slice(0, 3).map((j) => nice(j.name)).join(', ')}`, backHead: 'Hermes is running jobs again', backSub: '' })
   } else if (awakeLongEnough) {
-    for (const j of overdue) problems.push({ key: `job:${j.id}:late`, severity: 'critical', realert: JOB_REALERT, text: `${nice(j.name)} missed its run`, back: `${nice(j.name)} ran again`,
+    for (const j of overdue) problems.push({ key: `job:${j.id}:late`, area: jobArea(j), severity: 'critical', realert: JOB_REALERT, text: `${nice(j.name)} missed its run`, back: `${nice(j.name)} ran again`,
       head: `${nice(j.name)} missed its run`, sub: `Was due at ${istTime(j.nextRun)} IST`, backHead: `${nice(j.name)} ran again`, backSub: '' })
   }
   for (const j of laptop.jobs || []) {
     if (!j.enabled || j.ok) continue
-    problems.push({ key: `job:${j.id}`, severity: 'critical', realert: JOB_REALERT, text: `${nice(j.name)} failed: ${j.error || j.status}`, back: `${nice(j.name)} is working again`,
+    problems.push({ key: `job:${j.id}`, area: jobArea(j), severity: 'critical', realert: JOB_REALERT, text: `${nice(j.name)} failed: ${j.error || j.status}`, back: `${nice(j.name)} is working again`,
       head: /^Report not delivered/.test(j.error || '') ? `${nice(j.name)}: report not delivered` : `${nice(j.name)} failed`,
       sub: [String(j.error || j.status).replace(/^Report not delivered: /, ''), j.lastRun ? `Last run ${istTime(j.lastRun)} IST` : ''].filter(Boolean).join(' · '), backHead: `${nice(j.name)} is working again`, backSub: '' })
   }
@@ -189,14 +194,14 @@ for (const p of problems) {
   }
   if (!prev) {
     delete state.pending[p.key]
-    state.open[p.key] = { since: now, alertedAt: now, severity: p.severity, text: p.text, back: p.back, backHead: p.backHead, backSub: p.backSub }
-    if (p.severity === 'critical') messages.push({ kind: 'critical', title: p.head || p.text, text: [p.head ? p.sub : '', `Since ${istTime(now)} IST`].filter(Boolean).join('\n') })
+    state.open[p.key] = { since: now, alertedAt: now, area: p.area, severity: p.severity, text: p.text, back: p.back, backHead: p.backHead, backSub: p.backSub }
+    if (p.severity === 'critical') messages.push({ area: p.area, kind: 'critical', title: p.head || p.text, text: [p.head ? p.sub : '', `Since ${istTime(now)} IST`].filter(Boolean).join('\n') })
   } else {
     prev.text = p.text
     Object.assign(prev, { backHead: p.backHead, backSub: p.backSub })
     if (p.severity === 'critical' && now - prev.alertedAt > (p.realert || REALERT_MS)) {
       prev.alertedAt = now
-      messages.push({ kind: 'critical', title: p.head ? p.head.replace(/ is /, ' is still ') : `Still: ${p.text}`, text: [p.head ? p.sub : '', `Down for ${dur(now - prev.since)} (since ${istTime(prev.since)} IST)`].filter(Boolean).join('\n') })
+      messages.push({ area: p.area, kind: 'critical', title: p.head ? p.head.replace(/ is /, ' is still ') : `Still: ${p.text}`, text: [p.head ? p.sub : '', `Down for ${dur(now - prev.since)} (since ${istTime(prev.since)} IST)`].filter(Boolean).join('\n') })
     }
   }
 }
@@ -204,7 +209,7 @@ for (const [key, prev] of Object.entries(state.open)) {
   if (current.has(key)) continue
   delete state.open[key]
   if (prev.severity === 'critical') {
-    messages.push({ kind: 'resolved', title: prev.backHead || prev.back || `${key} resolved`, text: [prev.backHead ? prev.backSub : '', `Was down for ${dur(now - prev.since)}`].filter(Boolean).join('\n') })
+    messages.push({ area: prev.area, kind: 'resolved', title: prev.backHead || prev.back || `${key} resolved`, text: [prev.backHead ? prev.backSub : '', `Was down for ${dur(now - prev.since)}`].filter(Boolean).join('\n') })
   }
 }
 
@@ -270,7 +275,7 @@ for (const m of outgoing) {
   const r = await fetch(`${API}/notify`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${process.env.MONITOR_SECRET}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ source: 'monitor', kind: m.kind, title: m.title, message: `${m.text}${late}`, url: 'https://admin.vishalpanwar.in/#/alerts' }),
+    body: JSON.stringify({ source: m.area ? `monitor:${m.area}` : 'monitor', kind: m.kind, title: m.title, message: `${m.text}${late}`, url: 'https://admin.vishalpanwar.in/#/alerts' }),
     signal: AbortSignal.timeout(20000),
   }).catch((e) => ({ ok: false, status: e.message }))
   if (!r.ok) { console.error('queueing message failed, retrying next run:', r.status); unsent.push(m); process.exitCode = 1 }
