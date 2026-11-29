@@ -89,7 +89,12 @@ const sourceMatches = (rule, source) => !rule.source || rule.source === '*'
 
 async function routeFor(source, kind) {
   const r = await routes();
-  const rule = (r.rules || []).find((x) => x && CHAT_RE.test(x.chatId || '') && sourceMatches(x, source) && (!x.kind || x.kind === kind));
+  const find = (src) => (r.rules || []).find((x) => x && CHAT_RE.test(x.chatId || '') && sourceMatches(x, src) && (!x.kind || x.kind === kind));
+  // The monitor's alert about a job (monitor:<area>) goes where that job's own
+  // reports go (hermes:<area>) unless a rule says otherwise, so one job's news
+  // doesn't land in two groups.
+  const area = (source.match(/^monitor:([a-z0-9_-]+)$/) || [])[1];
+  const rule = find(source) || (area ? find(`hermes:${area}`) : null);
   return rule?.chatId || (CHAT_RE.test(r.defaultChat || '') ? r.defaultChat : FALLBACK_CHAT);
 }
 

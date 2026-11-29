@@ -33,6 +33,16 @@ const REALERT_MS = 6 * 3600e3
 const DIGEST_HOUR_UTC = 3 // ~9am IST
 const PLATFORM = ['amazonaws.com', 'vercel.app', 'web.app', 'firebaseapp.com', 'netlify.app', 'github.io', 'pages.dev', 'onrender.com', 'run.app']
 const TWO_PART = ['co.in', 'net.in', 'org.in', 'co.uk', 'com.au']
+// A job's area from its id/name, for jobs whose deliver doesn't say (deliver:
+// local, Media-man timers). Matches the groups their reports go to.
+const areaByName = (n) => {
+  n = String(n).toLowerCase()
+  if (/media-man|social|sanero|tabletap|\bx_|^x_|ig_token|instagram|linkedin_post|bait/.test(n)) return 'social'
+  if (/auto_apply|naukri|jobs_board|foundit|indeed|wellfound|instahyre|job_hunt/.test(n)) return 'job-hunt'
+  if (/daily_work|stackyy|report_daily/.test(n)) return 'work'
+  if (/inbox/.test(n)) return 'inbox'
+  return ''
+}
 
 const now = Date.now()
 const state = existsSync(STATE_FILE) ? JSON.parse(readFileSync(STATE_FILE, 'utf8')) : {}
@@ -141,11 +151,12 @@ if (laptop && laptop.online) {
   // Job health: a scheduled job that failed, or (hermes) missed its run. One
   // message when it starts and when it's fixed, repeated daily at most.
   const nice = (n) => String(n).replace(/[_@]/g, ' ').replace(/\s+/g, ' ').trim()
+  // Jobs that deliver nowhere (deliver: local) still belong to an area.
   // A job's alerts go to the same WhatsApp group as its reports: the gateway
   // routes source monitor:<area> (e.g. monitor:social → SocialMedia). Hermes jobs
   // carry their area in deliver (vpalerts:social); Media-man timers are social.
   const jobArea = (j) => (String(j.deliver || '').match(/^vpalerts:([a-z0-9_-]+)/) || [])[1]
-    || (/media-man/.test(`${j.id} ${j.name}`) ? 'social' : '')
+    || areaByName(`${j.id} ${j.name}`)
   const JOB_REALERT = 24 * 3600e3
   const awakeLongEnough = (laptop.uptimeSec || 0) > 3600 // a just-woken laptop catches up on its own
   const overdue = (laptop.jobs || []).filter((j) => j.enabled && j.kind === 'hermes' && j.nextRun && now - j.nextRun > 30 * 60e3)
@@ -210,7 +221,7 @@ for (const [key, prev] of Object.entries(state.open)) {
   if (current.has(key)) continue
   delete state.open[key]
   if (prev.severity === 'critical') {
-    messages.push({ area: prev.area, kind: 'resolved', title: prev.backHead || prev.back || `${key} resolved`, text: [prev.backHead ? prev.backSub : '', `Was down for ${dur(now - prev.since)}`].filter(Boolean).join('\n') })
+    messages.push({ area: prev.area || (key.startsWith('job:') ? areaByName(key) : ''), kind: 'resolved', title: prev.backHead || prev.back || `${key} resolved`, text: [prev.backHead ? prev.backSub : '', `Was down for ${dur(now - prev.since)}`].filter(Boolean).join('\n') })
   }
 }
 
