@@ -1,0 +1,49 @@
+name: Sync study syllabus
+
+# Every Monday at 8:00 IST: refresh the HLD/LLD lessons on learn.vishalpanwar.in
+# from FAANGPlus (scripts/sync-syllabus.mjs). Commits public/sdc/index.html
+# only when lessons changed; Vercel deploys the push.
+on:
+  schedule:
+    - cron: '30 2 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: syllabus
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Refresh the syllabus
+        env:
+          SYNC_MESSAGE_FILE: ${{ runner.temp }}/syllabus-message.txt
+        run: |
+          node scripts/sync-syllabus.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit and push if lessons changed
+        env:
+          SYNC_MESSAGE_FILE: ${{ runner.temp }}/syllabus-message.txt
+        run: |
+          if git diff --quiet -- public/sdc/index.html; then
+            echo "No new lessons this week." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Committed as the site owner, so Vercel deploys it like any other push.
+          git config user.name "Vishal Panwar"
+          git config user.email "vishalpanwar416@gmail.com"
+          git add public/sdc/index.html
+          git commit -F "$SYNC_MESSAGE_FILE"
+          git pull --rebase --quiet origin main
+          git push origin HEAD:main
