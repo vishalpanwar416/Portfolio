@@ -219,7 +219,7 @@ export function Reminders({ laptop }) {
       <Section key={r.name} title={`Reminders · ${r.name}`}
         action={<span className="text-xs text-zinc-500">{r.enabled ? `${taken} of ${sent.length} confirmed` : 'paused'}</span>}>
         <p className="mb-3 text-xs text-zinc-500">
-          WhatsApp reminders to +{r.to.replace(/^91/, '91 ')}. Each asks for a “done” reply. Until she replies, she gets a nudge every 15 minutes for up to 2 hours; one “done” confirms every open dose, and “nahi” or “baad me” keeps the nudges going. Summary to Admin Updates at 11:45 pm.
+          WhatsApp reminders to +{r.to.replace(/^91/, '91 ')}. Each asks for a “done” reply. Until she replies, she gets a nudge every 15 minutes (morning doses until 9 pm, night doses until 12:30 am); one “done” confirms every open dose, and “nahi” or “baad me” keeps the nudges going. Summary to Admin Updates at 11:45 pm.
           {!r.enabled && ' The timer is off, so nothing is being sent.'}
           {laptop?.at ? ` Updated ${timeAgo(Date.parse(laptop.at))}.` : ''}
         </p>
