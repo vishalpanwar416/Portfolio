@@ -6,7 +6,8 @@ const { requireOwner } = require('../_auth');
 const MAX_HOSTS = 40;
 const TIMEOUT_MS = 8000;
 // Public DNS names only — no IPs, localhost or internal names.
-const HOST_RE = /^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})*\.[a-z]{2,63}$/i;
+// A host may carry the path to check, e.g. an API's api.example.com/health.
+const HOST_RE = /^(?=.{1,253}(?:\/|$))(?!-)[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})*\.[a-z]{2,63}(?:\/[a-z0-9._~\/-]{0,100})?$/i;
 
 function certExpiry(host) {
   return new Promise((resolve) => {
@@ -25,7 +26,7 @@ async function checkHost(host) {
   let status = null;
   let error = null;
   try {
-    const r = await fetch(`https://${host}/`, {
+    const r = await fetch(`https://${host.includes('/') ? host : `${host}/`}`, {
       redirect: 'follow',
       signal: AbortSignal.timeout(TIMEOUT_MS),
       headers: { 'User-Agent': 'vishalpanwar-admin-uptime/1.0' },
@@ -36,7 +37,7 @@ async function checkHost(host) {
     error = e.name === 'TimeoutError' ? 'timeout' : String(e.cause?.code || e.message || e);
   }
   const ms = Date.now() - started;
-  const certValidTo = await certExpiry(host);
+  const certValidTo = await certExpiry(host.split('/')[0]);
   return { host, up: status !== null && status < 500, status, ms, error, certValidTo, checkedAt: new Date().toISOString() };
 }
 

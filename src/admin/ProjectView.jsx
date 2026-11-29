@@ -211,7 +211,7 @@ function EditDetails({ p, save, onClose, go }) {
   const submit = async () => {
     await save({
       name: f.name.trim() || p.name, category: f.category, summary: f.summary.trim(), alerts: f.alerts, hidden: f.hidden, logo: f.logo.trim(), stack: list(f.stack),
-      domains: list(f.domains).map((d) => d.toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '')),
+      domains: list(f.domains).map((d) => d.toLowerCase().replace(/^https?:\/\//, '').replace(/[?#].*$/, '').replace(/\/$/, '')), // a path (api.example.com/health) is checked instead of /
       repos: list(f.repos).map((r) => r.replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '')),
       vercel: list(f.vercel), firebase: list(f.firebase), stacky: list(f.stacky), cloud: list(f.cloud),
       apps: list(f.apps), payments: list(f.payments), supabase: list(f.supabase), services: list(f.services),
@@ -255,7 +255,7 @@ function EditDetails({ p, save, onClose, go }) {
         </label>
         <label className="sm:col-span-2"><span className={label}>Summary</span><Input value={f.summary} onChange={set('summary')} className="w-full" /></label>
         <label className="sm:col-span-2"><span className={label}>Stack (comma separated)</span><Input value={f.stack} onChange={set('stack')} className="w-full" /></label>
-        <label><span className={label}>Domains (one per line)</span><Textarea rows={4} value={f.domains} onChange={set('domains')} /></label>
+        <label><span className={label}>Domains (one per line; add a path like /health for an API)</span><Textarea rows={4} value={f.domains} onChange={set('domains')} /></label>
         <label><span className={label}>GitHub repos (owner/name)</span><Textarea rows={4} value={f.repos} onChange={set('repos')} /></label>
         <label><span className={label}>Vercel project names</span><Textarea rows={4} value={f.vercel} onChange={set('vercel')} /></label>
         <label><span className={label}>Firebase project IDs</span><Textarea rows={4} value={f.firebase} onChange={set('firebase')} /></label>

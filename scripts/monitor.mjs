@@ -31,7 +31,7 @@ const STATE_FILE = process.env.MONITOR_STATE || '.monitor-state.json'
 const TIMEOUT_MS = 10000
 const REALERT_MS = 6 * 3600e3
 const DIGEST_HOUR_UTC = 3 // ~9am IST
-const PLATFORM = ['vercel.app', 'web.app', 'firebaseapp.com', 'netlify.app', 'github.io', 'pages.dev', 'onrender.com', 'run.app']
+const PLATFORM = ['amazonaws.com', 'vercel.app', 'web.app', 'firebaseapp.com', 'netlify.app', 'github.io', 'pages.dev', 'onrender.com', 'run.app']
 const TWO_PART = ['co.in', 'net.in', 'org.in', 'co.uk', 'com.au']
 
 const now = Date.now()
@@ -90,7 +90,8 @@ function certExpiry(host) {
 
 async function probe(host) {
   try {
-    const r = await fetch(`https://${host}/`, { redirect: 'follow', signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'User-Agent': 'vp-control-monitor/2.0' } })
+    // A host may carry the path to check (an API's /health): "<host>/<path>".
+    const r = await fetch(`https://${host.includes('/') ? host : `${host}/`}`, { redirect: 'follow', signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'User-Agent': 'vp-control-monitor/2.0' } })
     await r.arrayBuffer().catch(() => {})
     return { up: r.status < 500, detail: `HTTP ${r.status}` }
   } catch (e) {
@@ -101,7 +102,7 @@ async function probe(host) {
 async function check(h) {
   let res = await probe(h.host)
   if (!res.up) { await new Promise((r) => setTimeout(r, 5000)); res = await probe(h.host) } // one retry against blips
-  return { ...h, ...res, cert: await certExpiry(h.host) }
+  return { ...h, ...res, cert: await certExpiry(h.host.split('/')[0]) }
 }
 
 // Current problems as { key, severity, text }.
@@ -225,7 +226,7 @@ if (digestDue) {
     const p = h.split('.')
     return TWO_PART.includes(p.slice(-2).join('.')) ? p.slice(-3).join('.') : p.slice(-2).join('.')
   }
-  for (const d of [...new Set(hosts.map((h) => apex(h.host)).filter(Boolean))]) {
+  for (const d of [...new Set(hosts.map((h) => apex(h.host.split('/')[0])).filter(Boolean))]) {
     try {
       const r = await fetch(`https://rdap.org/domain/${d}`, { redirect: 'follow', signal: AbortSignal.timeout(TIMEOUT_MS) })
       if (!r.ok) continue

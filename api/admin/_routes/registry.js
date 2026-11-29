@@ -43,7 +43,8 @@ async function seed(list, res) {
   return res.status(200).json({ imported: writes.map((w) => w.id), removed });
 }
 
-const HOST_RE = /^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})*\.[a-z]{2,63}$/i;
+// A host, optionally with the path to check (api.example.com/health).
+const HOST_RE = /^(?=.{1,253}(?:\/|$))(?!-)[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})*\.[a-z]{2,63}(?:\/[a-z0-9._~\/-]{0,100})?$/i;
 
 async function patch(body, res) {
   const slug = String(body.slug || '');

@@ -68,7 +68,7 @@ module.exports = async (req, res) => {
       .map(([, d]) => ({ name: d.name || d.email || d.phone || 'lead', site: d.site || d.project || '', due: d.followUp }));
     out.vitalsHosts = [...new Set(active
       .filter((p) => p.status === 'live')
-      .flatMap((p) => (p.domains || []).filter((h) => !h.startsWith('www.') && !NOT_PUBLIC.test(h))))];
+      .flatMap((p) => (p.domains || []).filter((h) => !h.startsWith('www.') && !h.includes('/') && !NOT_PUBLIC.test(h))))];
   }
   res.status(200).json(out);
 };
