@@ -60,6 +60,17 @@ function clean(b, at) {
       enabled: j.enabled !== false, lastRun: num(j.lastRun), nextRun: num(j.nextRun), ok: !!j.ok,
       status: str(j.status, 40), error: str(j.error, 200), deliver: str(j.deliver, 80),
     })),
+    // Personal WhatsApp reminders and whether she replied (laptop-agent reminders()).
+    reminders: (b.reminders || []).slice(0, 5).map((r) => ({
+      name: str(r.name, 60), to: str(r.to, 20), enabled: !!r.enabled,
+      days: (r.days || []).slice(0, 7).map((d) => ({
+        date: str(d.date, 10),
+        rows: (d.rows || []).slice(0, 12).map((x) => ({
+          slot: str(x.slot, 5), title: str(x.title, 60), state: str(x.state, 12),
+          sentAt: num(x.sentAt), reply: str(x.reply, 120), replyAt: num(x.replyAt),
+        })),
+      })),
+    })),
     monitor: b.monitor?.at ? { at: str(b.monitor.at, 40), hosts: num(b.monitor.hosts), down: num(b.monitor.down), open: num(b.monitor.open) } : null,
     processes: (b.processes || []).slice(0, 8).map((p) => ({ name: str(p.name, 60), cpu: num(p.cpu), mem: num(p.mem) })),
     services: (b.services || []).slice(0, MAX_SERVICES).map((s) => ({

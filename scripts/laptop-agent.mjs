@@ -157,8 +157,20 @@ function systemdTimers() {
 
 const jobs = [...hermesJobs(), ...systemdTimers()].slice(0, 120)
 
+// ── reminders ──────────────────────────────────────────
+// Personal WhatsApp reminders and her replies (~/.local/bin/med-reminder.mjs),
+// shown on the Alerts page. Absent when the script isn't installed.
+function reminders() {
+  const script = join(process.env.HOME, '.local', 'bin', 'med-reminder.mjs')
+  if (!existsSync(script)) return []
+  try {
+    return [JSON.parse(execFileSync(process.execPath, [script, 'json'], { encoding: 'utf8', timeout: 15000 }))]
+  } catch { return [] }
+}
+
 const snapshot = {
   jobs,
+  reminders: reminders(),
   host: hostname(),
   os: osName,
   uptimeSec: Math.round(Number(readFileSync('/proc/uptime', 'utf8').split(' ')[0])),

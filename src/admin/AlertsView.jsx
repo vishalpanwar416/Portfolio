@@ -4,7 +4,7 @@ import { BellRing, Check, ChevronRight, History, RefreshCw, Search, Send } from 
 import { SEVERITY, computeAlerts } from './alerts'
 import { api, timeAgo } from './data'
 import { Badge, Button, Empty, Input, Section, Select, cx } from './ui'
-import { AlertRouting, JobHealth, SenderKeys, groupsFrom } from './AlertRouting'
+import { AlertRouting, JobHealth, Reminders, SenderKeys, groupsFrom } from './AlertRouting'
 
 const KIND = { site: 'Site', ssl: 'SSL', domain: 'Domain', database: 'Database', laptop: 'Laptop', deploy: 'Deploy', money: 'Money', client: 'Client', app: 'App' }
 
@@ -161,6 +161,7 @@ export default function AlertsView({ data, go }) {
             </ul>
           )}
         </Section>
+        <Reminders laptop={data.docs?.laptop} />
         <JobHealth laptop={data.docs?.laptop} />
         <AlertHistory docs={data.docs} />
       </div>

@@ -190,3 +190,63 @@ export function JobHealth({ laptop }) {
     </Section>
   )
 }
+
+// Personal WhatsApp reminders (e.g. medicines) and whether she replied:
+// sent by ~/.local/bin/med-reminder.mjs on the laptop, reported by the laptop
+// agent every 2 minutes. A reply counts for the latest reminder before it.
+const REMINDER_STATE = {
+  taken: { tone: 'green', label: 'taken' },
+  'not taken': { tone: 'red', label: 'not taken' },
+  'no reply': { tone: 'amber', label: 'no reply' },
+  'not sent': { tone: 'zinc', label: 'not sent' },
+  later: { tone: 'zinc', label: 'later' },
+}
+const hm = (ms) => (ms ? new Date(ms).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '')
+const dayLabel = (date, i) => (i === 0 ? 'Today' : i === 1 ? 'Yesterday' : new Date(`${date}T12:00:00+05:30`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }))
+
+export function Reminders({ laptop }) {
+  const [day, setDay] = useState(0)
+  const list = laptop?.reminders || []
+  if (!list.length) return null
+  return list.map((r) => {
+    // Days before the reminders started have nothing sent; leave them out (today always shows).
+    const days = (r.days || []).filter((d, i) => i === 0 || d.rows.some((x) => x.sentAt))
+    const d = days[Math.min(day, days.length - 1)] || { rows: [] }
+    const sent = d.rows.filter((x) => x.sentAt)
+    const taken = sent.filter((x) => x.state === 'taken').length
+    return (
+      <Section key={r.name} title={`Reminders · ${r.name}`}
+        action={<span className="text-xs text-zinc-500">{r.enabled ? `${taken} of ${sent.length} confirmed` : 'paused'}</span>}>
+        <p className="mb-3 text-xs text-zinc-500">
+          WhatsApp reminders to +{r.to.replace(/^91/, '91 ')}. Each asks for a “done” reply; a reply counts for the latest reminder before it, and “nahi” or “baad me” counts as not taken. Summary to Admin Updates at 11:45 pm.
+          {!r.enabled && ' The timer is off, so nothing is being sent.'}
+          {laptop?.at ? ` Updated ${timeAgo(Date.parse(laptop.at))}.` : ''}
+        </p>
+        {days.length > 1 && (
+          <div className="mb-3 flex flex-wrap gap-1">
+            {days.map((x, i) => (
+              <button key={x.date} onClick={() => setDay(i)} className={cx('rounded-lg px-2.5 py-1 text-xs', Math.min(day, days.length - 1) === i ? 'bg-white/[0.1] text-white' : 'text-zinc-400 hover:text-white')}>{dayLabel(x.date, i)}</button>
+            ))}
+          </div>
+        )}
+        {!d.rows.length ? <Empty>No reminders for this day.</Empty> : (
+          <ul className="divide-y divide-white/[0.05]">
+            {d.rows.map((x) => {
+              const s = REMINDER_STATE[x.state] || REMINDER_STATE['not sent']
+              return (
+                <li key={x.slot} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 py-2 text-sm">
+                  <span className="w-12 shrink-0 tabular-nums text-zinc-400">{x.slot}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-zinc-100">{x.title}</span>
+                    {x.reply && <span className="block truncate text-[11px] text-zinc-500">“{x.reply}” · {hm(x.replyAt)}</span>}
+                  </span>
+                  <Badge tone={s.tone}>{s.label}</Badge>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </Section>
+    )
+  })
+}
