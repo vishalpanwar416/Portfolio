@@ -132,8 +132,10 @@ function hermesJobs() {
     id: `hermes:${j.id}`, name: j.name || j.id, kind: 'hermes',
     schedule: j.schedule_display || j.schedule?.display || '', enabled: j.enabled !== false && j.state !== 'paused',
     lastRun: j.last_run_at ? Date.parse(j.last_run_at) : null, nextRun: j.next_run_at ? Date.parse(j.next_run_at) : null,
-    ok: !j.last_status || ['ok', 'silent', 'success', 'skipped'].includes(String(j.last_status).toLowerCase()),
-    status: j.last_status || '', error: String(j.last_error || j.last_delivery_error || '').slice(0, 200),
+    // A run that worked but whose report reached no one (gateway and WhatsApp both failed) also needs attention.
+    ok: (!j.last_status || ['ok', 'silent', 'success', 'skipped'].includes(String(j.last_status).toLowerCase())) && !j.last_delivery_error,
+    status: j.last_status || '',
+    error: String(j.last_error || (j.last_delivery_error ? `Report not delivered: ${j.last_delivery_error}` : '')).slice(0, 200),
     deliver: j.deliver || '',
   }))
 }

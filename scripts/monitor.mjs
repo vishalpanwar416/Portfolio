@@ -154,7 +154,8 @@ if (laptop && laptop.online) {
   for (const j of laptop.jobs || []) {
     if (!j.enabled || j.ok) continue
     problems.push({ key: `job:${j.id}`, severity: 'critical', realert: JOB_REALERT, text: `${nice(j.name)} failed: ${j.error || j.status}`, back: `${nice(j.name)} is working again`,
-      head: `${nice(j.name)} failed`, sub: [j.error || j.status, j.lastRun ? `Last run ${istTime(j.lastRun)} IST` : ''].filter(Boolean).join(' · '), backHead: `${nice(j.name)} is working again`, backSub: '' })
+      head: /^Report not delivered/.test(j.error || '') ? `${nice(j.name)}: report not delivered` : `${nice(j.name)} failed`,
+      sub: [String(j.error || j.status).replace(/^Report not delivered: /, ''), j.lastRun ? `Last run ${istTime(j.lastRun)} IST` : ''].filter(Boolean).join(' · '), backHead: `${nice(j.name)} is working again`, backSub: '' })
   }
 }
 
@@ -256,16 +257,24 @@ writeFileSync(STATE_FILE, JSON.stringify(state, null, 2))
 console.log(`source: ${remote ? 'dashboard API' : 'cached host list'} · ${results.length} hosts, ${results.filter((r) => !r.up).length} down · ${problems.length} open problems`)
 
 // ── send ───────────────────────────────────────────────
+// Alerts the gateway couldn't take last time (it was down) go first, then
+// this run's; anything that fails again waits for the next run (kept a day).
 
-for (const m of messages) {
-  console.log(`[${m.kind}] ${m.title}: ${m.text.replace(/\n/g, ' · ')}`)
+const UNSENT_MS = 24 * 3600e3
+const outgoing = [...(state.unsent || []).filter((m) => now - (m.at || now) < UNSENT_MS), ...messages.map((m) => ({ ...m, at: now }))]
+const unsent = []
+for (const m of outgoing) {
+  console.log(`[${m.kind}] ${m.title}: ${m.text.replace(/\n/g, ' · ')}${m.at < now ? ' (retry)' : ''}`)
   if (!process.env.MONITOR_SECRET) continue
+  const late = now - m.at > 15 * 60e3 ? `\n_Held while the gateway was down: happened ${istTime(m.at)} IST_` : ''
   const r = await fetch(`${API}/notify`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${process.env.MONITOR_SECRET}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ source: 'monitor', kind: m.kind, title: m.title, message: m.text, url: 'https://admin.vishalpanwar.in/#/alerts' }),
+    body: JSON.stringify({ source: 'monitor', kind: m.kind, title: m.title, message: `${m.text}${late}`, url: 'https://admin.vishalpanwar.in/#/alerts' }),
     signal: AbortSignal.timeout(20000),
   }).catch((e) => ({ ok: false, status: e.message }))
-  if (!r.ok) { console.error('queueing message failed', r.status); process.exitCode = 1 }
+  if (!r.ok) { console.error('queueing message failed, retrying next run:', r.status); unsent.push(m); process.exitCode = 1 }
 }
+state.unsent = unsent.slice(-50)
+writeFileSync(STATE_FILE, JSON.stringify(state, null, 2))
 if (messages.length && !process.env.MONITOR_SECRET) console.log('No MONITOR_SECRET — alerts only logged.')
