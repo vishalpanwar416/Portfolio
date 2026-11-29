@@ -197,6 +197,7 @@ export function JobHealth({ laptop }) {
 const REMINDER_STATE = {
   taken: { tone: 'green', label: 'taken' },
   'not taken': { tone: 'red', label: 'not taken' },
+  waiting: { tone: 'amber', label: 'waiting' },
   'no reply': { tone: 'amber', label: 'no reply' },
   'not sent': { tone: 'zinc', label: 'not sent' },
   later: { tone: 'zinc', label: 'later' },
@@ -218,7 +219,7 @@ export function Reminders({ laptop }) {
       <Section key={r.name} title={`Reminders · ${r.name}`}
         action={<span className="text-xs text-zinc-500">{r.enabled ? `${taken} of ${sent.length} confirmed` : 'paused'}</span>}>
         <p className="mb-3 text-xs text-zinc-500">
-          WhatsApp reminders to +{r.to.replace(/^91/, '91 ')}. Each asks for a “done” reply; a reply counts for the latest reminder before it, and “nahi” or “baad me” counts as not taken. Summary to Admin Updates at 11:45 pm.
+          WhatsApp reminders to +{r.to.replace(/^91/, '91 ')}. Each asks for a “done” reply. Until she replies, she gets a nudge every 15 minutes for up to 2 hours; one “done” confirms every open dose, and “nahi” or “baad me” keeps the nudges going. Summary to Admin Updates at 11:45 pm.
           {!r.enabled && ' The timer is off, so nothing is being sent.'}
           {laptop?.at ? ` Updated ${timeAgo(Date.parse(laptop.at))}.` : ''}
         </p>
@@ -237,7 +238,7 @@ export function Reminders({ laptop }) {
                 <li key={x.slot} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 py-2 text-sm">
                   <span className="w-12 shrink-0 tabular-nums text-zinc-400">{x.slot}</span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-zinc-100">{x.title}</span>
+                    <span className="block truncate text-zinc-100">{x.title}{x.nudges ? <span className="text-[11px] text-zinc-600"> · {x.nudges} nudge{x.nudges > 1 ? 's' : ''}</span> : null}</span>
                     {x.reply && <span className="block truncate text-[11px] text-zinc-500">“{x.reply}” · {hm(x.replyAt)}</span>}
                   </span>
                   <Badge tone={s.tone}>{s.label}</Badge>

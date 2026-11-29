@@ -445,12 +445,15 @@ test('Reminders card shows each dose with her reply', () => {
       { slot: '12:00', title: 'Red tablet (morning)', state: 'no reply', sentAt: now - 2e6, reply: '', replyAt: null },
       { slot: '13:00', title: 'Syrup (afternoon)', state: 'not taken', sentAt: now - 1e6, reply: 'baad me', replyAt: now - 9e5 },
       { slot: '21:00', title: 'White tablet (night)', state: 'later', sentAt: null, reply: '', replyAt: null },
+      { slot: '23:00', title: 'Red tablet (night)', state: 'waiting', sentAt: now - 1e6, nudges: 2, reply: '', replyAt: null },
     ] },
     { date: '2026-11-28', rows: [{ slot: '10:00', title: 'White tablet (morning)', state: 'not sent', sentAt: null, reply: '', replyAt: null }] },
   ] }] }
   render(<Reminders laptop={laptop} />)
   expect(screen.getByText('Reminders · Medicines')).toBeTruthy()
-  expect(screen.getByText('1 of 3 confirmed')).toBeTruthy()
+  expect(screen.getByText('1 of 4 confirmed')).toBeTruthy()
+  expect(screen.getByText('waiting')).toBeTruthy()
+  expect(screen.getByText(/2 nudges/)).toBeTruthy()
   expect(screen.getByText(/^“done” ·/)).toBeTruthy()
   expect(screen.getByText('not taken')).toBeTruthy()
   expect(screen.queryByText('Yesterday')).toBeNull() // nothing was sent that day

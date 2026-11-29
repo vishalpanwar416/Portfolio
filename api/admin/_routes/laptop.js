@@ -67,7 +67,7 @@ function clean(b, at) {
         date: str(d.date, 10),
         rows: (d.rows || []).slice(0, 12).map((x) => ({
           slot: str(x.slot, 5), title: str(x.title, 60), state: str(x.state, 12),
-          sentAt: num(x.sentAt), reply: str(x.reply, 120), replyAt: num(x.replyAt),
+          sentAt: num(x.sentAt), nudges: num(x.nudges), reply: str(x.reply, 120), replyAt: num(x.replyAt),
         })),
       })),
     })),
