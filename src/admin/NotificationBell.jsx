@@ -7,6 +7,8 @@ import { api, timeAgo } from './data'
 import { Button, Glass, cx } from './ui'
 
 const SEEN_KEY = 'vp_alerts_seen'
+// The Test button only when running locally, not on the live admin.
+const SHOW_TESTS = process.env.NODE_ENV !== 'production'
 const SHOWN = 25
 const DOT = { critical: 'bg-red-500', resolved: 'bg-emerald-400', lead: 'bg-sky-400', digest: 'bg-zinc-400', jobs: 'bg-violet-400', test: 'bg-zinc-600', info: 'bg-zinc-500' }
 
@@ -148,7 +150,7 @@ export default function NotificationBell({ go }) {
               {push.state === 'on' ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="flex-1 text-emerald-300">Push is on for this device.</span>
-                  <Button variant="glass" onClick={push.test} disabled={push.busy}><Send size={12} /> Test</Button>
+                  {SHOW_TESTS && <Button variant="glass" onClick={push.test} disabled={push.busy}><Send size={12} /> Test</Button>}
                   <Button onClick={push.disable} disabled={push.busy}><BellOff size={12} /> Turn off</Button>
                 </div>
               ) : push.state === 'off' ? (

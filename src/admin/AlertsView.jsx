@@ -6,6 +6,9 @@ import { api, timeAgo } from './data'
 import { Badge, Button, Empty, Input, Section, Select, cx } from './ui'
 import { AlertRouting, JobHealth, Reminders, SenderKeys, groupsFrom } from './AlertRouting'
 
+// Test buttons only when running locally, not on the live admin.
+const SHOW_TESTS = process.env.NODE_ENV !== 'production'
+
 const KIND = { site: 'Site', ssl: 'SSL', domain: 'Domain', database: 'Database', laptop: 'Laptop', deploy: 'Deploy', money: 'Money', client: 'Client', app: 'App' }
 
 function Channel({ name, ok, children }) {
@@ -183,10 +186,12 @@ export default function AlertsView({ data, go }) {
               {st.whatsappWaiting > 0 && <span className="text-amber-300"> {st.whatsappWaiting} waiting.</span>}
             </Channel>
           </ul>
-          <div className="mt-3 flex items-center gap-3">
-            <Button variant="glass" onClick={sendTest} disabled={test === 'sending' || !st.monitorSecret}><Send size={13} /> Send test</Button>
-            {test && test !== 'sending' && <span className="text-xs text-zinc-400">{test}</span>}
-          </div>
+          {SHOW_TESTS && (
+            <div className="mt-3 flex items-center gap-3">
+              <Button variant="glass" onClick={sendTest} disabled={test === 'sending' || !st.monitorSecret}><Send size={13} /> Send test</Button>
+              {test && test !== 'sending' && <span className="text-xs text-zinc-400">{test}</span>}
+            </div>
+          )}
           <div className="mt-2 text-xs text-zinc-500">
             {st.alertPush ? 'Phone push is on: critical alerts also go to your phone (ntfy) while WhatsApp is down, and the laptop pushes when Hermes itself goes down.'
               : <>Phone push is off. Add <code>NTFY_TOPIC</code> on Vercel to get critical alerts on your phone while WhatsApp is down.</>}
@@ -199,7 +204,7 @@ export default function AlertsView({ data, go }) {
                 <li>Run in a terminal (or in Claude Code with <code>!</code>):
                   <pre className="mt-1 overflow-x-auto rounded-lg bg-black/50 px-2 py-1.5 font-mono text-[11px] text-zinc-300">bash ~/Development/Projects/Portfolio/scripts/setup.sh</pre>
                   It sets up the backend’s service account and the shared secret, and starts the laptop agent (reports every 2 minutes while the laptop is on and delivers WhatsApp alerts through hermes).</li>
-                <li>Come back here and press <b>Send test</b>.</li>
+                <li>Come back here: WhatsApp shows as connected once the laptop agent reports.</li>
               </ol>
             </div>
           )}
