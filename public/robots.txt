@@ -4,3 +4,5 @@ Allow: /
 Disallow: /api/
 
 Sitemap: https://vishalpanwar.in/sitemap.xml
+
+# Summary for AI assistants: https://vishalpanwar.in/llms.txt

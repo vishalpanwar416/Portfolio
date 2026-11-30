@@ -326,7 +326,8 @@ const homeStatic = `<div class="seo-static"><style>.seo-static{max-width:1080px;
 </div>`
 if (!index.includes('<div id="root"></div>')) throw new Error('build/index.html: empty #root not found')
 index = index.replace('<div id="root"></div>', `<div id="root">${homeStatic}</div>`)
-index = index.replace('</head>', `${ld(businessLd)}</head>`)
+// The home page shows the same FAQ (Services section), so it carries FAQPage too.
+index = index.replace('</head>', `${ld(businessLd)}${ld(faqLd(data.faq))}</head>`)
 writeFileSync(indexPath, index)
 
 // Sitemap: every crawlable page.
@@ -341,6 +342,37 @@ writeFileSync(join(BUILD, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urls.map(([p, mod, pr]) => `  <url>\n    <loc>${SITE}${p}</loc>\n    <lastmod>${mod}</lastmod>\n    <priority>${pr}</priority>\n  </url>`).join('\n')}
 </urlset>
+`)
+
+// llms.txt (llmstxt.org): a plain summary for AI assistants and AI search
+// (ChatGPT, Perplexity, Claude…), pointing at the pages that matter.
+writeFileSync(join(BUILD, 'llms.txt'), `# Vishal Panwar
+
+> Freelance backend, DevOps/SRE and Gen AI engineer in Hyderabad, India. Builds Go and Node.js APIs, Next.js sites, Kubernetes and Terraform infrastructure on GCP and AWS, and LLM features, and runs them in production. Works remotely with clients in India, the US, Europe and the Gulf.
+
+${data.hub.intro}
+
+## Services
+
+${data.services.map((s) => `- [${s.name}](${SITE}/hire/${s.slug}): ${s.short}`).join('\n')}
+
+## Ways to work together
+
+${data.engagements.map((e) => `- ${e.name}: ${e.body}`).join('\n')}
+
+## Case studies
+
+${data.caseStudies.map((c) => `- [${c.name}](${SITE}/work/${c.slug}): ${c.tagline}`).join('\n')}
+
+## FAQ
+
+${data.faq.map((f) => `- ${f.q} ${f.a}`).join('\n')}
+
+## Contact
+
+- [Start a project](${SITE}/hire#enquire): enquiry form, reply ${data.responseTime}
+- Email: vishalpanwar416@gmail.com
+- [Portfolio](${SITE}/)
 `)
 
 console.log(`SEO pages: ${urls.length} URLs in sitemap.xml (${data.services.length} services, ${data.caseStudies.length} case studies)${PH_KEY ? ', PostHog on' : ', PostHog off'}`)

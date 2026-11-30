@@ -102,6 +102,22 @@ export default function Services() {
           How I work <ArrowUpRight className="w-3.5 h-3.5" />
         </a>
       </div>
+
+      {/* Same questions as /hire; the build adds FAQPage structured data for them. */}
+      <div className="mt-12 max-w-3xl">
+        <h3 className="text-xs uppercase tracking-[0.28em] text-gray-500 mb-4">Questions clients ask</h3>
+        <div className="space-y-2">
+          {services.faq.map((f) => (
+            <details key={f.q} className="group rounded-xl border border-white/10 bg-white/[0.02] px-5 py-4 open:border-white/20">
+              <summary className="cursor-pointer list-none text-sm font-medium text-gray-200 flex items-center justify-between gap-4">
+                {f.q}
+                <span className="text-gray-500 transition-transform group-open:rotate-45" aria-hidden>+</span>
+              </summary>
+              <p className="mt-3 text-sm text-gray-400 leading-relaxed">{f.a}</p>
+            </details>
+          ))}
+        </div>
+      </div>
     </SectionShell>
   )
 }
