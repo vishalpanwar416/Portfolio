@@ -99,8 +99,10 @@ function AlertHistory({ docs }) {
                       {i.source ? `${i.source} · ` : ''}{i.chatId ? `${groupName(i.chatId) || 'WhatsApp'} · ` : ''}
                       {i.status === 'delivered' && i.deliveredAt ? `delivered ${mins(i.deliveredAt - i.at)} later` : i.status === 'discarded' ? 'discarded unsent'
                         : i.status === 'sent-direct' ? 'sent straight to WhatsApp (gateway was down), recorded afterwards'
+                        : i.status === 'pushed' ? 'pushed to your devices only (WhatsApp was down)'
                         : i.status === 'merged' ? 'merged: same alert sent in the last 10 minutes' : i.status === 'held' ? `held for quiet hours until ${new Date(i.holdUntil).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}` : 'waiting for the laptop'}
-                      {i.pushedAt ? ' · also pushed to phone' : i.pushError ? ` · phone push failed (${i.pushError})` : ''}
+                      {i.browserPushed ? ` · pushed to ${i.browserPushed} device${i.browserPushed > 1 ? 's' : ''}` : ''}
+                      {i.pushedAt ? ' · also sent to ntfy' : i.pushError ? ` · ntfy failed (${i.pushError})` : ''}
                       {i.emailedAt ? ' · also emailed' : i.emailError ? ` · email failed (${i.emailError})` : ''}
                     </span>
                   </span>

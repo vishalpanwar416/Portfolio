@@ -41,6 +41,7 @@
 const crypto = require('node:crypto');
 const { requireOwnerOrMonitor } = require('../_auth');
 const { listDocs, mergeDocs, deleteDoc, writeSite, getSite, getSecret, putSecret, getDoc } = require('../_firestore');
+const { sendPush } = require('./push');
 
 const OUTBOX = 'vp_outbox';
 const MAX_WAITING = 200;
@@ -54,6 +55,8 @@ const SOURCE_RE = /^[a-z0-9][a-z0-9:_.-]{0,59}$/;
 
 /** critical | resolved | digest | lead | jobs | test | info — given by the caller, else guessed from the title. */
 const KINDS = ['critical', 'resolved', 'digest', 'lead', 'jobs', 'test', 'info'];
+// These also go to the admin's browser push (the bell); the rest only to WhatsApp and History.
+const PUSH_KINDS = ['critical', 'resolved', 'lead'];
 function classify(title, kind) {
   if (KINDS.includes(kind)) return kind;
   const t = String(title);
@@ -187,7 +190,7 @@ async function emailAlert(head, body, url, why) {
  * Queue a WhatsApp message through the gateway. Never throws: an alert must
  * not break its caller. `lines` (array) or `message` (text) carry the details.
  */
-async function sendNotification({ title, message, lines, url, kind, icon, source = 'admin' }) {
+async function sendNotification({ title, message, lines, url, kind, icon, source = 'admin', pushOnly = false }) {
   const id = `${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
   const severity = classify(title, kind);
   const head = String(title || 'Alert').slice(0, 120).trim();
@@ -203,11 +206,21 @@ async function sendNotification({ title, message, lines, url, kind, icon, source
       await mergeDocs(LOG, [{ id, data: { ...entry, status: 'merged' } }]).catch(() => {});
       return { merged: true, id };
     }
+    // pushOnly (the laptop's "Hermes is down"): WhatsApp is the thing that's broken, so only push and log.
+    if (pushOnly) {
+      const p = await sendPush({ title: `${mark ? `${mark} ` : ''}${head}`, body: body.slice(0, 400), url: url || '/#/alerts', tag: `${src}:${head}`.slice(0, 64), urgent: severity === 'critical' });
+      await mergeDocs(LOG, [{ id, data: { ...entry, chatId: '', status: 'pushed', ...(p?.sent ? { browserPushed: p.sent } : {}) } }]).catch(() => {});
+      return { pushed: p?.sent || 0, id };
+    }
     const holdUntil = severity === 'critical' ? 0 : quietUntil((await routes()).quiet, at);
     await mergeDocs(OUTBOX, [{ id, data: { text, at, chatId, source: src, ...(holdUntil ? { holdUntil } : {}) } }]);
     const email = severity === 'critical' ? await outsideWhatsApp(head, body, url).catch(() => null) : null;
+    // Browser push to every device that turned admin notifications on.
+    const pushed = PUSH_KINDS.includes(severity) && !holdUntil
+      ? await sendPush({ title: `${mark ? `${mark} ` : ''}${head}`, body: body.slice(0, 400), url: url || '/#/alerts', tag: `${src}:${head}`.slice(0, 64), urgent: severity === 'critical' })
+      : null;
     // The history entry is best-effort: losing it must not lose the alert.
-    await mergeDocs(LOG, [{ id, data: { ...entry, status: holdUntil ? 'held' : 'queued', ...(holdUntil ? { holdUntil } : {}), ...(email || {}) } }]).catch(() => {});
+    await mergeDocs(LOG, [{ id, data: { ...entry, status: holdUntil ? 'held' : 'queued', ...(holdUntil ? { holdUntil } : {}), ...(email || {}), ...(pushed?.sent ? { browserPushed: pushed.sent } : {}) } }]).catch(() => {});
     return { queued: id, chatId, ...(holdUntil ? { holdUntil } : {}), ...(email?.emailedAt ? { emailed: true } : {}), ...(email?.pushedAt ? { pushed: true } : {}) };
   } catch (e) {
     return { error: e.message };
@@ -354,11 +367,12 @@ module.exports = async (req, res) => {
       return res.status(200).json({ id, source, key: `vpk_${id}_${secret}` });
     }
 
-    const { title = 'Admin test', message, lines, url, kind, icon, source } = body;
+    const { title = 'Admin test', message, lines, url, kind, icon, source, pushOnly } = body;
     const r = await sendNotification({
       title, message: message ?? (lines ? undefined : 'Test message: alerts will look like this.'), lines, url,
       kind: typeof kind === 'string' ? kind : undefined, icon: typeof icon === 'string' ? icon.slice(0, 4) : undefined,
       source: typeof source === 'string' ? source : (who === 'owner' ? 'admin' : 'monitor'),
+      pushOnly: pushOnly === true,
     });
     return r.error ? res.status(502).json(r) : res.status(200).json(r);
   } catch (e) {

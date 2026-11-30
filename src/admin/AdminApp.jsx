@@ -5,6 +5,7 @@ import {
   Settings, ShieldAlert, Smartphone, X, FileText,
 } from 'lucide-react'
 import { auth } from './firebase'
+import NotificationBell from './NotificationBell'
 import posthog from '../lib/posthog'
 import { mergeContent } from '../contexts/PortfolioContext'
 import { GROUPS, leadsFrom, projectDocId, projectStats, saveDoc, slugify, timeAgo, useAdminData } from './data'
@@ -323,6 +324,7 @@ function Shell({ user }) {
               <Search size={13} /> Search <kbd className="rounded border border-white/10 px-1 text-[10px]">Ctrl K</kbd>
             </button>
             <Button variant="glass" onClick={openPalette} className="md:hidden" aria-label="Search"><Search size={14} /></Button>
+            <NotificationBell go={go} />
             <Button variant="glass" onClick={data.refresh} disabled={data.checking} aria-label="Refresh">
               <RefreshCw size={14} className={data.checking ? 'animate-spin' : ''} /> <span className="hidden sm:inline">Refresh</span>
             </Button>

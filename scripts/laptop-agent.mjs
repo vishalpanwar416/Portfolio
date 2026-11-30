@@ -290,9 +290,9 @@ try {
 // ── hermes watch ───────────────────────────────────────
 // WhatsApp runs inside hermes, so an alert about hermes itself can't go out on
 // WhatsApp. When hermes is stopped or its bridge isn't connected for two runs
-// in a row (~4 min, so a restart doesn't count) this sends a phone push via
-// ntfy (agent.json's private `ntfyTopic`) and a desktop pop-up, and one more
-// when it's back.
+// in a row (~4 min, so a restart doesn't count) this sends the admin's browser
+// push (through the gateway, push only), a phone push via ntfy (agent.json's
+// private `ntfyTopic`) and a desktop pop-up, and the same when it's back.
 
 const WATCH = join(DIR, 'hermes-watch.json')
 async function push(title, message, { priority = 4, tags = [] } = {}) {
@@ -306,6 +306,13 @@ async function push(title, message, { priority = 4, tags = [] } = {}) {
   }).catch(() => null)
   return !!r?.ok
 }
+// The admin's browser push (the bell) through the gateway, without a WhatsApp copy.
+const adminPush = (title, message, kind) => fetch(NOTIFY, {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ source: 'laptop:hermes', kind, title, message, pushOnly: true }),
+  signal: AbortSignal.timeout(20000),
+}).then((r) => r.ok).catch(() => false)
 const popup = (title, message, urgency = 'critical') => sh('notify-send', ['-u', urgency, '-a', 'VP alerts', title, message])
 
 try {
@@ -322,7 +329,7 @@ try {
     w.since = w.since || now
     if (!w.down && w.fails >= 2) {
       const msg = `${problem}. WhatsApp alerts and medicine reminders are not going out until it's back.\nRestart: systemctl --user restart hermes-gateway`
-      const sent = await push('Hermes is down', msg, { priority: 5, tags: ['rotating_light'] })
+      const sent = (await Promise.all([push('Hermes is down', msg, { priority: 5, tags: ['rotating_light'] }), adminPush('Hermes is down', msg, 'critical')])).some(Boolean)
       popup('Hermes is down', msg)
       if (sent) { w.down = true; w.problem = problem }
       console.log(`hermes: down (${problem}), push ${sent ? 'sent' : 'failed, retrying next run'}`)
@@ -331,7 +338,7 @@ try {
     if (w.down) {
       const mins = Math.round((now - (w.since || now)) / 60e3)
       const msg = `Back after about ${mins} min (${w.problem}). Queued WhatsApp alerts go out now.`
-      await push('Hermes is back up', msg, { priority: 3, tags: ['white_check_mark'] })
+      await Promise.all([push('Hermes is back up', msg, { priority: 3, tags: ['white_check_mark'] }), adminPush('Hermes is back up', msg, 'resolved')])
       popup('Hermes is back up', msg, 'normal')
       console.log(`hermes: back up after ${mins} min`)
     }

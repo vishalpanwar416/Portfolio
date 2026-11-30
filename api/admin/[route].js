@@ -21,6 +21,7 @@ const routes = {
   payments: require('./_routes/payments'),
   portfolio: require('./_routes/portfolio'),
   projects: require('./_routes/projects'),
+  push: require('./_routes/push'),
   registry: require('./_routes/registry'),
   searchconsole: require('./_routes/searchconsole'),
   seo: require('./_routes/seo'),
