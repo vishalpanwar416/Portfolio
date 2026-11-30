@@ -100,6 +100,7 @@ function AlertHistory({ docs }) {
                       {i.status === 'delivered' && i.deliveredAt ? `delivered ${mins(i.deliveredAt - i.at)} later` : i.status === 'discarded' ? 'discarded unsent'
                         : i.status === 'sent-direct' ? 'sent straight to WhatsApp (gateway was down), recorded afterwards'
                         : i.status === 'merged' ? 'merged: same alert sent in the last 10 minutes' : i.status === 'held' ? `held for quiet hours until ${new Date(i.holdUntil).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}` : 'waiting for the laptop'}
+                      {i.pushedAt ? ' · also pushed to phone' : i.pushError ? ` · phone push failed (${i.pushError})` : ''}
                       {i.emailedAt ? ' · also emailed' : i.emailError ? ` · email failed (${i.emailError})` : ''}
                     </span>
                   </span>
@@ -185,8 +186,9 @@ export default function AlertsView({ data, go }) {
             {test && test !== 'sending' && <span className="text-xs text-zinc-400">{test}</span>}
           </div>
           <div className="mt-2 text-xs text-zinc-500">
-            {st.alertEmail ? 'Email fallback is on: critical alerts are also emailed when the laptop is offline.'
-              : <>Email fallback is off. To get critical alerts by email while the laptop is offline, add <code>RESEND_API_KEY</code> and <code>ALERT_EMAIL_TO</code> on Vercel.</>}
+            {st.alertPush ? 'Phone push is on: critical alerts also go to your phone (ntfy) while WhatsApp is down, and the laptop pushes when Hermes itself goes down.'
+              : <>Phone push is off. Add <code>NTFY_TOPIC</code> on Vercel to get critical alerts on your phone while WhatsApp is down.</>}
+            {' '}{st.alertEmail ? 'Email fallback is on too.' : ''}
           </div>
           {!st.monitorSecret && (
             <div className="mt-4 rounded-xl border border-white/[0.06] bg-black/30 p-3 text-xs leading-relaxed text-zinc-400">

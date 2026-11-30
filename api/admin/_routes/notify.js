@@ -34,9 +34,10 @@
 //   — first matching rule wins.
 // Before queuing: the same alert from the same sender within 10 minutes is
 // merged (logged, not resent); during quiet hours anything but critical is
-// held until they end; and a critical alert also goes by email when the
-// laptop (the only WhatsApp sender) has been offline 10+ minutes and
-// RESEND_API_KEY + ALERT_EMAIL_TO are set.
+// held until they end; and while WhatsApp is stalled (the laptop, the only
+// WhatsApp sender, offline 10+ minutes, or a message waiting 10+ minutes
+// because hermes is down) a critical alert also goes as a phone push
+// (NTFY_TOPIC) and by email (RESEND_API_KEY + ALERT_EMAIL_TO), whichever are set.
 const crypto = require('node:crypto');
 const { requireOwnerOrMonitor } = require('../_auth');
 const { listDocs, mergeDocs, deleteDoc, writeSite, getSite, getSecret, putSecret, getDoc } = require('../_firestore');
@@ -133,12 +134,42 @@ function quietUntil(quiet, at) {
   return at + minsLeft * 60e3 - ist.getUTCSeconds() * 1000;
 }
 
-/** Email a critical alert when the laptop can't deliver WhatsApp. Best-effort. */
-async function emailIfLaptopOff(head, body, url) {
-  const key = process.env.RESEND_API_KEY; const to = process.env.ALERT_EMAIL_TO;
-  if (!key || !to) return null;
+/**
+ * WhatsApp is stalled when the laptop (the only sender) hasn't reported for 10+
+ * minutes, or a message due for delivery has waited 10+ minutes (hermes or its
+ * bridge is down while the laptop is on).
+ */
+async function whatsappStalled() {
   const laptop = await getSite('laptop').catch(() => null);
-  if (laptop?.at && Date.now() - Date.parse(laptop.at) < 10 * 60e3) return null; // WhatsApp will get it
+  if (!laptop?.at || Date.now() - Date.parse(laptop.at) >= 10 * 60e3) return 'the laptop that sends WhatsApp alerts is offline';
+  const oldest = (await waiting().catch(() => []))[0];
+  if (oldest && Date.now() - oldest.at >= 10 * 60e3) return 'WhatsApp delivery is stuck (hermes or its bridge is down)';
+  return '';
+}
+
+/** Phone push (ntfy, NTFY_TOPIC) and email (Resend) for a critical alert while WhatsApp is stalled. Best-effort. */
+async function outsideWhatsApp(head, body, url) {
+  const topic = process.env.NTFY_TOPIC;
+  const canEmail = process.env.RESEND_API_KEY && process.env.ALERT_EMAIL_TO;
+  if (!topic && !canEmail) return null;
+  const why = await whatsappStalled();
+  if (!why) return null; // WhatsApp will get it
+  const out = {};
+  if (topic) {
+    const r = await fetch('https://ntfy.sh/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ topic, title: head, message: `${body}\n\n(Pushed because ${why}.)`.trim(), priority: 5, tags: ['rotating_light'], click: url || 'https://admin.vishalpanwar.in/#/alerts' }),
+      signal: AbortSignal.timeout(10000),
+    }).catch((e) => ({ ok: false, status: e.message }));
+    Object.assign(out, r.ok ? { pushedAt: Date.now() } : { pushError: String(r.status).slice(0, 120) });
+  }
+  if (canEmail) Object.assign(out, await emailAlert(head, body, url, why));
+  return out;
+}
+
+async function emailAlert(head, body, url, why) {
+  const key = process.env.RESEND_API_KEY; const to = process.env.ALERT_EMAIL_TO;
   const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
   const r = await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -146,7 +177,7 @@ async function emailIfLaptopOff(head, body, url) {
     body: JSON.stringify({
       from: process.env.ALERT_EMAIL_FROM || 'Alerts <onboarding@resend.dev>', to: to.split(',').map((x) => x.trim()),
       subject: `🔴 ${head}`,
-      html: `<div style="font:15px/1.5 -apple-system,Segoe UI,sans-serif"><h2 style="margin:0 0 8px">${esc(head)}</h2><p style="white-space:pre-line;margin:0 0 12px">${esc(body)}</p>${url ? `<a href="${esc(url)}">Open the Alerts page</a>` : ''}<p style="color:#888;font-size:12px">Sent by email because the laptop that delivers WhatsApp alerts is offline.</p></div>`,
+      html: `<div style="font:15px/1.5 -apple-system,Segoe UI,sans-serif"><h2 style="margin:0 0 8px">${esc(head)}</h2><p style="white-space:pre-line;margin:0 0 12px">${esc(body)}</p>${url ? `<a href="${esc(url)}">Open the Alerts page</a>` : ''}<p style="color:#888;font-size:12px">Sent by email because ${esc(why)}.</p></div>`,
     }),
   }).catch((e) => ({ ok: false, status: e.message }));
   return r.ok ? { emailedAt: Date.now() } : { emailError: String(r.status).slice(0, 120) };
@@ -174,10 +205,10 @@ async function sendNotification({ title, message, lines, url, kind, icon, source
     }
     const holdUntil = severity === 'critical' ? 0 : quietUntil((await routes()).quiet, at);
     await mergeDocs(OUTBOX, [{ id, data: { text, at, chatId, source: src, ...(holdUntil ? { holdUntil } : {}) } }]);
-    const email = severity === 'critical' ? await emailIfLaptopOff(head, body, url).catch(() => null) : null;
+    const email = severity === 'critical' ? await outsideWhatsApp(head, body, url).catch(() => null) : null;
     // The history entry is best-effort: losing it must not lose the alert.
     await mergeDocs(LOG, [{ id, data: { ...entry, status: holdUntil ? 'held' : 'queued', ...(holdUntil ? { holdUntil } : {}), ...(email || {}) } }]).catch(() => {});
-    return { queued: id, chatId, ...(holdUntil ? { holdUntil } : {}), ...(email?.emailedAt ? { emailed: true } : {}) };
+    return { queued: id, chatId, ...(holdUntil ? { holdUntil } : {}), ...(email?.emailedAt ? { emailed: true } : {}), ...(email?.pushedAt ? { pushed: true } : {}) };
   } catch (e) {
     return { error: e.message };
   }
