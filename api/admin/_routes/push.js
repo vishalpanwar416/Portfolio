@@ -9,10 +9,12 @@
 //   POST { unsubscribe }         forget a device (its endpoint)
 //   POST { test: true }          push a test to every device
 // Keys: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT on Vercel.
+// Paused from the admin sidebar: vp_sites/push_settings { paused: true } stops
+// every push (all devices) until switched back on; WhatsApp and ntfy carry on.
 const crypto = require('node:crypto');
 const webpush = require('web-push');
 const { requireOwnerOrMonitor } = require('../_auth');
-const { listDocs, mergeDocs, deleteDoc } = require('../_firestore');
+const { listDocs, mergeDocs, deleteDoc, getSite } = require('../_firestore');
 
 const SUBS = 'vp_push_subs';
 const idOf = (endpoint) => crypto.createHash('sha256').update(String(endpoint)).digest('hex').slice(0, 24);
@@ -25,6 +27,8 @@ const configured = () => !!(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PR
 async function sendPush({ title, body = '', url = '/#/alerts', tag, urgent = false }) {
   if (!configured()) return { skipped: 'push not configured' };
   try {
+    // The sidebar's "Browser notifications" switch (vp_sites/push_settings).
+    if ((await getSite('push_settings').catch(() => null))?.paused) return { paused: true, sent: 0 };
     webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'https://admin.vishalpanwar.in', process.env.VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
     const subs = Object.entries(await listDocs(SUBS));
     if (!subs.length) return { sent: 0 };

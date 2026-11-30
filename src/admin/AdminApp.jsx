@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut } from 'firebase/auth'
 import {
-  Bell, Briefcase, BriefcaseBusiness, ChevronRight, FolderKanban, IndianRupee, LayoutDashboard, Linkedin, LogOut, Megaphone, Menu, Plus, RefreshCw, Search, Server,
+  Bell, BellOff, BellRing, Briefcase, BriefcaseBusiness, ChevronRight, FolderKanban, IndianRupee, LayoutDashboard, Linkedin, LogOut, Megaphone, Menu, Plus, RefreshCw, Search, Server,
   Settings, ShieldAlert, Smartphone, X, FileText,
 } from 'lucide-react'
 import { auth } from './firebase'
@@ -114,7 +114,33 @@ const SectionLabel = ({ children, onClick, open }) => (
   </button>
 )
 
-function Sidebar({ projects, route, go, onNavigate, badges, pinned }) {
+// Pauses browser push on every device (the server checks vp_sites/push_settings);
+// the bell still lists alerts, and WhatsApp and ntfy carry on.
+function PushSwitch({ paused }) {
+  const [busy, setBusy] = useState(false)
+  const flip = async () => {
+    setBusy(true)
+    try { await saveDoc('push_settings', { paused: !paused }) } finally { setBusy(false) }
+  }
+  return (
+    <button
+      role="switch"
+      aria-checked={!paused}
+      onClick={flip}
+      disabled={busy}
+      title={paused ? 'Browser notifications are paused on all devices' : 'Browser notifications are on'}
+      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-left text-sm text-zinc-400 transition hover:bg-white/[0.04] hover:text-zinc-100 disabled:opacity-60 lg:py-1.5"
+    >
+      {paused ? <BellOff size={15} /> : <BellRing size={15} />}
+      <span className="flex-1 truncate">{paused ? 'Notifications paused' : 'Notifications'}</span>
+      <span className={cx('relative h-4 w-7 shrink-0 rounded-full transition', paused ? 'bg-white/[0.12]' : 'bg-emerald-500/80')}>
+        <span className={cx('absolute top-0.5 h-3 w-3 rounded-full bg-white shadow transition-all', paused ? 'left-0.5' : 'left-3.5')} />
+      </span>
+    </button>
+  )
+}
+
+function Sidebar({ projects, route, go, onNavigate, badges, pinned, pushPaused }) {
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
   const [allOpen, toggleAll] = useStoredToggle('vp-sidebar-all', false)
@@ -197,6 +223,7 @@ function Sidebar({ projects, route, go, onNavigate, badges, pinned }) {
         ) : (
           <NavItem onClick={() => setAdding(true)}><Plus size={15} /> New project</NavItem>
         )}
+        <PushSwitch paused={pushPaused} />
         <NavItem active={route === SETTINGS.to} onClick={() => nav(SETTINGS.to)}><Settings size={15} /> {SETTINGS.label}</NavItem>
         {onNavigate && <NavItem onClick={() => signOut(auth)}><LogOut size={15} /> Sign out</NavItem>}
       </div>
@@ -292,7 +319,7 @@ function Shell({ user }) {
       <Backdrop />
 
       <aside className="fixed inset-y-3 left-3 hidden w-60 lg:block">
-        <Glass className="h-full p-3"><Sidebar projects={data.projects} route={route} go={go} badges={badges} pinned={pinned} /></Glass>
+        <Glass className="h-full p-3"><Sidebar projects={data.projects} route={route} go={go} badges={badges} pinned={pinned} pushPaused={!!data.docs.push_settings?.paused} /></Glass>
       </aside>
 
       {drawer && (
@@ -301,7 +328,7 @@ function Shell({ user }) {
           <div className="absolute bottom-3 left-3 top-[max(0.75rem,env(safe-area-inset-top))] w-72 max-w-[85vw] rounded-2xl bg-zinc-950/85">
             <Glass className="h-full p-3">
               <button onClick={() => setDrawer(false)} className="absolute right-3 top-3 z-10 text-zinc-500 hover:text-white" aria-label="Close menu"><X size={18} /></button>
-              <Sidebar projects={data.projects} route={route} go={go} badges={badges} pinned={pinned} onNavigate={() => setDrawer(false)} />
+              <Sidebar projects={data.projects} route={route} go={go} badges={badges} pinned={pinned} pushPaused={!!data.docs.push_settings?.paused} onNavigate={() => setDrawer(false)} />
             </Glass>
           </div>
         </div>
@@ -324,7 +351,7 @@ function Shell({ user }) {
               <Search size={13} /> Search <kbd className="rounded border border-white/10 px-1 text-[10px]">Ctrl K</kbd>
             </button>
             <Button variant="glass" onClick={openPalette} className="md:hidden" aria-label="Search"><Search size={14} /></Button>
-            <NotificationBell go={go} />
+            <NotificationBell go={go} paused={!!data.docs.push_settings?.paused} />
             <Button variant="glass" onClick={data.refresh} disabled={data.checking} aria-label="Refresh">
               <RefreshCw size={14} className={data.checking ? 'animate-spin' : ''} /> <span className="hidden sm:inline">Refresh</span>
             </Button>

@@ -209,7 +209,7 @@ async function sendNotification({ title, message, lines, url, kind, icon, source
     // pushOnly (the laptop's "Hermes is down"): WhatsApp is the thing that's broken, so only push and log.
     if (pushOnly) {
       const p = await sendPush({ title: `${mark ? `${mark} ` : ''}${head}`, body: body.slice(0, 400), url: url || '/#/alerts', tag: `${src}:${head}`.slice(0, 64), urgent: severity === 'critical' });
-      await mergeDocs(LOG, [{ id, data: { ...entry, chatId: '', status: 'pushed', ...(p?.sent ? { browserPushed: p.sent } : {}) } }]).catch(() => {});
+      await mergeDocs(LOG, [{ id, data: { ...entry, chatId: '', status: 'pushed', ...(p?.sent ? { browserPushed: p.sent } : {}), ...(p?.paused ? { pushPaused: true } : {}) } }]).catch(() => {});
       return { pushed: p?.sent || 0, id };
     }
     const holdUntil = severity === 'critical' ? 0 : quietUntil((await routes()).quiet, at);
@@ -220,7 +220,7 @@ async function sendNotification({ title, message, lines, url, kind, icon, source
       ? await sendPush({ title: `${mark ? `${mark} ` : ''}${head}`, body: body.slice(0, 400), url: url || '/#/alerts', tag: `${src}:${head}`.slice(0, 64), urgent: severity === 'critical' })
       : null;
     // The history entry is best-effort: losing it must not lose the alert.
-    await mergeDocs(LOG, [{ id, data: { ...entry, status: holdUntil ? 'held' : 'queued', ...(holdUntil ? { holdUntil } : {}), ...(email || {}), ...(pushed?.sent ? { browserPushed: pushed.sent } : {}) } }]).catch(() => {});
+    await mergeDocs(LOG, [{ id, data: { ...entry, status: holdUntil ? 'held' : 'queued', ...(holdUntil ? { holdUntil } : {}), ...(email || {}), ...(pushed?.sent ? { browserPushed: pushed.sent } : {}), ...(pushed?.paused ? { pushPaused: true } : {}) } }]).catch(() => {});
     return { queued: id, chatId, ...(holdUntil ? { holdUntil } : {}), ...(email?.emailedAt ? { emailed: true } : {}), ...(email?.pushedAt ? { pushed: true } : {}) };
   } catch (e) {
     return { error: e.message };

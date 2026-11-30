@@ -105,7 +105,7 @@ function useRecent() {
   return [items, load]
 }
 
-export default function NotificationBell({ go }) {
+export default function NotificationBell({ go, paused = false }) {
   const [open, setOpen] = useState(false)
   const [seen, setSeen] = useState(readSeen)
   const [items, reload] = useRecent()
@@ -134,7 +134,7 @@ export default function NotificationBell({ go }) {
   return (
     <div ref={box} className="relative">
       <Button variant="glass" onClick={() => { setOpen((o) => !o); if (!open) reload() }} aria-label={unread ? `${unread} new notifications` : 'Notifications'} className="relative">
-        {push.state === 'on' ? <BellRing size={14} /> : <Bell size={14} />}
+        {paused ? <BellOff size={14} /> : push.state === 'on' ? <BellRing size={14} /> : <Bell size={14} />}
         {unread > 0 && (
           <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-red-500 px-1 text-[10px] font-semibold text-white">{unread > 9 ? '9+' : unread}</span>
         )}
@@ -159,6 +159,7 @@ export default function NotificationBell({ go }) {
                   <Button variant="primary" onClick={push.enable} disabled={push.busy}><BellRing size={12} /> Turn on</Button>
                 </div>
               ) : <span className="text-amber-300/90">{hint}</span>}
+              {paused && <div className="mt-2 text-amber-300/90">Paused on all devices. Switch Notifications back on in the sidebar.</div>}
               {push.note && <div className="mt-2 text-zinc-500">{push.note}</div>}
             </div>
             <ul className="max-h-[60vh] overflow-y-auto">
