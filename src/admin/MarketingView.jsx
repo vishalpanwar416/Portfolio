@@ -290,7 +290,8 @@ function Instagram({ data, go }) {
 // ── SEO ────────────────────────────────────────────────
 
 // App, admin and API hosts aren't meant to rank; only marketing sites are checked.
-const NOT_PUBLIC = /^(admin|app|api|api\d+|owner|restaurant|creator|automation|cms|dashboard|staging|dev)\./
+// tspc is the TSP Certification internal dashboard, served with noindex on purpose.
+const NOT_PUBLIC = /^(admin|app|api|api\d+|owner|restaurant|creator|automation|cms|dashboard|staging|dev|tspc)\./
 
 export function seoHosts(projects) {
   return [...new Set(projects
