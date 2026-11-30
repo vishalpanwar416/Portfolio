@@ -5,6 +5,7 @@ import { smoothScrollTo } from '../lib/utils.js'
 import profilePhoto from '../assets/vishal-panwar-profile.jpeg'
 import TypingAnimation from '../components/TypingAnimation'
 import { usePortfolio } from '../contexts/PortfolioContext'
+import posthog from '../lib/posthog'
 
 const ease = [0.22, 1, 0.36, 1]
 
@@ -133,6 +134,7 @@ export default function Hero() {
               className="inline-flex items-center gap-2 px-6 py-3.5 rounded-full border border-white/20 text-sm font-semibold text-gray-200 hover:bg-white/5 hover:border-white/35 transition-all"
               whileHover={{ scale: 1.03 }}
               whileTap={{ scale: 0.98 }}
+              onClick={() => posthog.capture('meeting_booking_opened', { source: 'hero' })}
             >
               <Calendar className="w-4 h-4" />
               {sectionContent.hero.cta.bookMeeting}
@@ -154,6 +156,7 @@ export default function Hero() {
               download={`${personalInfo.name.full}_Resume.pdf`}
               className="inline-flex items-center gap-2 px-5 py-3.5 rounded-full border border-white/10 text-sm text-gray-400 hover:text-white hover:border-white/25 transition-all"
               whileHover={{ scale: 1.03 }}
+              onClick={() => posthog.capture('resume_downloaded', { source: 'hero' })}
             >
               <Download className="w-4 h-4" />
               {sectionContent.hero.downloadResume}

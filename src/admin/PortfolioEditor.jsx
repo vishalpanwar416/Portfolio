@@ -11,6 +11,7 @@ import {
 import { LINK_ICONS } from '../contexts/PortfolioContext'
 import { saveDoc, timeAgo } from './data'
 import { Badge, Button, Empty, Input, Label, Section, Select, Textarea, cx } from './ui'
+import posthog from '../lib/posthog'
 
 export const PORTFOLIO_TABS = [
   { key: 'profile', label: 'Profile' },
@@ -487,6 +488,7 @@ export default function PortfolioEditor({ data, go, tab }) {
   const publish = async () => {
     await flush(draft)
     await saveDoc('portfolio', { kind: 'portfolio', published: draft, publishedAt: Date.now() })
+    posthog.capture('portfolio_content_published')
   }
   const revert = () => { if (published) { setDraft(published); flush(published) } }
   const reset = () => {

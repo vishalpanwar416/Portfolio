@@ -14,6 +14,7 @@ import ScrollProgress from './components/ScrollProgress'
 import BackToTop from './components/BackToTop'
 import { PointerGlow } from './components/Interactive'
 import { PortfolioProvider } from './contexts/PortfolioContext'
+import posthog from './lib/posthog'
 
 const LOADER_KEY = 'portfolio_loader_seen'
 

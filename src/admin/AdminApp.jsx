@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut } from 'firebase/auth'
 import {
   Bell, Briefcase, BriefcaseBusiness, ChevronRight, FolderKanban, IndianRupee, LayoutDashboard, Linkedin, LogOut, Megaphone, Menu, Plus, RefreshCw, Search, Server,
   Settings, ShieldAlert, Smartphone, X, FileText,
 } from 'lucide-react'
 import { auth } from './firebase'
+import posthog from '../lib/posthog'
 import { mergeContent } from '../contexts/PortfolioContext'
 import { GROUPS, leadsFrom, projectDocId, projectStats, saveDoc, slugify, timeAgo, useAdminData } from './data'
 import { computeAlerts } from './alerts'
@@ -683,13 +684,27 @@ export default function AdminApp() {
   const [allowed, setAllowed] = useState(false)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
+  const previousAuthUid = useRef(null)
+  const hasResolvedAuth = useRef(false)
 
   useEffect(() => {
     document.title = 'Admin · Vishal Panwar'
     return onAuthStateChanged(auth, async (u) => {
+      // Identify by Firebase UID only: no email or name goes to PostHog.
+      if (u) {
+        if (hasResolvedAuth.current && previousAuthUid.current && previousAuthUid.current !== u.uid) posthog.reset()
+        posthog.identify(u.uid)
+      } else if (hasResolvedAuth.current && previousAuthUid.current) {
+        posthog.reset()
+      }
+      previousAuthUid.current = u?.uid || null
+      hasResolvedAuth.current = true
+
       // Force a fresh token so a newly granted claim is picked up.
       const ok = u ? (await u.getIdTokenResult(true)).claims.superAdmin === true : false
-      if (ok) rememberUser(u)
+      if (ok) {
+        rememberUser(u)
+      }
       setAllowed(ok)
       setUser(u)
     })

@@ -7,6 +7,7 @@ import SectionShell from '../components/SectionShell'
 import SectionHeader from '../components/SectionHeader'
 import { usePortfolio } from '../contexts/PortfolioContext'
 import { Spotlight, useTilt } from '../components/Interactive'
+import posthog from '../lib/posthog'
 
 const ICONS = { learn: GraduationCap, docs: FileText, tasks: ListTodo, app: AppWindow }
 const host = (url) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
@@ -39,6 +40,7 @@ function AppCard({ app, index }) {
               transition={{ delay: index * 0.08 }}
               whileHover={{ y: -4 }}
               className="group relative flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03] p-6 transition-colors hover:border-white/25"
+              onClick={() => posthog.capture('app_opened', { app_position: index + 1 })}
               {...tilt}
             >
               <Spotlight />

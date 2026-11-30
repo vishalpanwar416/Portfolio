@@ -4,6 +4,7 @@ import SectionShell from '../components/SectionShell'
 import SectionHeader from '../components/SectionHeader'
 import { usePortfolio } from '../contexts/PortfolioContext'
 import { Spotlight, useTilt } from '../components/Interactive'
+import posthog from '../lib/posthog'
 
 function ProjectCard({ project, className = '', index = 0 }) {
   const { sectionContent } = usePortfolio()
@@ -57,6 +58,7 @@ function ProjectCard({ project, className = '', index = 0 }) {
             target="_blank"
             rel="noopener noreferrer"
             className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-white/10 text-gray-300 hover:bg-white/5 transition-colors"
+            onClick={() => posthog.capture('project_code_opened', { project_position: index + 1 })}
           >
             <Github className="w-3.5 h-3.5" />
             {sectionContent.portfolio.viewCode}
@@ -68,6 +70,7 @@ function ProjectCard({ project, className = '', index = 0 }) {
             target="_blank"
             rel="noopener noreferrer"
             className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white text-black hover:bg-gray-200 transition-colors ${hasGithub ? 'flex-1' : 'w-full'}`}
+            onClick={() => posthog.capture('project_demo_opened', { project_position: index + 1 })}
           >
             <ExternalLink className="w-3.5 h-3.5" />
             {sectionContent.portfolio.viewDemo}

@@ -24,3 +24,6 @@ yarn-error.log*
 .vercel
 .env*
 .monitor-state.json
+
+# PostHog wizard working files
+.posthog-wizard-cache/
