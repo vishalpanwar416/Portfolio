@@ -16,11 +16,12 @@ Goal: clients searching "freelance backend developer India", "hire DevOps / SRE 
   - `/hire/backend-developer`, `/hire/devops-engineer`, `/hire/nextjs-developer`,
     `/hire/go-developer`, `/hire/ai-developer` (Service, FAQPage, BreadcrumbList)
   - `/work`, `/work/table-tap`, `/work/sanero`, `/work/splink-pro`, `/work/aarambh`,
-    `/work/editiontv` (case studies)
+    `/work/editiontv`, `/work/ays-developers`, `/work/a-one-movers`, `/work/panwar-travels`
+    (case studies; portfolio cards link to them by project name)
   - `vercel.json` rewrites the clean URLs to `<path>/index.html` and redirects trailing slashes.
 - **Home page**: the build also puts a static summary (services and case-study links) inside
   `#root`, so non-JS crawlers see real content; React replaces it on load.
-- **Sitemap**: `build/sitemap.xml` is generated with all 13 URLs; `lastmod` comes from the git
+- **Sitemap**: `build/sitemap.xml` is generated with every page (16 URLs); `lastmod` comes from the git
   date of the content (`public/sitemap.xml` is a copy for reference).
 - **Leads**: the static pages' forms and the home contact form post to `/api/admin/lead`,
   the same flow as before (admin Leads list, phone push, Leads WhatsApp group). The message
@@ -54,6 +55,7 @@ and the existing `MONITOR_SECRET` repo secret.
 | `enquiry_form_started` | first keystroke in a form | `surface` (`home` / `hire-page`), `service` |
 | `enquiry_submitted` | lead saved (`channel: form`) or WhatsApp opened (`channel: whatsapp`) | `project_type`, `budget`, `surface` |
 | `enquiry_failed` | lead API error | `reason` |
+| `case_study_opened` | "Read the case study" on a portfolio card | `project`, `source` |
 
 Existing events (`whatsapp_enquiry_started`, `contact_link_opened`, `resume_downloaded`,
 `meeting_booking_opened`) are unchanged. Suggested PostHog funnel: `$pageview` (path starts

@@ -74,7 +74,7 @@
         "Deployment on Vercel with preview environments"
       ],
       "stack": ["Next.js", "React", "TypeScript", "Tailwind CSS", "Vercel", "Firebase", "PostgreSQL"],
-      "caseStudies": ["sanero", "table-tap"],
+      "caseStudies": ["sanero", "ays-developers", "a-one-movers", "panwar-travels"],
       "keywords": ["Next.js developer for hire", "freelance Next.js developer India", "React developer freelance"],
       "faq": [
         { "q": "Can you improve the SEO of an existing site?", "a": "Yes. I audit titles, structured data, crawlability and performance, then fix them in code. For client-rendered React apps that usually means prerendering the pages that matter." },
@@ -246,6 +246,88 @@
       "results": [],
       "stack": ["Flutter", "Node.js", "GCP", "Cloud SQL", "Terraform"],
       "services": ["devops-engineer", "backend-developer"]
+    },
+    {
+      "slug": "ays-developers",
+      "name": "AYS Developers",
+      "tagline": "A luxury real-estate website for a Dubai developer, designed and built in Next.js",
+      "title": "AYS Developers Case Study: Real-Estate Website in Next.js",
+      "description": "How I designed and built the AYS Developers website: project showcases, mall kiosks, exhibitions and SEO landing pages in Next.js on Vercel.",
+      "type": "Client project",
+      "live": "https://aysdevelopers.ae",
+      "problem": "A Dubai luxury real-estate developer needed a website that presents each project like a brochure and brings in enquiries from search.",
+      "built": [
+        "End-to-end UI/UX design and frontend development",
+        "Project showcases for Ventone, Breva, Tivanno and Q Gardens",
+        "Mall kiosk, exhibition, media and construction-update pages",
+        "Dynamic project pages with interactive maps and carousels",
+        "SEO landing pages"
+      ],
+      "results": [],
+      "stack": [
+        "Next.js",
+        "React",
+        "TypeScript",
+        "Tailwind CSS",
+        "Framer Motion",
+        "Vercel"
+      ],
+      "services": [
+        "nextjs-developer"
+      ]
+    },
+    {
+      "slug": "a-one-movers",
+      "name": "A One Movers",
+      "tagline": "A conversion-focused website for a Canadian moving company",
+      "title": "A One Movers Case Study: Moving Company Website in Next.js",
+      "description": "How I designed and built the A One Movers website: a conversion-focused, mobile-first Next.js site with service pages, reviews and contact flows.",
+      "type": "Client project",
+      "live": "https://www.aonemovers.ca",
+      "problem": "A Canadian moving company needed a site that turns visitors into quote requests, on phones as much as on desktop.",
+      "built": [
+        "Custom brand design and conversion-focused layout",
+        "Responsive, mobile-first UI",
+        "Service pages and a reviews gallery",
+        "Contact flows for quote requests",
+        "SEO-ready Next.js site on Vercel"
+      ],
+      "results": [],
+      "stack": [
+        "Next.js",
+        "TypeScript",
+        "Tailwind CSS",
+        "Framer Motion",
+        "Vercel"
+      ],
+      "services": [
+        "nextjs-developer"
+      ]
+    },
+    {
+      "slug": "panwar-travels",
+      "name": "Panwar Travels",
+      "tagline": "An SEO-first website for a Saharanpur travel agency, with no UI libraries",
+      "title": "Panwar Travels Case Study: SEO Landing Pages in Next.js",
+      "description": "How I built the Panwar Travels website: SEO landing pages for cabs, airport transfers and Char Dham trips, booking enquiries by email, in Next.js.",
+      "type": "Client project",
+      "live": "https://panwar-travels.vercel.app",
+      "problem": "A local travel agency needed to be found for cab, airport-transfer and pilgrimage searches, and to receive bookings without phone tag.",
+      "built": [
+        "SEO landing pages for cab booking, airport transfers, hill trips and Char Dham packages",
+        "Booking enquiries delivered by email with Resend",
+        "Editorial design in hand-written CSS, no UI framework",
+        "Next.js and TypeScript"
+      ],
+      "results": [],
+      "stack": [
+        "Next.js",
+        "TypeScript",
+        "Resend"
+      ],
+      "services": [
+        "nextjs-developer"
+      ]
     }
   ]
 }

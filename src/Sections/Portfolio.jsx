@@ -5,6 +5,12 @@ import SectionHeader from '../components/SectionHeader'
 import { usePortfolio } from '../contexts/PortfolioContext'
 import { Spotlight, useTilt } from '../components/Interactive'
 import posthog from '../lib/posthog'
+import services from '../data/services.json'
+
+// Projects with a static case study page (/work/<slug>), matched by name so it
+// also works for projects published from the admin.
+const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+const CASE_STUDY = Object.fromEntries(services.caseStudies.map((c) => [norm(c.name), c.slug]))
 
 function ProjectCard({ project, className = '', index = 0 }) {
   const { sectionContent } = usePortfolio()
@@ -50,6 +56,16 @@ function ProjectCard({ project, className = '', index = 0 }) {
           </span>
         ))}
       </div>
+
+      {CASE_STUDY[norm(project.title)] && (
+        <a
+          href={`/work/${CASE_STUDY[norm(project.title)]}`}
+          className="mb-4 inline-flex w-fit items-center gap-1 text-xs font-semibold text-orange-400 hover:text-orange-300 transition-colors"
+          onClick={() => posthog.capture('case_study_opened', { project: CASE_STUDY[norm(project.title)], source: 'portfolio-card' })}
+        >
+          Read the case study →
+        </a>
+      )}
 
       <div className="flex gap-2 mt-auto">
         {hasGithub && (
