@@ -5,7 +5,7 @@ export const sectionContent = {
     description: "Software engineer with 2+ years of experience shipping Gen AI products and building AI applications — currently shipping Go + Next.js at Bluecopa.",
     cta: {
       primary: "View My Work",
-      secondary: "Get In Touch",
+      secondary: "Start a Project",
       bookMeeting: "Book a Call"
     },
     downloadResume: "Download Resume",
@@ -58,12 +58,12 @@ export const sectionContent = {
   },
 
   contact: {
-    title: "Let's Connect",
-    subtitle: "Open to Backend, Full Stack, SRE/DevOps, and Go roles. Remote (India), US, or Gulf region.",
+    title: "Start a Project",
+    subtitle: "Tell me what you're building. Freelance projects, retainers and full-time roles: remote from India for clients in India, the US, Europe and the Gulf.",
     contactDetails: "Contact Details",
     contactDetailsSubtitle: "Choose your preferred way to reach out",
-    sendMessage: "Message on WhatsApp",
-    sendMessageSubtitle: "Compose a message — opens WhatsApp with your text pre-filled",
+    sendMessage: "Send an enquiry",
+    sendMessageSubtitle: "It reaches my phone straight away. I reply within one working day.",
     labels: {
       name: "Name",
       email: "Email",
@@ -72,7 +72,7 @@ export const sectionContent = {
     placeholders: {
       name: "Your name",
       email: "you@example.com",
-      message: "Tell me about the role, project, or how we can collaborate..."
+      message: "What are you building, what's the timeline, and what does done look like?"
     },
     whatsapp: {
       send: "Send via WhatsApp",

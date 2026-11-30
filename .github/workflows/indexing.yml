@@ -1,0 +1,47 @@
+name: Submit pages for indexing
+
+# Gets vishalpanwar.in's pages into search engines (api/admin/_routes/indexing.js):
+# IndexNow for new or changed sitemap URLs (Bing, Yandex and others), the
+# sitemap resubmitted to Google Search Console, and Google's index status for
+# up to 25 pages per run, saved for the admin and alerted on changes.
+# Runs after every successful production deploy, and every day at 9:30 IST.
+on:
+  deployment_status:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      all:
+        description: Send every sitemap URL to IndexNow, not only new or changed ones
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: indexing
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    # Vercel reports each deploy as a GitHub deployment; only act on a
+    # successful production one.
+    if: >-
+      github.event_name != 'deployment_status' ||
+      (github.event.deployment_status.state == 'success' && github.event.deployment.environment == 'Production')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Wait for the new sitemap to be served
+        if: github.event_name == 'deployment_status'
+        run: sleep 30
+      - name: Submit and check
+        env:
+          MONITOR_SECRET: ${{ secrets.MONITOR_SECRET }}
+          ALL: ${{ inputs.all && '1' || '0' }}
+        run: |
+          curl -fsS --max-time 240 -X POST \
+            -H "Authorization: Bearer $MONITOR_SECRET" \
+            "https://admin.vishalpanwar.in/api/admin/indexing?all=$ALL" \
+            | tee result.json | jq .
+          jq -r '"Indexed on Google: \(.indexed)/\(.total) · IndexNow sent: \(.indexNow.sent // 0) · sitemap resubmitted: \(.sitemapSubmitted)", (.errors[]? | "⚠️ " + .)' result.json >> "$GITHUB_STEP_SUMMARY"

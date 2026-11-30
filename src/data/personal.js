@@ -21,7 +21,7 @@ export const personalInfo = {
     display: "Hyderabad · Remote OK"
   },
   availability: {
-    status: "Open to Backend, Full Stack, SRE & Go roles",
+    status: "Available for freelance projects · Open to Backend, SRE & Go roles",
     badge: "Available for work",
     badgeShort: "Open",
     timezone: "IST (UTC+5:30)",

@@ -97,7 +97,7 @@ export default function Portfolio() {
   return (
     <SectionShell id="portfolio">
       <SectionHeader
-        label="04 / Work"
+        label="05 / Work"
         title={sectionContent.portfolio.title}
         subtitle={sectionContent.portfolio.subtitle}
       />

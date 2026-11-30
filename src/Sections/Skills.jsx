@@ -10,7 +10,7 @@ export default function Skills() {
   return (
     <SectionShell id="skills">
       <SectionHeader
-        label="02 / Skills"
+        label="03 / Skills"
         title={sectionContent.skills.title}
         subtitle={sectionContent.skills.subtitle}
       />

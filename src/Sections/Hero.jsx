@@ -6,6 +6,7 @@ import profilePhoto from '../assets/vishal-panwar-profile.jpeg'
 import TypingAnimation from '../components/TypingAnimation'
 import { usePortfolio } from '../contexts/PortfolioContext'
 import posthog from '../lib/posthog'
+import { startProject } from './Services'
 
 const ease = [0.22, 1, 0.36, 1]
 
@@ -107,8 +108,10 @@ export default function Hero() {
             </span>
           </motion.div>
 
+          {/* Usually the LCP element: slides in but never starts invisible. */}
           <motion.p
             {...reveal(0.52)}
+            initial={{ opacity: 1, y: 16 }}
             className="mt-6 text-sm sm:text-base text-gray-400 leading-relaxed max-w-xl border-l-2 border-white/10 pl-4"
           >
             {sectionContent.hero.description}
@@ -142,8 +145,8 @@ export default function Hero() {
             </Magnetic>
             <Magnetic>
             <motion.button
-              onClick={() => smoothScrollTo('contact')}
-              className="inline-flex items-center gap-2 px-6 py-3.5 rounded-full border border-white/10 text-sm font-semibold text-gray-400 hover:text-white hover:border-white/25 transition-all"
+              onClick={() => startProject('hero')}
+              className="inline-flex items-center gap-2 px-6 py-3.5 rounded-full border border-orange-500/40 text-sm font-semibold text-orange-300 hover:text-white hover:border-white/25 transition-all"
               whileHover={{ scale: 1.03 }}
               whileTap={{ scale: 0.98 }}
             >

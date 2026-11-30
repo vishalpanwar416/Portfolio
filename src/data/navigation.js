@@ -1,5 +1,6 @@
 export const navItems = [
   { name: "About", href: "#about" },
+  { name: "Services", href: "#services" },
   { name: "Skills", href: "#skills" },
   { name: "Certifications", href: "#certifications" },
   { name: "Portfolio", href: "#portfolio" },
@@ -8,6 +9,7 @@ export const navItems = [
 
 export const footerLinks = [
   "About",
+  "Services",
   "Skills",
   "Portfolio",
   "Apps",

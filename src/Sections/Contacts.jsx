@@ -1,38 +1,80 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
-import { User, MessageSquare, Mail, Download, Calendar } from 'lucide-react'
+import { User, MessageSquare, Mail, Download, Calendar, Briefcase, Send } from 'lucide-react'
 import SectionShell from '../components/SectionShell'
 import SectionHeader from '../components/SectionHeader'
 import { usePortfolio } from '../contexts/PortfolioContext'
 import posthog from '../lib/posthog'
+import services from '../data/services.json'
 
-// Copy of the enquiry for the admin's Leads list; WhatsApp still opens either way.
-function logLead({ name, email, message }) {
-  if (!name.trim() && !email.trim()) return
+const PROJECT_TYPES = [...services.services.map((s) => s.name), 'Full-time role', 'Something else']
+
+/**
+ * Sends the enquiry to the admin's Leads list (api/admin/lead.js), which
+ * pushes it to the phone and the Leads WhatsApp group. Resolves when saved.
+ */
+async function sendLead({ name, email, message, project }) {
   const params = new URLSearchParams(window.location.search)
-  fetch('/api/admin/lead', {
+  const r = await fetch('/api/admin/lead', {
     method: 'POST',
     keepalive: true,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      name, email, message,
+      name, email,
+      message: [project && `Project: ${project}`, message].filter(Boolean).join('\n\n'),
       site: window.location.hostname,
       page: window.location.pathname,
       referrer: document.referrer,
       utm: { source: params.get('utm_source') || 'portfolio', medium: params.get('utm_medium') || 'contact-form', campaign: params.get('utm_campaign') || '' },
     }),
-  }).catch(() => {})
+  })
+  const body = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(body.error || 'Couldn’t send your message')
 }
 
 export default function Contact() {
   const { contactLinks, personalInfo, sectionContent, externalLinks } = usePortfolio()
-  const [formData, setFormData] = useState({ name: '', email: '', message: '' })
+  const [formData, setFormData] = useState({ name: '', email: '', message: '', project: PROJECT_TYPES[0] })
   const [isFocused, setIsFocused] = useState({})
   const [whatsappSent, setWhatsappSent] = useState(false)
+  const [status, setStatus] = useState({ state: 'idle', text: '' })
+  const started = useRef(false)
+
+  // "Start a project" buttons elsewhere on the page pick the project type.
+  useEffect(() => {
+    const onEnquire = (e) => {
+      const project = e.detail?.project
+      if (project && PROJECT_TYPES.includes(project)) setFormData((prev) => ({ ...prev, project }))
+    }
+    window.addEventListener('portfolio:enquire', onEnquire)
+    return () => window.removeEventListener('portfolio:enquire', onEnquire)
+  }, [])
 
   const handleInputChange = (e) => {
     const { name, value } = e.target
+    if (!started.current) {
+      started.current = true
+      posthog.capture('enquiry_form_started', { surface: 'home' })
+    }
     setFormData((prev) => ({ ...prev, [name]: value }))
+  }
+
+  const submitForm = async (e) => {
+    e.preventDefault()
+    if (!formData.name.trim() || !formData.email.trim()) {
+      setStatus({ state: 'error', text: 'Add your name and email so I can reply.' })
+      return
+    }
+    setStatus({ state: 'sending', text: 'Sending…' })
+    try {
+      await sendLead(formData)
+      posthog.capture('enquiry_submitted', { channel: 'form', surface: 'home', project_type: formData.project })
+      setStatus({ state: 'sent', text: 'Thanks! Your message reached me. I’ll reply within one working day.' })
+      setFormData((prev) => ({ ...prev, message: '' }))
+    } catch (err) {
+      posthog.capture('enquiry_failed', { surface: 'home', reason: String(err.message).slice(0, 80) })
+      setStatus({ state: 'error', text: `${err.message}. Try WhatsApp or email below.` })
+    }
   }
 
   const createWhatsAppMessage = () => {
@@ -42,6 +84,9 @@ export default function Contact() {
     let message = `${sectionContent.contact.whatsapp.greeting}%0A%0A`
     if (formData.name.trim()) {
       message += `My name is ${encodeURIComponent(formData.name.trim())}%0A%0A`
+    }
+    if (formData.project) {
+      message += `Project: ${encodeURIComponent(formData.project)}%0A%0A`
     }
     if (formData.message.trim()) {
       message += `${encodeURIComponent(formData.message.trim())}%0A%0A`
@@ -57,7 +102,7 @@ export default function Contact() {
   return (
     <SectionShell id="contact" className="pb-20">
       <SectionHeader
-        label="06 / Contact"
+        label="07 / Contact"
         title={sectionContent.contact.title}
         subtitle={sectionContent.contact.subtitle}
       />
@@ -134,7 +179,7 @@ export default function Contact() {
           <h3 className="text-lg font-semibold text-gray-200 mb-1">{sectionContent.contact.sendMessage}</h3>
           <p className="text-sm text-gray-500 mb-6">{sectionContent.contact.sendMessageSubtitle}</p>
 
-          <div className="space-y-5">
+          <form className="space-y-5" onSubmit={submitForm} noValidate>
             <div className="grid sm:grid-cols-2 gap-4">
               <div>
                 <label htmlFor="name" className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-gray-500 mb-2">
@@ -177,6 +222,22 @@ export default function Contact() {
             </div>
 
             <div>
+              <label htmlFor="project" className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-gray-500 mb-2">
+                <Briefcase className="w-3.5 h-3.5" />
+                What do you need?
+              </label>
+              <select
+                id="project"
+                name="project"
+                value={formData.project}
+                onChange={handleInputChange}
+                className="w-full px-4 py-3 rounded-xl border border-white/10 bg-black/40 text-gray-300 outline-none focus:border-white/30 transition-all"
+              >
+                {PROJECT_TYPES.map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </div>
+
+            <div>
               <label htmlFor="message" className="flex items-center gap-1.5 text-xs uppercase tracking-wider text-gray-500 mb-2">
                 <MessageSquare className="w-3.5 h-3.5" />
                 {sectionContent.contact.labels.message}
@@ -196,12 +257,26 @@ export default function Contact() {
               />
             </div>
 
+            <button
+              type="submit"
+              disabled={status.state === 'sending'}
+              className="w-full py-3.5 px-6 rounded-xl font-semibold text-sm transition-all flex items-center justify-center gap-2 bg-white text-black hover:bg-gray-200 disabled:opacity-60"
+            >
+              <Send className="w-4 h-4" />
+              {status.state === 'sending' ? 'Sending…' : 'Send enquiry'}
+            </button>
+            {status.text && (
+              <p role="status" aria-live="polite" className={`text-sm text-center ${status.state === 'error' ? 'text-red-300' : status.state === 'sent' ? 'text-green-300' : 'text-gray-400'}`}>
+                {status.text}
+              </p>
+            )}
+
             <motion.a
               href={whatsappSent ? '#' : whatsappUrl}
               target="_blank"
               rel="noopener noreferrer"
               className={`w-full py-3.5 px-6 rounded-xl font-semibold text-sm transition-all flex items-center justify-center gap-2 ${
-                whatsappSent ? 'bg-gray-800 text-gray-400 cursor-default' : 'bg-white text-black hover:bg-gray-200'
+                whatsappSent ? 'bg-gray-800 text-gray-400 cursor-default' : 'border border-white/15 text-gray-300 hover:text-white hover:border-white/30'
               }`}
               onClick={(e) => {
                 if (whatsappSent) {
@@ -212,8 +287,9 @@ export default function Contact() {
                   e.preventDefault()
                   return
                 }
-                logLead(formData)
+                if (formData.name.trim() || formData.email.trim()) sendLead(formData).catch(() => {})
                 posthog.capture('whatsapp_enquiry_started')
+                posthog.capture('enquiry_submitted', { channel: 'whatsapp', surface: 'home', project_type: formData.project })
                 setWhatsappSent(true)
                 setTimeout(() => setWhatsappSent(false), 4000)
               }}
@@ -234,7 +310,7 @@ export default function Contact() {
                 {personalInfo.contact.email}
               </a>
             </p>
-          </div>
+          </form>
         </motion.div>
       </div>
     </SectionShell>

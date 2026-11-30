@@ -5,6 +5,7 @@ import { smoothScrollTo } from '../lib/utils.js'
 import logo from '../assets/logo.png'
 import { navItems } from '../data'
 import { usePortfolio } from '../contexts/PortfolioContext'
+import posthog from '../lib/posthog'
 
 export default function Navbar() {
   const { sectionContent } = usePortfolio()
@@ -67,6 +68,7 @@ export default function Navbar() {
   }, [isOpen])
 
   const handleNavClick = (sectionId) => {
+    if (sectionId === 'contact' || sectionId === 'services') posthog.capture('hire_cta_clicked', { source: 'nav', target: sectionId, page: '/' })
     smoothScrollTo(sectionId)
     setIsOpen(false)
   }

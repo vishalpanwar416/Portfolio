@@ -9,7 +9,7 @@ export default function Certifications() {
   return (
     <SectionShell id="certifications">
       <SectionHeader
-        label="03 / Credentials"
+        label="04 / Credentials"
         title={sectionContent.certifications.title}
         subtitle={sectionContent.certifications.subtitle}
       />

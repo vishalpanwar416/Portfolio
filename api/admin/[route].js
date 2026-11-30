@@ -10,6 +10,7 @@ const routes = {
   domains: require('./_routes/domains'),
   firebase: require('./_routes/firebase'),
   github: require('./_routes/github'),
+  indexing: require('./_routes/indexing'),
   instagram: require('./_routes/instagram'),
   jobs: require('./_routes/jobs'),
   laptop: require('./_routes/laptop'),

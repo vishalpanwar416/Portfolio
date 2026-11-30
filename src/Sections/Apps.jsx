@@ -18,7 +18,7 @@ export default function Apps() {
   const text = sectionContent.apps || { title: 'Try My Apps', subtitle: '' }
   return (
     <SectionShell id="apps">
-      <SectionHeader label="05 / Apps" title={text.title} subtitle={text.subtitle} />
+      <SectionHeader label="06 / Apps" title={text.title} subtitle={text.subtitle} />
       <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
         {appLinks.map((app, index) => <AppCard key={app.url} app={app} index={index} />)}
       </div>

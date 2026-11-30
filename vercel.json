@@ -38,10 +38,18 @@
       "has": [{ "type": "host", "value": "learn.vishalpanwar.in" }],
       "destination": "/",
       "permanent": true
-    }
+    },
+    { "source": "/hire/", "destination": "/hire", "permanent": true },
+    { "source": "/hire/:slug/", "destination": "/hire/:slug", "permanent": true },
+    { "source": "/work/", "destination": "/work", "permanent": true },
+    { "source": "/work/:slug/", "destination": "/work/:slug", "permanent": true }
   ],
   "rewrites": [
-    { "source": "/sdc", "destination": "/sdc/index.html" }
+    { "source": "/sdc", "destination": "/sdc/index.html" },
+    { "source": "/hire", "destination": "/hire/index.html" },
+    { "source": "/hire/:slug", "destination": "/hire/:slug/index.html" },
+    { "source": "/work", "destination": "/work/index.html" },
+    { "source": "/work/:slug", "destination": "/work/:slug/index.html" }
   ],
   "headers": [
     {

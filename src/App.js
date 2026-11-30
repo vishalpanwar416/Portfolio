@@ -1,63 +1,55 @@
-import { useState } from 'react'
-import { AnimatePresence } from 'framer-motion'
 import Navbar from './components/navbar.jsx'
 import Hero from './Sections/Hero'
 import About from './Sections/About'
-import Skills from './Sections/Skills'
-import Certifications from './Sections/Certifications'
-import Portfolio from './Sections/Portfolio'
-import Apps from './Sections/Apps'
-import Contact from './Sections/Contacts'
-import Footer from './Sections/Footer'
-import LoadingScreen from './components/LoadingScreen'
+import Services from './Sections/Services'
+import { lazy, Suspense, useEffect } from 'react'
 import ScrollProgress from './components/ScrollProgress'
 import BackToTop from './components/BackToTop'
 import { PointerGlow } from './components/Interactive'
 import { PortfolioProvider } from './contexts/PortfolioContext'
-import posthog from './lib/posthog'
 
-const LOADER_KEY = 'portfolio_loader_seen'
+// Below-the-fold sections load as their own chunks right after the first
+// render, so the hero paints without waiting for the whole page to mount.
+const Skills = lazy(() => import('./Sections/Skills'))
+const Certifications = lazy(() => import('./Sections/Certifications'))
+const Portfolio = lazy(() => import('./Sections/Portfolio'))
+const Apps = lazy(() => import('./Sections/Apps'))
+const Contact = lazy(() => import('./Sections/Contacts'))
+const Footer = lazy(() => import('./Sections/Footer'))
 
+/** Mounted with the lazy sections: honours links like vishalpanwar.in/#contact. */
+function ScrollToHash() {
+  useEffect(() => {
+    const id = decodeURIComponent(window.location.hash.slice(1))
+    if (id) document.getElementById(id)?.scrollIntoView()
+  }, [])
+  return null
+}
+
+// The first-visit splash screen (components/LoadingScreen) used to hold the
+// page for at least 1.2s, which pushed mobile LCP past 19s in Lighthouse.
+// The page now renders straight away; the component is kept if it's wanted back.
 export default function App() {
-  const [isLoading, setIsLoading] = useState(() => {
-    try {
-      return !sessionStorage.getItem(LOADER_KEY)
-    } catch {
-      return true
-    }
-  })
-
-  const handleLoadComplete = () => {
-    try {
-      sessionStorage.setItem(LOADER_KEY, '1')
-    } catch {
-      /* ignore */
-    }
-    setIsLoading(false)
-  }
-
   return (
     <PortfolioProvider>
       <ScrollProgress />
       <BackToTop />
-      <AnimatePresence mode="wait">
-        {isLoading ? (
-          <LoadingScreen key="loading" onComplete={handleLoadComplete} />
-        ) : (
-          <div key="content" className="min-h-screen bg-black relative">
-            <PointerGlow />
-            <Navbar />
-            <Hero />
-            <About />
-            <Skills />
-            <Certifications />
-            <Portfolio />
-            <Apps />
-            <Contact />
-            <Footer />
-          </div>
-        )}
-      </AnimatePresence>
+      <div className="min-h-screen bg-black relative">
+        <PointerGlow />
+        <Navbar />
+        <Hero />
+        <About />
+        <Services />
+        <Suspense fallback={<div className="min-h-screen bg-black" />}>
+          <Skills />
+          <Certifications />
+          <Portfolio />
+          <Apps />
+          <Contact />
+          <Footer />
+          <ScrollToHash />
+        </Suspense>
+      </div>
     </PortfolioProvider>
   )
 }

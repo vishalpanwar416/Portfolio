@@ -1,0 +1,251 @@
+{
+  "_note": "Freelance offer: read by the Services section (src/Sections/Services.jsx) and by scripts/build-seo-pages.mjs, which turns it into the static /hire and /work pages and the sitemap at build time. Edit here, rebuild, and both stay in sync. Leave priceHint empty to show 'Fixed quote after a free call'.",
+  "site": "https://vishalpanwar.in",
+  "responseTime": "within one working day",
+  "hub": {
+    "path": "/hire",
+    "title": "Hire a Freelance Backend & DevOps Developer in India | Vishal Panwar",
+    "description": "Freelance backend, DevOps/SRE, Go and Next.js developer in India. APIs, Kubernetes, Terraform, CI/CD and Gen AI features, shipped to production. Remote for clients in India, the US, Europe and the Gulf.",
+    "h1": "Hire a freelance backend & DevOps engineer",
+    "intro": "I'm Vishal Panwar, a software engineer in Hyderabad, India. I build backends, cloud infrastructure and Gen AI features for startups and small teams, and I run them in production. You get one engineer who can design the API, write the Terraform, set up CI/CD and stay on call for it."
+  },
+  "services": [
+    {
+      "slug": "backend-developer",
+      "name": "Backend development",
+      "short": "APIs, databases, payments and integrations in Go and Node.js.",
+      "title": "Freelance Backend Developer in India (Go, Node.js, PostgreSQL) | Vishal Panwar",
+      "description": "Hire a freelance backend developer in India for REST APIs, PostgreSQL, payments, webhooks and integrations in Go and Node.js, deployed on GCP or AWS with tests and monitoring.",
+      "h1": "Freelance backend developer for APIs that hold up in production",
+      "intro": "I design and build backends in Go and Node.js/TypeScript: REST APIs, PostgreSQL schemas, auth, payments and webhooks, background jobs and third-party integrations. Everything ships with CI/CD, logs and alerts, so you know it works after launch day too.",
+      "deliverables": [
+        "REST APIs in Go or Node.js/TypeScript with clear contracts",
+        "PostgreSQL schema design, migrations and query tuning",
+        "Payments, subscriptions and webhook handling",
+        "Auth, roles and admin panels",
+        "Queues, scheduled jobs and third-party integrations",
+        "Deployment to GCP or AWS with monitoring and alerts"
+      ],
+      "stack": ["Go", "Node.js", "TypeScript", "PostgreSQL", "Redis", "Firebase", "GCP", "AWS", "Docker"],
+      "caseStudies": ["splink-pro", "aarambh", "table-tap"],
+      "keywords": ["freelance backend developer India", "hire backend developer", "Go backend developer", "Node.js API developer"],
+      "faq": [
+        { "q": "Which backend languages do you work in?", "a": "Mostly Go and Node.js with TypeScript, on PostgreSQL. I pick based on your team: Go for services that need throughput and simple deployment, TypeScript when your team already writes it." },
+        { "q": "Can you take over an existing codebase?", "a": "Yes. I start with a short review of the code, infrastructure and open issues, then fix the riskiest problems first and keep the system running while I do it." }
+      ]
+    },
+    {
+      "slug": "devops-engineer",
+      "name": "DevOps & SRE",
+      "short": "Kubernetes, Terraform, CI/CD, monitoring and cloud cost on GCP and AWS.",
+      "title": "Hire a Freelance DevOps / SRE Engineer (Kubernetes, Terraform, GCP, AWS) | Vishal Panwar",
+      "description": "Freelance DevOps and SRE engineer in India: Kubernetes (GKE), Terraform, Helm, ArgoCD, CI/CD pipelines, Prometheus and Grafana monitoring, and cloud cost cleanup on GCP and AWS.",
+      "h1": "Freelance DevOps & SRE engineer for Kubernetes, Terraform and CI/CD",
+      "intro": "I run production Kubernetes on GCP with Terraform, Helm and ArgoCD in my day job, and I set up the same for clients: infrastructure as code, CI/CD that deploys on merge, dashboards and alerts that catch problems before users do, and a cloud bill you understand.",
+      "deliverables": [
+        "Infrastructure as code with Terraform on GCP or AWS",
+        "Kubernetes (GKE) or serverless (Cloud Run, ECS Fargate) setups",
+        "CI/CD pipelines with GitHub Actions, Helm and ArgoCD",
+        "Prometheus and Grafana dashboards, uptime checks and alerts",
+        "Cloud cost review and right-sizing",
+        "Runbooks and handover so your team can own it"
+      ],
+      "stack": ["Kubernetes", "GKE", "Terraform", "Helm", "ArgoCD", "GitHub Actions", "Prometheus", "Grafana", "GCP", "AWS", "Docker"],
+      "caseStudies": ["editiontv", "splink-pro", "table-tap"],
+      "keywords": ["hire DevOps freelancer", "freelance SRE", "Kubernetes consultant India", "Terraform freelancer"],
+      "faq": [
+        { "q": "Do you work on GCP or AWS?", "a": "Both. My day-to-day production work is Kubernetes on GCP; client projects run on GCP (Cloud Run, Cloud SQL, GKE) and AWS (ECS Fargate, Aurora, KMS, Cognito), all in Terraform." },
+        { "q": "Will my team be able to run it after you leave?", "a": "That is the goal of every engagement: everything is in code in your repositories and cloud accounts, with a written runbook and a handover session." }
+      ]
+    },
+    {
+      "slug": "nextjs-developer",
+      "name": "Next.js websites & apps",
+      "short": "Fast, SEO-ready Next.js sites, dashboards and admin panels.",
+      "title": "Next.js Developer for Hire in India: SEO-Ready Sites & Dashboards | Vishal Panwar",
+      "description": "Hire a freelance Next.js developer in India for fast, SEO-ready marketing sites, prerendered landing pages, dashboards and admin panels, deployed on Vercel with analytics and lead capture.",
+      "h1": "Next.js developer for fast, SEO-ready sites and dashboards",
+      "intro": "I build Next.js sites that load fast and rank: prerendered landing pages, structured data, clean URLs, and contact flows that send leads straight to you. I also build the dashboards and admin panels behind them.",
+      "deliverables": [
+        "Marketing sites and landing pages, prerendered for SEO",
+        "Structured data, sitemaps and Core Web Vitals work",
+        "Dashboards and admin panels with auth and roles",
+        "Lead capture, analytics and email or WhatsApp notifications",
+        "Deployment on Vercel with preview environments"
+      ],
+      "stack": ["Next.js", "React", "TypeScript", "Tailwind CSS", "Vercel", "Firebase", "PostgreSQL"],
+      "caseStudies": ["sanero", "table-tap"],
+      "keywords": ["Next.js developer for hire", "freelance Next.js developer India", "React developer freelance"],
+      "faq": [
+        { "q": "Can you improve the SEO of an existing site?", "a": "Yes. I audit titles, structured data, crawlability and performance, then fix them in code. For client-rendered React apps that usually means prerendering the pages that matter." },
+        { "q": "Do you design the UI too?", "a": "Yes. I have designed and built sites end to end, including for real-estate, e-commerce and services clients. If you already have Figma designs, I build from those." }
+      ]
+    },
+    {
+      "slug": "go-developer",
+      "name": "Go (Golang) development",
+      "short": "Go services and microservices built for speed and simple operations.",
+      "title": "Go (Golang) Developer for Hire: Freelance APIs & Microservices | Vishal Panwar",
+      "description": "Hire a freelance Go (Golang) developer for REST APIs, modular monoliths and microservices, data ingestion pipelines and PostgreSQL backends, deployed on Kubernetes, Cloud Run or ECS.",
+      "h1": "Go (Golang) developer for APIs and microservices",
+      "intro": "I write Go every day: REST APIs, a modular-monolith API for a sports-assessment platform, and microservices that ingest tens of thousands of posts a day. Go gives you fast services that are simple to deploy and cheap to run.",
+      "deliverables": [
+        "Go REST APIs and modular monoliths",
+        "Microservices and data ingestion pipelines",
+        "PostgreSQL access, migrations and performance tuning",
+        "Latency and reliability work on existing Go services",
+        "Containerised deployment on Kubernetes, Cloud Run or ECS"
+      ],
+      "stack": ["Go", "PostgreSQL", "Docker", "Kubernetes", "Cloud Run", "ECS Fargate", "Terraform"],
+      "caseStudies": ["splink-pro"],
+      "keywords": ["Go developer for hire", "Golang freelancer India", "hire Golang developer"],
+      "faq": [
+        { "q": "Can you speed up an existing Go service?", "a": "Usually, yes. I profile it, fix the slow queries and hot paths, and add the metrics that show the difference. At Bluecopa I cut p95 latency on Go REST APIs by about 40%." },
+        { "q": "Monolith or microservices?", "a": "For most products, a well-structured modular monolith first. It is faster to build and cheaper to run, and it can be split later where load actually demands it." }
+      ]
+    },
+    {
+      "slug": "ai-developer",
+      "name": "Gen AI & LLM features",
+      "short": "RAG, AI assistants and LLM automation added to real products.",
+      "title": "Freelance Gen AI / LLM Developer: RAG, Agents & AI Features | Vishal Panwar",
+      "description": "Hire a freelance Gen AI developer to add LLM features to your product: RAG over your data, AI assistants, content pipelines and automation with OpenAI, Claude on Amazon Bedrock or self-hosted models.",
+      "h1": "Freelance Gen AI developer for LLM features that ship",
+      "intro": "I add AI features to real products, not demos: RAG analytics over restaurant data, AI creator matching, coaching guidance with Claude on Amazon Bedrock, and an automated content pipeline that posts every day. I also run self-hosted models when data can't leave your servers.",
+      "deliverables": [
+        "RAG over your documents or database",
+        "AI assistants and in-product copilots",
+        "LLM automation pipelines and agents",
+        "Self-hosted models behind an OpenAI-compatible API",
+        "Evaluation, cost and latency tracking"
+      ],
+      "stack": ["OpenAI", "Claude", "Amazon Bedrock", "Ollama", "Python", "Node.js", "Go", "PostgreSQL"],
+      "caseStudies": ["table-tap", "sanero", "splink-pro"],
+      "keywords": ["freelance AI developer India", "hire LLM developer", "RAG developer freelance"],
+      "faq": [
+        { "q": "Which AI models do you use?", "a": "Whatever fits the job and budget: OpenAI models, Claude on Amazon Bedrock, or open models run on your own servers with Ollama when data has to stay private." },
+        { "q": "How do you keep AI costs under control?", "a": "By caching, using smaller models where they're good enough, and tracking cost per request from day one, so there are no surprises on the bill." }
+      ]
+    }
+  ],
+  "engagements": [
+    { "name": "Fixed-scope project", "body": "An MVP, an API, a website or an infrastructure setup with a written scope, a fixed quote and weekly demos.", "priceHint": "" },
+    { "name": "Monthly retainer", "body": "Ongoing backend, DevOps or on-call capacity for a set number of days a month. Good for teams without a full-time engineer for it.", "priceHint": "" },
+    { "name": "Audit & fix", "body": "A review of your infrastructure, performance, cloud bill or SEO, with a prioritised report, then the fixes if you want them.", "priceHint": "" }
+  ],
+  "process": [
+    { "name": "Free 30-minute call", "body": "You explain the problem; I ask questions and say honestly whether I'm the right fit." },
+    { "name": "Written proposal", "body": "Scope, timeline and a fixed quote, usually within two working days." },
+    { "name": "Build in the open", "body": "Work happens in your repositories and cloud accounts, with weekly demos." },
+    { "name": "Launch and handover", "body": "Monitoring, docs and a handover session, so you own everything." }
+  ],
+  "faq": [
+    { "q": "Do you work with clients outside India?", "a": "Yes. I work remotely with clients in India, the US, Europe and the Gulf. I'm on IST (UTC+5:30) and keep a few hours of overlap with your team." },
+    { "q": "How much does a project cost?", "a": "It depends on scope. After a free 30-minute call I send a written proposal with a fixed quote, so you know the cost before any work starts." },
+    { "q": "Who owns the code?", "a": "You do. I work in your repositories and cloud accounts, and everything is handed over at the end." },
+    { "q": "How quickly do you reply?", "a": "Enquiries sent through this site reach my phone straight away, and I reply within one working day." },
+    { "q": "Can you sign an NDA?", "a": "Yes, happy to sign your NDA before we discuss details." }
+  ],
+  "caseStudies": [
+    {
+      "slug": "table-tap",
+      "name": "Table Tap",
+      "tagline": "Contactless QR ordering for restaurants, with AI analytics on a private AI stack",
+      "title": "Table Tap Case Study: QR Ordering with GPT-4 RAG Analytics | Vishal Panwar",
+      "description": "How I built Table Tap, contactless QR food ordering for restaurants with GPT-4 RAG analytics, event-driven notifications and a self-hosted AI stack. React, Node.js, MongoDB and GCP.",
+      "type": "My product",
+      "live": "https://table-tap.in",
+      "problem": "Restaurants lose time and orders when guests wait for a waiter to take an order, and owners have little insight into what sells.",
+      "built": [
+        "Contactless QR ordering: guests order from the table on their phone",
+        "Operator dashboard with GPT-4 RAG analytics over orders",
+        "Event-driven notifications with Twilio",
+        "A private AI stack: Ollama models behind an OpenAI-compatible /v1 API, reached through Cloudflare Tunnel",
+        "Deployment on GCP Cloud Run"
+      ],
+      "results": ["80% faster order processing", "Used by 10K+ customers"],
+      "stack": ["React", "Node.js", "MongoDB", "OpenAI", "Ollama", "GCP", "Twilio", "Cloudflare Tunnel"],
+      "services": ["backend-developer", "ai-developer", "devops-engineer"]
+    },
+    {
+      "slug": "sanero",
+      "name": "Sanero Media",
+      "tagline": "An AI-powered influencer-marketing firm, with a Next.js site prerendered for SEO",
+      "title": "Sanero Media Case Study: Next.js SEO Site & AI Creator Matching | Vishal Panwar",
+      "description": "How I built Sanero Media: a Next.js 16 site with 49 prerendered SEO routes, an admin for creators, brands and campaigns, AI brand-creator matching and automated Instagram posting.",
+      "type": "My company",
+      "live": "https://sanero.in",
+      "problem": "An influencer-marketing firm needs to be found by brands on Google, and to match brands with the right creators quickly.",
+      "built": [
+        "Next.js 16 site with every page prerendered for SEO",
+        "Admin for creators, brands and campaigns",
+        "AI brand-creator matching",
+        "Campaign proposals that brands approve by link",
+        "Automated Instagram posting"
+      ],
+      "results": ["49 prerendered SEO routes"],
+      "stack": ["Next.js", "TypeScript", "Firebase", "Vercel", "LLM"],
+      "services": ["nextjs-developer", "ai-developer"]
+    },
+    {
+      "slug": "splink-pro",
+      "name": "Splink Pro",
+      "tagline": "Athlete assessment for schools and academies: Go API, Next.js, offline-first Flutter, all on AWS",
+      "title": "Splink Pro Case Study: Go API, Flutter & AWS Terraform Platform | Vishal Panwar",
+      "description": "How I built Splink Pro, an athlete assessment platform: a Go modular-monolith API, Next.js console, offline-first Flutter assessor app and Claude on Amazon Bedrock, on AWS ECS Fargate and Aurora via Terraform.",
+      "type": "Client project",
+      "live": "https://splinkpro.ai",
+      "problem": "Schools and academies assess athletes in the field, often without a signal, and need scores coaches can trust and explain.",
+      "built": [
+        "Go modular-monolith API on PostgreSQL",
+        "Next.js console and portals",
+        "Offline-first Flutter app for assessors in the field",
+        "Explainable individual and cohort scores",
+        "Guidance generated with Claude on Amazon Bedrock",
+        "AWS infrastructure in Terraform: ECS Fargate, Aurora, KMS, Cognito"
+      ],
+      "results": [],
+      "stack": ["Go", "PostgreSQL", "Next.js", "Flutter", "Python", "AWS", "Terraform"],
+      "services": ["go-developer", "backend-developer", "devops-engineer", "ai-developer"]
+    },
+    {
+      "slug": "aarambh",
+      "name": "Aarambh",
+      "tagline": "A fitness app with subscriptions and payment webhooks on Azure",
+      "title": "Aarambh Case Study: Fitness App Backend, Payments & Admin | Vishal Panwar",
+      "description": "How I built the Aarambh fitness app for a client: a Flutter app, a strict-TypeScript Express 5 backend for payments, subscriptions and webhooks on Azure, and a React admin panel.",
+      "type": "Client project",
+      "live": "https://aarambh.app",
+      "problem": "A fitness business needed an app with paid subscriptions it could trust, and an admin team that could handle plans, cancellations and support without a developer.",
+      "built": [
+        "Flutter app with workout charts",
+        "Strict-TypeScript Express 5 backend for payments, subscriptions and webhooks",
+        "Deployment on Azure with PostgreSQL",
+        "React + TanStack Query admin: comp plans, cancellations and an audit log"
+      ],
+      "results": [],
+      "stack": ["Flutter", "Node.js", "TypeScript", "PostgreSQL", "Firebase", "Azure", "React"],
+      "services": ["backend-developer"]
+    },
+    {
+      "slug": "editiontv",
+      "name": "EditionTV",
+      "tagline": "A news platform for independent journalism, with GCP infrastructure in Terraform",
+      "title": "EditionTV Case Study: News Platform on GCP with Terraform | Vishal Panwar",
+      "description": "How I built EditionTV, a news platform for independent, investigative journalism: a Flutter reader app, Node.js backend and CMS, a reel audio service and GCP infrastructure in Terraform.",
+      "type": "Client project",
+      "live": "https://editiontv.com",
+      "problem": "An independent newsroom needed apps on Android, iOS and the web, a CMS for live coverage, and infrastructure a small team could afford to run.",
+      "built": [
+        "Flutter reader app for Android, iOS and web",
+        "Node.js backend and CMS with live blogs on a 30-second timeline",
+        "Search, bookmarks, history and on-device text-to-speech",
+        "A reel audio service",
+        "GCP infrastructure in Terraform with Cloud SQL"
+      ],
+      "results": [],
+      "stack": ["Flutter", "Node.js", "GCP", "Cloud SQL", "Terraform"],
+      "services": ["devops-engineer", "backend-developer"]
+    }
+  ]
+}

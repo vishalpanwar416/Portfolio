@@ -1,89 +1,126 @@
-# SEO Implementation Guide
+# SEO and freelance enquiries
 
-## ✅ Implemented SEO Enhancements
+Goal: clients searching "freelance backend developer India", "hire DevOps / SRE freelancer",
+"Next.js / Go developer for hire" find vishalpanwar.in and send an enquiry.
 
-### 1. Meta Tags
-- **Title Tag**: Optimized with keywords (Full-Stack Developer, AI & Cloud Engineer, Flutter Enthusiast)
-- **Meta Description**: Comprehensive 160-character description with key skills
-- **Keywords**: Extensive keyword list covering all specializations
-- **Robots Meta**: Configured for optimal crawling
-- **Theme Color**: Matched to site design (#0a0a0a)
-- **Geographic Tags**: Added location information (India)
+## How it fits together
 
-### 2. Open Graph Tags (Facebook/LinkedIn)
-- Complete OG tags for social media sharing
-- Image dimensions specified (1200x630)
-- Alt text for images
-- Site name and locale configured
+- **`src/data/services.json`**: the freelance offer (services, engagement types, process, FAQ,
+  case studies). It is the single source for both:
+  - the **Services** section on the home page (`src/Sections/Services.jsx`);
+  - the static pages built by **`scripts/build-seo-pages.mjs`**, which runs after
+    `react-scripts build` (`npm run build`).
+- **Static pages** (plain HTML, crawlable without JavaScript, each with its own title,
+  description, canonical, OG/Twitter tags, JSON-LD and an enquiry form):
+  - `/hire`: services hub (ProfessionalService + OfferCatalog, FAQPage, BreadcrumbList)
+  - `/hire/backend-developer`, `/hire/devops-engineer`, `/hire/nextjs-developer`,
+    `/hire/go-developer`, `/hire/ai-developer` (Service, FAQPage, BreadcrumbList)
+  - `/work`, `/work/table-tap`, `/work/sanero`, `/work/splink-pro`, `/work/aarambh`,
+    `/work/editiontv` (case studies)
+  - `vercel.json` rewrites the clean URLs to `<path>/index.html` and redirects trailing slashes.
+- **Home page**: the build also puts a static summary (services and case-study links) inside
+  `#root`, so non-JS crawlers see real content; React replaces it on load.
+- **Sitemap**: `build/sitemap.xml` is generated with all 13 URLs; `lastmod` comes from the git
+  date of the content (`public/sitemap.xml` is a copy for reference).
+- **Leads**: the static pages' forms and the home contact form post to `/api/admin/lead`,
+  the same flow as before (admin Leads list, phone push, Leads WhatsApp group). The message
+  starts with `Project: …` (and `Budget: …` on the static pages). UTM medium is
+  `hire-page` or `contact-form`.
 
-### 3. Twitter Card Tags
-- Large image card format
-- Creator and site handles added
-- Optimized descriptions
+## Indexing job
 
-### 4. Structured Data (JSON-LD)
-- **Person Schema**: Complete profile with contact info, skills, education, work
-- **WebSite Schema**: Site information with search action
-- **ProfessionalService Schema**: Services offered
+`api/admin/_routes/indexing.js`, run by `.github/workflows/indexing.yml` after every successful
+production deploy, every day at 9:30 IST, and on demand (Actions → "Submit pages for indexing").
 
-### 5. Sitemap
-- All major sections included
-- Proper priorities and change frequencies
-- Last modified dates
-- XML schema validation
+1. Reads the live sitemap.
+2. **IndexNow** (Bing, Yandex, Seznam, Naver…): submits new or changed URLs. The key file is
+   `public/05ab1742dc60ac729461cf55052f2a25.txt` (public by design).
+3. **Google**: resubmits the sitemap in Search Console. Google doesn't support IndexNow, and its
+   Indexing API is only allowed for job-posting and livestream pages, so the sitemap is the
+   supported route.
+4. **URL Inspection**: checks up to 25 pages per run (oldest check first) and records verdict,
+   coverage and last crawl in the `seo-indexing` doc in `vp_sites`. Sends a `seo` alert when
+   a page newly gets indexed or drops out. `GET /api/admin/indexing` returns the state.
 
-### 6. Robots.txt
-- Properly configured for all search engines
-- Sitemap location specified
-- Crawl-delay for server protection
+Needs: the `GCP_SA_KEY` service account added to the `vishalpanwar.in` Search Console
+property as **Owner** (sitemap submit needs Owner; inspection works with Full/Restricted),
+and the existing `MONITOR_SECRET` repo secret.
 
-### 7. PWA Manifest
-- Enhanced with description and categories
-- Theme colors matched
-- Proper orientation and language settings
+## Conversion funnel (PostHog events)
 
-## 📋 Next Steps for Further SEO
+| Event | Where | Properties |
+|---|---|---|
+| `hire_cta_clicked` | Hero "Start a Project", nav, Services cards, static-page buttons | `source`, `service`, `page` |
+| `enquiry_form_started` | first keystroke in a form | `surface` (`home` / `hire-page`), `service` |
+| `enquiry_submitted` | lead saved (`channel: form`) or WhatsApp opened (`channel: whatsapp`) | `project_type`, `budget`, `surface` |
+| `enquiry_failed` | lead API error | `reason` |
 
-### Recommended Actions:
-1. **Create OG Image**: Create a 1200x630px image at `/public/og-image.png`
-2. **Google Search Console**: Submit sitemap to Google Search Console
-3. **Bing Webmaster Tools**: Submit sitemap to Bing
-4. **Analytics**: Add Google Analytics or Plausible Analytics
-5. **Page Speed**: Optimize images and implement lazy loading
-6. **Core Web Vitals**: Monitor and optimize LCP, FID, CLS
+Existing events (`whatsapp_enquiry_started`, `contact_link_opened`, `resume_downloaded`,
+`meeting_booking_opened`) are unchanged. Suggested PostHog funnel: `$pageview` (path starts
+with `/hire` or `/`) → `hire_cta_clicked` → `enquiry_form_started` → `enquiry_submitted`.
 
-### Testing Tools:
-- [Google Rich Results Test](https://search.google.com/test/rich-results)
-- [Google Mobile-Friendly Test](https://search.google.com/test/mobile-friendly)
-- [PageSpeed Insights](https://pagespeed.web.dev/)
-- [Schema Markup Validator](https://validator.schema.org/)
+PostHog now loads after the page is idle on both the SPA (`src/lib/posthog.js`, calls are
+queued until then) and the static pages.
 
-## 🔍 Current SEO Score Factors
+## Before / after (2026-12-01)
 
-### ✅ Strengths:
-- Comprehensive meta tags
-- Structured data implemented
-- Mobile-responsive design
-- Fast loading (React optimized)
-- Semantic HTML structure
-- Proper heading hierarchy
-- Alt text on images
-- Clean URL structure
+### Titles and descriptions
 
-### 📈 Areas for Improvement:
-- Add OG image (1200x630px)
-- Implement analytics tracking
-- Add breadcrumb schema (if needed)
-- Create blog section for content marketing
-- Add internal linking strategy
-- Implement lazy loading for images
+| | Before | After |
+|---|---|---|
+| Home title | Vishal Panwar \| Software Engineer \| Backend · DevOps · SRE | Vishal Panwar \| Freelance Backend & DevOps Engineer in India (Go, Next.js, Kubernetes) |
+| Home description | job-seeking ("open to remote and hybrid roles") | hire intent: services, stack, "free 30-minute call" |
+| Other pages | none (one URL) | 12 static pages with intent-specific titles, e.g. "Hire a Freelance DevOps / SRE Engineer (Kubernetes, Terraform, GCP, AWS)" |
 
-## 📊 Monitoring
+### Structured data
 
-After deployment, monitor:
-1. Google Search Console for indexing status
-2. Page speed metrics
-3. Core Web Vitals
-4. Search rankings for target keywords
-5. Social media sharing previews
+| Before | After |
+|---|---|
+| Person, WebSite, ProfilePage on `/` | Same, Person now `makesOffer` → ProfessionalService; plus ProfessionalService with an OfferCatalog of 5 Services on `/` and `/hire`; Service + FAQPage + BreadcrumbList on each `/hire/*`; CreativeWork + BreadcrumbList on each `/work/*`; CollectionPage on `/work` |
 
+FAQ rich results are only shown for a few authoritative sites now, but FAQPage still describes
+the visible FAQ.
+
+### Crawlability
+
+| Before | After |
+|---|---|
+| `#root` empty without JS; a one-paragraph `<noscript>` | Static summary in `#root` + 12 static pages; `/api/` disallowed in robots.txt |
+| sitemap: 1 URL, lastmod 2026-07-19; never submitted to Search Console | 13 URLs, git-dated lastmod; submitted in Search Console on 2026-12-01; resubmitted by the job |
+
+### Lighthouse (local production build, python static server, median of 3 runs)
+
+| | Perf | SEO | FCP | LCP | TBT | CLS |
+|---|---|---|---|---|---|---|
+| Home, mobile, before | 26 | 100 | 5.9 s | 23.5 s | 3,827 ms | 0 |
+| Home, mobile, after | 48 | 100 | 1.5 s | 5.6 s | 3,178 ms | 0.027 |
+| Home, desktop, before | 41 | 100 | 1.4 s | 4.4 s | 638 ms | 0.001 |
+| Home, desktop, after | 70 | 100 | 0.8 s | 1.8 s | 573 ms | 0.002 |
+| `/hire/backend-developer`, mobile | 93 | 100 | 0.9 s | 0.9 s | 320 ms | 0 |
+
+Live site before (single run, Vercel): mobile perf 34 (LCP 19.7 s), desktop 71, SEO 100.
+The machine was under load during the local runs, so TBT is inflated in both columns; compare
+the columns with each other rather than with field data.
+
+What changed for performance:
+- removed the first-visit splash screen (it held the page for ≥1.2 s and was the main LCP cost);
+- PostHog loaded on idle instead of in the main bundle (main.js 266 KB → 134 KB gzipped);
+- below-the-fold sections lazy-loaded; the hero's LCP paragraph no longer starts invisible;
+- fonts: one `<link>` with the 7 weights in use instead of three chained CSS `@import`s
+  (4 families, 27 weights);
+- `logo.png` / `favicon.png` were 1024 px, 1.3 MB each (loaded twice): now 160–512 px, 2–18 KB.
+
+### Search Console baseline (29 Aug – 28 Nov 2026)
+
+13 clicks, 466 impressions, CTR 2.8%, average position 5.7. Queries: only branded
+("vishal panwar" 212 impressions / 8 clicks, "credaihomes", "stacky"). No non-branded
+hire-intent queries yet: that's what the new pages target. Check again 4–8 weeks after deploy.
+
+## Next ideas
+
+- Tighten titles to ~60 characters and descriptions to ~155 where Google truncates them.
+- More case studies (AYS Developers, A One Movers, Discovr.ai) and one page per city/region
+  only if Search Console shows demand.
+- Short technical write-ups (e.g. "Terraform for Cloud Run", "Go API p95 latency") linking to
+  the matching `/hire/*` page.
+- Show the `seo-indexing` doc in the admin Marketing → SEO view.
