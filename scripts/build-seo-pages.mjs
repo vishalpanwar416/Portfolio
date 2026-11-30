@@ -275,8 +275,8 @@ ${enquiryForm(s.name)}`,
 
 // /work
 write('work', page({
-  path: '/work', title: 'Case Studies: Backend, DevOps, Next.js & Gen AI Projects | Vishal Panwar',
-  description: 'Case studies of products I built and run: Table Tap, Sanero Media, Splink Pro, Aarambh and EditionTV. Backends in Go and Node.js, infrastructure on GCP, AWS and Azure, Next.js sites and Gen AI features.',
+  path: '/work', title: 'Case Studies: Backend, DevOps & Gen AI | Vishal Panwar',
+  description: 'Products I built and run: Table Tap, Sanero Media, Splink Pro, Aarambh and EditionTV. Go and Node.js backends, GCP, AWS, Next.js and Gen AI.',
   jsonld: [{
     '@context': 'https://schema.org', '@type': 'CollectionPage', name: 'Case studies', url: `${SITE}/work`,
     author: personLd,

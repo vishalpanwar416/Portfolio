@@ -102,8 +102,8 @@ export const sectionContent = {
 
   meta: {
     siteUrl: "https://vishalpanwar.in",
-    title: "Vishal Panwar | Software Engineer | Backend · DevOps · SRE",
-    description: "Vishal Panwar — software engineer with 2+ years building Go and Next.js services and running them on production Kubernetes on GCP with Terraform, Helm and ArgoCD at Bluecopa. Based in Hyderabad, open to remote and hybrid roles.",
+    title: "Vishal Panwar | Freelance Backend & DevOps Engineer, India",
+    description: "Freelance backend, DevOps/SRE and Gen AI engineer in India. Go and Next.js APIs, Kubernetes, Terraform and CI/CD on GCP and AWS. Free 30-minute call.",
     keywords: "Vishal Panwar, Software Engineer, Backend Engineer, DevOps Engineer, SRE, Site Reliability Engineer, Platform Engineer, Kubernetes, GKE, Terraform, Helm, ArgoCD, GCP, AWS, Prometheus, Grafana, CI/CD, Go, Golang, Next.js, Python, Portfolio, Hyderabad, Remote",
     ogTitle: "Vishal Panwar | Software Engineer · Backend · DevOps",
     ogDescription: "Building Go and Next.js services and running them on production Kubernetes on GCP with Terraform, Helm, ArgoCD, Prometheus and Grafana. 2+ years at Bluecopa.",
