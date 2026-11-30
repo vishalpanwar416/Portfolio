@@ -7,6 +7,11 @@ on:
   schedule:
     - cron: '30 2 * * 1'
   workflow_dispatch:
+    inputs:
+      test_message:
+        description: Only send a sample new-lessons message (changes nothing)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -16,7 +21,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  test-message:
+    if: ${{ inputs.test_message }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Send a sample new-lessons message
+        env:
+          MONITOR_SECRET: ${{ secrets.MONITOR_SECRET }}
+        run: |
+          curl -fsS --max-time 60 -X POST \
+            -H "Authorization: Bearer $MONITOR_SECRET" \
+            -H "Content-Type: application/json" \
+            -d '{"source":"learn","kind":"test","icon":"📚","title":"Test: 4 new lessons on your study checklist","lines":["Sample of the weekly message, nothing changed.","HLD · Mobile Systems: Photo Gallery, News Feed","HLD · AI Systems: AI Chatbot, Enterprise RAG System","4 lessons, about 38m of reading."],"url":"https://learn.vishalpanwar.in"}' \
+            https://admin.vishalpanwar.in/api/admin/notify | tee -a "$GITHUB_STEP_SUMMARY"
+
   sync:
+    if: ${{ !inputs.test_message }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
