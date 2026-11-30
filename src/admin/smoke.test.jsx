@@ -8,7 +8,7 @@ import InfraView from './InfraView'
 import MoneyView from './MoneyView'
 import ProjectView from './ProjectView'
 import SettingsView from './SettingsView'
-import MarketingView, { followUpDue, replyText, seoIssues, utmUrl } from './MarketingView'
+import MarketingView, { followUpDue, indexingRows, replyText, seoIssues, utmUrl } from './MarketingView'
 import PortfolioEditor, { builtInContent } from './PortfolioEditor'
 import { mergeContent } from '../contexts/PortfolioContext'
 import LinkedInView from './LinkedInView'
@@ -463,4 +463,19 @@ test('Reminders card is absent without reminder data', () => {
   const { Reminders } = require('./AlertRouting')
   const { container } = render(<Reminders laptop={{ at: new Date().toISOString() }} />)
   expect(container.innerHTML).toBe('')
+})
+
+test('Indexing panel lists pages, not-indexed first', () => {
+  const doc = { kind: 'seo-indexing', updatedAt: Date.now(), total: 3, indexed: 1, sitemapSubmittedAt: Date.now(), indexNow: { sent: 3, at: Date.now() }, errors: [],
+    urls: [
+      { url: 'https://vishalpanwar.in/', verdict: 'PASS', inspectedAt: Date.now() },
+      { url: 'https://vishalpanwar.in/hire', verdict: 'NEUTRAL', coverage: 'Discovered - currently not indexed', inspectedAt: Date.now() },
+      { url: 'https://vishalpanwar.in/work' },
+    ] }
+  expect(indexingRows(doc).map((r) => [r.path, r.label])).toEqual([['/work', 'Not checked yet'], ['/hire', 'Not indexed'], ['/', 'Indexed']])
+  expect(indexingRows(null)).toEqual([])
+  render(<MarketingView data={{ ...data, docs: { ...data.docs, 'seo-indexing': doc } }} go={go} tab="seo" />)
+  screen.getByText('Indexing · vishalpanwar.in')
+  screen.getByText('1/3')
+  screen.getByText('Discovered - currently not indexed')
 })

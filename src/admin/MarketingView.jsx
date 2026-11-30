@@ -380,6 +380,86 @@ function Seo({ data }) {
   )
 }
 
+// ── Indexing (vishalpanwar.in) ─────────────────────────
+// The `seo-indexing` doc written by api/admin/_routes/indexing.js, which runs
+// after every production deploy and daily (.github/workflows/indexing.yml).
+
+const VERDICT = { PASS: ['green', 'Indexed'], NEUTRAL: ['amber', 'Not indexed'], FAIL: ['red', 'Error'], PARTIAL: ['amber', 'Partial'] }
+
+/** Rows for the indexing table: not-indexed first, then by path. */
+export function indexingRows(doc) {
+  const rank = (u) => (u.verdict === 'PASS' ? 2 : u.verdict ? 1 : 0)
+  return (doc?.urls || [])
+    .map((u) => {
+      const [tone, label] = VERDICT[u.verdict] || ['zinc', 'Not checked yet']
+      return { ...u, path: u.url.replace(/^https?:\/\/[^/]+/, '') || '/', tone, label }
+    })
+    .sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path))
+}
+
+function Indexing({ data }) {
+  const doc = data.docs?.['seo-indexing']
+  const rows = useMemo(() => indexingRows(doc), [doc])
+  const [run, setRun] = useState({ busy: false, msg: '' })
+  const runNow = async () => {
+    setRun({ busy: true, msg: '' })
+    try {
+      const r = await api('/api/admin/indexing', { method: 'POST' })
+      setRun({ busy: false, msg: `Done · ${r.indexed}/${r.total} indexed · IndexNow sent ${r.indexNow?.sent ?? 0}${r.errors?.length ? ` · ${r.errors.length} error${r.errors.length === 1 ? '' : 's'}` : ''}` })
+    } catch (e) {
+      setRun({ busy: false, msg: e.message })
+    }
+  }
+  const total = doc?.total ?? rows.length
+  const indexed = doc?.indexed ?? rows.filter((r) => r.verdict === 'PASS').length
+
+  return (
+    <Section
+      title="Indexing · vishalpanwar.in"
+      action={<Button variant="glass" onClick={runNow} disabled={run.busy}><RefreshCw size={13} className={run.busy ? 'animate-spin' : ''} /> {run.busy ? 'Running…' : 'Run now'}</Button>}
+    >
+      {!doc ? <Empty>The indexing job hasn’t run yet. It runs after each production deploy and daily at 9:30 IST.</Empty> : (
+        <>
+          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Stat label="Indexed on Google" value={`${indexed}/${total}`} sub={<Progress value={indexed} max={total || 1} className="mt-1.5" />} />
+            <Stat label="Last run" value={timeAgo(doc.updatedAt)} />
+            <Stat label="Sitemap to Google" value={doc.sitemapSubmittedAt ? timeAgo(doc.sitemapSubmittedAt) : 'Never'} />
+            <Stat label="IndexNow" value={doc.indexNow?.at ? timeAgo(doc.indexNow.at) : 'Never'} sub={doc.indexNow ? `${doc.indexNow.sent} URL${doc.indexNow.sent === 1 ? '' : 's'} sent` : undefined} />
+          </div>
+          {doc.errors?.length > 0 && (
+            <div className="mb-3 flex flex-wrap gap-1.5">{doc.errors.map((e) => <Badge key={e} tone="red">{e}</Badge>)}</div>
+          )}
+          <table className="w-full table-fixed text-xs">
+            <thead>
+              <tr className="text-left text-[11px] uppercase tracking-[0.08em] text-zinc-600">
+                <th className="pb-1.5 font-normal">Page</th>
+                <th className="w-28 pb-1.5 font-normal">Google</th>
+                <th className="hidden w-24 pb-1.5 font-normal sm:table-cell">Last crawl</th>
+                <th className="hidden w-24 pb-1.5 font-normal sm:table-cell">Checked</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/[0.04]">
+              {rows.map((r) => (
+                <tr key={r.url}>
+                  <td className="truncate py-1.5 pr-2" title={r.coverage || r.url}>
+                    <a href={r.url} target="_blank" rel="noreferrer" className="text-zinc-300 hover:text-white">{r.path}</a>
+                    {r.coverage && r.verdict !== 'PASS' && <div className="truncate text-[11px] text-zinc-600">{r.coverage}</div>}
+                  </td>
+                  <td className="py-1.5"><Badge tone={r.tone}>{r.label}</Badge></td>
+                  <td className="hidden py-1.5 text-zinc-500 sm:table-cell">{r.lastCrawl ? timeAgo(r.lastCrawl) : '—'}</td>
+                  <td className="hidden py-1.5 text-zinc-500 sm:table-cell">{timeAgo(r.inspectedAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+      {run.msg && <div className="mt-3 text-xs text-zinc-400">{run.msg}</div>}
+      <div className="mt-3 text-xs text-zinc-600">Google URL Inspection checks up to 25 pages per run, oldest first. New pages usually take days to a few weeks to be indexed.</div>
+    </Section>
+  )
+}
+
 // ── Search Console ─────────────────────────────────────
 
 const pos = (v) => (v == null ? '—' : v.toFixed(1))
@@ -966,7 +1046,7 @@ export default function MarketingView({ data, go, tab }) {
       {current === 'posts' && <PostsView />}
       {current === 'logs' && <LogsView />}
       {current === 'calendar' && <CalendarView docs={data.docs} />}
-      {current === 'seo' && <Seo data={data} />}
+      {current === 'seo' && <div className="space-y-5"><Indexing data={data} /><Seo data={data} /></div>}
       {current === 'search' && <Search data={data} go={go} />}
       {current === 'speed' && <Vitals data={data} />}
       {current === 'campaigns' && <Campaigns data={data} go={go} leads={leads} />}
