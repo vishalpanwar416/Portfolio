@@ -1,0 +1,135 @@
+<!--meta
+{
+  "title": "How to Control LLM API Costs in Production",
+  "description": "Practical ways to cut LLM API costs: per-feature cost tracking, prompt caching, model routing, output limits, batching, user budgets and evaluation.",
+  "h1": "Controlling LLM API costs in production",
+  "summary": "LLM spend is input tokens plus output tokens, multiplied by price, per call. Measure it per feature first, then apply the levers in order of payoff: caching, smaller models for easy requests, shorter context, output limits, batching and budgets.",
+  "category": "Gen AI",
+  "date": "2026-12-01",
+  "services": ["ai-developer"],
+  "faq": [
+    { "q": "How do I calculate the cost of an LLM API call?", "a": "Read the token counts from the usage object in the response, then multiply uncached input tokens, cached input tokens and output tokens by their separate per-token prices and add them up. Output tokens usually cost several times more than input tokens." },
+    { "q": "What is the fastest way to reduce LLM API costs?", "a": "Measure cost per feature first, because one feature usually dominates. After that, the common large wins are prompt caching for a long repeated prefix, routing simple requests to a smaller model, and trimming context you did not need to send." },
+    { "q": "Does prompt caching change the model's answers?", "a": "No. Provider prompt caching reuses the processing of an identical prompt prefix and the model still generates a fresh response. An exact-match response cache is different: it returns a stored answer, so use it only where repeated answers are acceptable." }
+  ]
+}
+-->
+<p>Short answer: you cannot control what you do not measure, so log tokens and cost for every call, tagged with the feature that made it. Then work down the list: cache what repeats, send easy requests to a smaller model, stop sending context nobody needs, cap output, batch anything that can wait, and put a budget on every user. Keep a fixed evaluation set so each saving is checked against quality before it ships.</p>
+
+<h2>Track cost per request and per feature from day one</h2>
+
+<p>Every provider returns token counts with the response. Cost is computed from them:</p>
+
+<pre><code>cost = uncached_input_tokens * input_price
+     + cached_input_tokens   * cached_input_price
+     + output_tokens         * output_price
+</code></pre>
+
+<p>Prices are quoted per million tokens and differ for each of the three terms, with output the most expensive. They also change, so keep them in a config table and never hard-code them. Field names differ slightly between providers. In OpenAI's Chat Completions API the counts are <code>usage.prompt_tokens</code>, <code>usage.completion_tokens</code> and <code>usage.prompt_tokens_details.cached_tokens</code> (cached tokens are included in the prompt total). In Anthropic's Messages API they are <code>usage.input_tokens</code>, <code>usage.output_tokens</code>, <code>usage.cache_read_input_tokens</code> and <code>usage.cache_creation_input_tokens</code>. With reasoning models, the hidden reasoning tokens are billed as output.</p>
+
+<p>Wrap the client once so no call can skip the log:</p>
+
+<pre><code>// prices: USD per million tokens, loaded from config per model
+function costUsd(usage, price) {
+  const cached = usage.prompt_tokens_details?.cached_tokens ?? 0
+  const uncached = usage.prompt_tokens - cached
+  return (
+    uncached * price.input +
+    cached * price.cachedInput +
+    usage.completion_tokens * price.output
+  ) / 1_000_000
+}
+</code></pre>
+
+<pre><code>CREATE TABLE llm_calls (
+  id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  feature       text NOT NULL,        -- 'support-reply', 'order-insights'
+  user_id       bigint,
+  model         text NOT NULL,
+  input_tokens  integer NOT NULL,
+  cached_tokens integer NOT NULL DEFAULT 0,
+  output_tokens integer NOT NULL,
+  cost_usd      numeric(12, 6) NOT NULL,
+  latency_ms    integer NOT NULL
+);
+
+SELECT feature, count(*) AS calls, sum(cost_usd) AS cost,
+       round(avg(input_tokens)) AS avg_in, round(avg(output_tokens)) AS avg_out
+FROM llm_calls
+WHERE created_at &gt;= now() - interval '7 days'
+GROUP BY feature
+ORDER BY cost DESC;
+</code></pre>
+
+<p>That one query usually shows a single feature producing most of the spend, and whether its problem is input size, output size or call volume. Each has a different fix.</p>
+
+<h2>The levers, and what each one costs you</h2>
+
+<table>
+<thead><tr><th>Lever</th><th>Reduces</th><th>What you give up</th></tr></thead>
+<tbody>
+<tr><td>Provider prompt caching</td><td>Price of a repeated input prefix</td><td>Nothing, if the prompt is ordered well</td></tr>
+<tr><td>Exact-match response cache</td><td>Whole calls</td><td>Freshness and variety of answers</td></tr>
+<tr><td>Routing to a smaller model</td><td>Price per token</td><td>Quality on hard inputs, unless evaluated</td></tr>
+<tr><td>Trimming context</td><td>Input tokens</td><td>Recall, if you cut something relevant</td></tr>
+<tr><td>Output limits</td><td>Output tokens, and runaway responses</td><td>Truncated answers if set too low</td></tr>
+<tr><td>Batch API</td><td>Price per token</td><td>Latency: results arrive hours later</td></tr>
+<tr><td>Budgets and rate limits</td><td>Abuse and worst-case spend</td><td>Some users hit a limit</td></tr>
+</tbody>
+</table>
+
+<h2>Caching: two different things</h2>
+
+<p><strong>Provider prompt caching</strong> discounts input tokens when the start of your prompt is identical to a recent request. The model still generates a new answer; only the processing of the shared prefix is reused. OpenAI applies it automatically once a prompt passes a minimum length. Anthropic asks you to mark cache breakpoints with <code>cache_control</code>, charges a premium to write the cache and a much lower price to read it. Either way the rule is the same: put stable content first (system instructions, tool definitions, few-shot examples, a long reference document) and variable content last (the user's message, retrieved chunks, timestamps). A date or user name near the top of the system prompt breaks the cache for everything after it. Check the cached-token field in your logs to confirm it is working.</p>
+
+<p><strong>An exact-match response cache</strong> skips the call entirely. Hash the model, the parameters and the full prompt, store the response in Redis with a TTL, and return it on a hit. It suits deterministic work where the same input recurs: classifying a product title, translating a fixed string, extracting fields from a document that has not changed. It does not suit conversations, anything personalised, or answers that depend on live data. Never share cached responses across users if the prompt contained one user's private data.</p>
+
+<h2>Route easy requests to smaller models</h2>
+
+<p>Many calls in a product are simple: classify intent, extract a date, rewrite a sentence, decide which tool to use. A small model handles these at a fraction of the per-token price of a flagship model, and faster. Two routing patterns work in practice:</p>
+
+<ul>
+<li><strong>Static routing by feature.</strong> Each feature is assigned a model after evaluation. Simple, predictable and where most of the saving is.</li>
+<li><strong>Escalation.</strong> Try the small model first and escalate when a check fails: invalid JSON, a low-confidence label, a missing required field. Only worth it if the escalation rate stays low, since an escalated request pays for both calls.</li>
+</ul>
+
+<p>For steady, narrow workloads a model on your own hardware is a third option; see <a href="/guides/self-hosted-llm-ollama-openai-api">running a self-hosted LLM with Ollama</a> for when that works out.</p>
+
+<h2>Trim context and cap output</h2>
+
+<p>Input tokens grow quietly. The usual causes are full chat history resent on every turn, too many retrieved chunks, verbose tool results and a system prompt that has collected paragraphs over months.</p>
+
+<ul>
+<li>Keep the last few turns verbatim and replace older ones with a running summary.</li>
+<li>Retrieve fewer, better chunks. Improving retrieval lets you send 5 chunks where you sent 20; <a href="/guides/rag-over-postgresql-database">RAG over a PostgreSQL database</a> covers hybrid retrieval.</li>
+<li>Strip tool results to the fields the model needs before adding them to the conversation.</li>
+<li>Do not send every tool definition on every call if a feature uses two of them.</li>
+</ul>
+
+<p>For output, always set a token limit (<code>max_completion_tokens</code> in OpenAI's Chat Completions API, <code>max_tokens</code> in Anthropic's). It is a ceiling against runaway responses, not a way to get shorter answers: a response that hits the limit is cut off mid-sentence. To get shorter answers, ask for them ("answer in at most three sentences") and use structured output so the model returns fields, not prose. With reasoning models, the reasoning effort setting is also a cost control, because reasoning tokens are billed as output.</p>
+
+<h2>Batch offline work</h2>
+
+<p>Nightly summaries, backfilling embeddings, tagging a catalogue and running evaluations do not need an answer in seconds. OpenAI's Batch API and Anthropic's Message Batches API accept a file of requests, complete them asynchronously within about a day, and bill them at a discount to the synchronous price. The engineering cost is a job that submits the batch, polls for completion and handles partial failures.</p>
+
+<h2>Rate limits and per-user budgets</h2>
+
+<p>Without limits, your worst-case bill is set by your most enthusiastic user, or by a script someone pointed at your endpoint. Limit by tokens, not only by request count, since one request can cost a thousand times more than another:</p>
+
+<ul>
+<li>A per-user daily or monthly token budget, kept as a counter in Redis and incremented from the usage object after each call.</li>
+<li>A cap on input size per request, enforced before the call is made.</li>
+<li>A cap on steps in any agent loop, so a confused agent stops after a fixed number of tool calls.</li>
+<li>A spend limit and billing alerts in the provider's dashboard as the last line of defence.</li>
+</ul>
+
+<p>Decide what happens at the limit: a clear message, a slower queue or a smaller model are all better than a silent failure. The counter mechanics are the same as for any API; see <a href="/guides/design-rate-limiter">designing a rate limiter</a>.</p>
+
+<h2>Evaluate, so cheaper does not mean worse</h2>
+
+<p>Every lever above except prompt caching can lower quality, and the drop is rarely visible in a quick manual test. Keep a fixed set of real inputs per feature, 50 to 200 depending on how varied they are, with expected outputs or grading rules. For classification and extraction, compare against labels. For free text, grade with a rubric, by a person or by a stronger model whose grading you have spot-checked.</p>
+
+<p>Run the set before any change to model, prompt, context or limits, and record accuracy next to cost per request. The decision is then a comparison of two numbers, not an impression. Re-run it when a provider updates a model alias you depend on, and pin model versions where the provider allows it so behaviour does not change underneath you.</p>
+
+<p>Cost reviews like this, alongside the features themselves, are part of my <a href="/hire/ai-developer">Gen AI development</a> work.</p>

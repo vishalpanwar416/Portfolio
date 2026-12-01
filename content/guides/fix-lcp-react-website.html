@@ -1,0 +1,164 @@
+<!--meta
+{
+  "title": "How to Fix Slow LCP on a React Website",
+  "description": "Find the LCP element on a React site and fix what delays it: splash screens, blocking font CSS, oversized images, heavy bundles and eager analytics.",
+  "h1": "Fixing a slow Largest Contentful Paint on a React website",
+  "summary": "Slow LCP on a React site usually comes from a short list of causes, and the order you check them in matters. Here is how to find the LCP element, the five causes with their fixes, and how to read lab and field numbers afterwards.",
+  "category": "Next.js & SEO",
+  "date": "2026-12-01",
+  "services": ["nextjs-developer"],
+  "faq": [
+    { "q": "What is a good LCP score?", "a": "Google's threshold for a good Largest Contentful Paint is 2.5 seconds or less for at least 75 percent of real page visits. Between 2.5 and 4 seconds needs improvement, and above 4 seconds is poor." },
+    { "q": "Why is my React app's LCP so slow?", "a": "In a client-rendered app nothing is painted until the JavaScript bundle has downloaded, parsed and run, so bundle size sets the floor. On top of that, splash screens, entrance animations, blocking font CSS and large images each delay the largest element further." },
+    { "q": "Why is my Lighthouse LCP worse than what users see?", "a": "Mobile Lighthouse simulates a slow phone on a throttled connection with an empty cache, which is harsher than most real visits. Use it to compare before and after a change, and use field data from PageSpeed Insights or Search Console to judge what users experience." }
+  ]
+}
+-->
+<p>Short answer: find out which element is the LCP, then find out what it is waiting for. On React sites it is nearly always one of five things, and I check them in this order: a splash screen or entrance animation hiding content that is ready, render-blocking font CSS, an oversized image, a heavy main bundle with analytics loaded eagerly, and every section of the page mounting at once. Fix the first one that applies, measure, and repeat.</p>
+
+<p>Largest Contentful Paint is the time from navigation until the largest image or text block in the viewport is painted. Google counts 2.5 seconds or less as good, measured at the 75th percentile of real visits.</p>
+
+<h2>Find the LCP element first</h2>
+
+<p>Do not guess. The LCP element is often a heading or a cookie banner, not the hero image you expected.</p>
+
+<ul>
+<li><strong>Lighthouse</strong> (Chrome DevTools, mobile mode): the "Largest Contentful Paint element" audit names the node and splits the time into phases.</li>
+<li><strong>DevTools Performance panel</strong>: record a page load with CPU and network throttling. The LCP marker on the timeline links to the element, and the network track shows what loaded before it.</li>
+<li><strong>In code</strong>, with the <code>web-vitals</code> package, which also works for real users:</li>
+</ul>
+
+<pre><code>import { onLCP } from 'web-vitals/attribution'
+
+onLCP((metric) =&gt; {
+  console.log(metric.value, metric.attribution)
+  // attribution includes the element selector and the four phases below
+})
+</code></pre>
+
+<p>The phases tell you where to look:</p>
+
+<table>
+<thead><tr><th>Phase</th><th>What it is</th><th>If it is large</th></tr></thead>
+<tbody>
+<tr><td>Time to first byte</td><td>Server and network before any HTML arrives</td><td>Hosting, redirects, no CDN, slow server rendering</td></tr>
+<tr><td>Resource load delay</td><td>Time until the browser starts fetching the LCP image</td><td>The image is discovered late: set in CSS or rendered by JavaScript</td></tr>
+<tr><td>Resource load duration</td><td>Download time of the LCP image</td><td>The file is too big, or competes with other downloads</td></tr>
+<tr><td>Element render delay</td><td>Time from resource ready to painted</td><td>Blocking CSS or fonts, JavaScript that must run first, animations</td></tr>
+</tbody>
+</table>
+
+<p>For a text LCP the two resource phases are zero and almost everything is render delay. In a client-rendered React app that delay includes downloading and executing the whole bundle, because the element does not exist until React creates it.</p>
+
+<h2>Cause 1: splash screens and entrance animations</h2>
+
+<p>A loading screen that shows for two seconds before revealing the page adds two seconds to LCP, exactly. The content was ready and you chose not to paint it. The same goes for a hero that starts at <code>opacity: 0</code> and fades in after a delay, or a heading animated in by a library that waits for the whole page to load.</p>
+
+<p>The fix is to remove the wait. Delete the splash screen, or show it only while something is truly loading. Render above-the-fold content in its final state on first paint and keep entrance animations for content further down.</p>
+
+<h2>Cause 2: render-blocking font CSS and chained @import</h2>
+
+<p>A stylesheet in the head blocks rendering until it has downloaded. A font stylesheet from another origin adds a DNS lookup, a connection and a request before the first paint. An <code>@import</code> inside a CSS file is worse: the browser discovers the second file only after downloading and parsing the first, so the requests run one after another.</p>
+
+<ul>
+<li>Remove every <code>@import url(...)</code> for fonts from your CSS. Load fonts from one place.</li>
+<li>Consolidate families and weights. Each weight is a separate file; most sites need two or three.</li>
+<li>Self-host the font files as WOFF2 where you can, and preload the one used by the LCP text.</li>
+<li>Use <code>font-display: swap</code> (or <code>optional</code>) so text paints in a fallback font immediately.</li>
+</ul>
+
+<pre><code>&lt;link rel="preload" href="/fonts/inter-var.woff2" as="font" type="font/woff2" crossorigin&gt;
+&lt;style&gt;
+  @font-face {
+    font-family: "Inter";
+    src: url("/fonts/inter-var.woff2") format("woff2");
+    font-weight: 100 900;
+    font-display: swap;
+  }
+&lt;/style&gt;
+</code></pre>
+
+<p>The <code>crossorigin</code> attribute is required on font preloads even for same-origin files; without it the font is downloaded twice. If you stay on Google Fonts, add <code>&amp;display=swap</code> to the URL and a <code>preconnect</code> to <code>https://fonts.gstatic.com</code>.</p>
+
+<h2>Cause 3: oversized images</h2>
+
+<p>A logo displayed at 200 pixels wide does not need to be a 1.3 MB PNG, yet this is one of the most common findings. On a throttled mobile connection a file that size takes seconds by itself.</p>
+
+<ul>
+<li>Resize to the largest size actually displayed, times two for high-density screens, and export as WebP or AVIF.</li>
+<li>Use <code>srcset</code> and <code>sizes</code> so phones get a smaller file than desktops.</li>
+<li>Set <code>width</code> and <code>height</code> so the layout does not shift when the image arrives.</li>
+<li>Make the LCP image discoverable in the HTML and give it priority. Never lazy-load it.</li>
+</ul>
+
+<pre><code>&lt;link rel="preload" as="image" href="/hero-800.webp"
+      imagesrcset="/hero-480.webp 480w, /hero-800.webp 800w, /hero-1600.webp 1600w"
+      imagesizes="(max-width: 768px) 100vw, 800px"&gt;
+
+&lt;img src="/hero-800.webp"
+     srcset="/hero-480.webp 480w, /hero-800.webp 800w, /hero-1600.webp 1600w"
+     sizes="(max-width: 768px) 100vw, 800px"
+     width="800" height="450" alt="Product dashboard"
+     fetchpriority="high"&gt;
+</code></pre>
+
+<p>The preload matters most in a client-rendered app, where the <code>img</code> tag does not exist until React runs. Images below the fold get <code>loading="lazy"</code>.</p>
+
+<h2>Cause 4: a heavy main bundle and eager analytics</h2>
+
+<p>In a client-rendered app the bundle is on the critical path: no JavaScript, no content. Inspect what is in it with <code>source-map-explorer</code> for Create React App or <code>rollup-plugin-visualizer</code> for Vite. Typical findings are an animation library used by one section, a full icon set and the analytics SDK.</p>
+
+<p>Analytics, session recording and chat widgets do not need to run before the first paint. Load them when the browser is idle after the load event:</p>
+
+<pre><code>function loadAnalytics() {
+  import('./analytics').then((m) =&gt; m.init())
+}
+
+function whenIdle() {
+  if ('requestIdleCallback' in window) {
+    requestIdleCallback(loadAnalytics, { timeout: 4000 })
+  } else {
+    setTimeout(loadAnalytics, 1500)
+  }
+}
+
+if (document.readyState === 'complete') whenIdle()
+else window.addEventListener('load', whenIdle, { once: true })
+</code></pre>
+
+<p>The <code>setTimeout</code> branch covers browsers without <code>requestIdleCallback</code>. The dynamic <code>import()</code> also moves the SDK into its own chunk. You lose page views from visitors who leave within the first second or two, usually an acceptable trade.</p>
+
+<h2>Cause 5: everything below the fold mounted at once</h2>
+
+<p>A long landing page that imports every section at the top of <code>App.js</code> ships and executes all of them before the hero is painted. Split the sections that are not visible on load:</p>
+
+<pre><code>import { lazy, Suspense } from 'react'
+import Hero from './sections/Hero'
+
+const Projects = lazy(() =&gt; import('./sections/Projects'))
+const Contact = lazy(() =&gt; import('./sections/Contact'))
+
+export default function App() {
+  return (
+    &lt;&gt;
+      &lt;Hero /&gt;
+      &lt;Suspense fallback={&lt;div style={{ minHeight: 600 }} /&gt;}&gt;
+        &lt;Projects /&gt;
+        &lt;Contact /&gt;
+      &lt;/Suspense&gt;
+    &lt;/&gt;
+  )
+}
+</code></pre>
+
+<p>The hero stays in the main bundle and paints first; the other chunks load in parallel without blocking it. Give the fallback a height close to the real section so the page does not jump. To delay the work further, render a lazy section only when an <code>IntersectionObserver</code> reports it is near the viewport.</p>
+
+<h2>Verify: lab data and field data</h2>
+
+<p><strong>Lab data</strong> is Lighthouse or WebPageTest: one simulated load on a throttled connection and a slowed CPU, with an empty cache. It is repeatable, so it is the right tool for comparing before and after. Run it in an incognito window against a production build, never the dev server, and take the median of several runs. The absolute numbers are pessimistic by design.</p>
+
+<p><strong>Field data</strong> is what real visitors experienced: the Chrome UX Report shown in PageSpeed Insights and the Core Web Vitals report in Search Console, or your own numbers collected with <code>web-vitals</code>. This is what Google uses, at the 75th percentile over a rolling 28 days, so a fix takes about a month to show fully. Low-traffic sites may have no field data at all.</p>
+
+<p>On this site, the five fixes above (removing the splash screen, loading analytics on idle, lazy-loading below-the-fold sections, consolidating fonts and resizing two 1.3 MB logo images) took the home page's local mobile Lighthouse LCP from 23.5 seconds to 5.6 and then 4.6 seconds, and the performance score from 26 to 66. That is still above the 2.5 second target in the lab. Much of what remains is the cost of client rendering itself. The home page also ships a <a href="/guides/prerender-react-spa-for-seo">static summary inside the root element</a>, and a content-heavy site is better served by server rendering, as covered in the <a href="/guides/nextjs-seo-checklist">Next.js SEO checklist</a>.</p>
+
+<p>If your site has a number like 23.5 on it and you want it fixed, that is part of my <a href="/hire/nextjs-developer">Next.js and performance work</a>.</p>

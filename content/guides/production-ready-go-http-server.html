@@ -1,0 +1,235 @@
+<!--meta
+{
+  "title": "A Production-Ready Go HTTP Server With net/http",
+  "description": "A complete Go main.go with server timeouts, graceful shutdown on SIGTERM, slog logging, request IDs, health checks and panic recovery, explained.",
+  "h1": "A production-ready Go HTTP server with only the standard library",
+  "summary": "One compilable main.go that covers what a Go service needs before it takes real traffic: timeouts, graceful shutdown, structured logs, request IDs, health endpoints and panic recovery.",
+  "category": "Backend",
+  "date": "2026-12-01",
+  "services": ["go-developer"],
+  "faq": [
+    { "q": "Do I need a framework like Gin or Echo for a production Go API?", "a": "No. Since Go 1.22 the standard ServeMux matches methods and path parameters, and everything else a service needs is a few small middleware functions. A framework is a convenience choice, not a requirement." },
+    { "q": "What timeouts should a Go http.Server have?", "a": "Always set ReadHeaderTimeout and IdleTimeout, and set ReadTimeout and WriteTimeout to fit your slowest legitimate request. The zero values mean no timeout, which lets slow or stalled clients hold connections open indefinitely." },
+    { "q": "How do I shut down a Go HTTP server gracefully in Kubernetes?", "a": "Catch SIGTERM, start failing the readiness probe, wait a few seconds for the endpoint to be removed from load balancing, then call Server.Shutdown with a deadline shorter than terminationGracePeriodSeconds." }
+  ]
+}
+-->
+<p>Short answer: you do not need a framework. A production-ready Go HTTP server is <code>net/http</code> with explicit timeouts, a shutdown path that drains in-flight requests on SIGTERM, structured logs with a request ID, separate liveness and readiness endpoints, and a recovery middleware. The file below does all of it in about 140 lines using only the standard library (Go 1.22 or newer).</p>
+
+<h2>The complete main.go</h2>
+
+<pre><code>package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"runtime/debug"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+type ctxKey struct{}
+
+// requestID reuses the caller's X-Request-ID or creates one, and stores it in the context.
+func requestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get("X-Request-ID")
+		if id == "" || len(id) &gt; 64 {
+			b := make([]byte, 8)
+			rand.Read(b)
+			id = hex.EncodeToString(b)
+		}
+		w.Header().Set("X-Request-ID", id)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, id)))
+	})
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer.
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func accessLog(log *slog.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		sw := &amp;statusWriter{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(sw, r)
+		id, _ := r.Context().Value(ctxKey{}).(string)
+		log.LogAttrs(r.Context(), slog.LevelInfo, "request",
+			slog.String("request_id", id),
+			slog.String("method", r.Method),
+			slog.String("path", r.URL.Path),
+			slog.Int("status", sw.status),
+			slog.Duration("duration", time.Since(start)))
+	})
+}
+
+func recoverPanic(log *slog.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			v := recover()
+			if v == nil {
+				return
+			}
+			if v == http.ErrAbortHandler {
+				panic(v) // net/http's own signal to abort a response
+			}
+			log.Error("panic", "value", v, "stack", string(debug.Stack()))
+			w.WriteHeader(http.StatusInternalServerError)
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func main() {
+	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	var ready atomic.Bool
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK) // liveness: the process can answer
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		if !ready.Load() {
+			http.Error(w, "not ready", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("GET /v1/items/{id}", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		_ = ctx // pass ctx to every database query and outbound call
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"id": r.PathValue("id")})
+	})
+
+	srv := &amp;http.Server{
+		Addr:              ":8080",
+		Handler:           requestID(accessLog(log, recoverPanic(log, mux))),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 &lt;&lt; 20,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelError),
+	}
+
+	// ctx is cancelled on SIGINT or SIGTERM.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	serveErr := make(chan error, 1)
+	go func() { serveErr &lt;- srv.ListenAndServe() }()
+	ready.Store(true)
+	log.Info("listening", "addr", srv.Addr)
+
+	select {
+	case err := &lt;-serveErr:
+		log.Error("server failed", "err", err)
+		os.Exit(1)
+	case &lt;-ctx.Done():
+	}
+
+	// Fail readiness first, give the load balancer time to notice, then drain.
+	ready.Store(false)
+	time.Sleep(5 * time.Second)
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Error("graceful shutdown failed", "err", err)
+		srv.Close()
+	}
+	if err := &lt;-serveErr; err != nil &amp;&amp; !errors.Is(err, http.ErrServerClosed) {
+		log.Error("serve", "err", err)
+	}
+	log.Info("stopped")
+}</code></pre>
+
+<h2>Server timeouts</h2>
+
+<p>The zero value of <code>http.Server</code> has no timeouts at all, so a client that opens a connection and sends one byte a minute holds a goroutine and a file descriptor for as long as it likes. Each field covers a different phase:</p>
+
+<table>
+<thead><tr><th>Field</th><th>Covers</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td><code>ReadHeaderTimeout</code></td><td>Reading the request headers</td><td>The minimum defence against slow-header clients. Always set it.</td></tr>
+<tr><td><code>ReadTimeout</code></td><td>Reading the whole request, body included</td><td>Size it for your largest legitimate upload.</td></tr>
+<tr><td><code>WriteTimeout</code></td><td>From the end of the request headers to the end of the response write</td><td>It includes handler time, so it must exceed your slowest handler.</td></tr>
+<tr><td><code>IdleTimeout</code></td><td>Keep-alive connections waiting for the next request</td><td>Keep it longer than the load balancer's idle timeout if the balancer reuses connections.</td></tr>
+</tbody>
+</table>
+
+<p>The values in the code are starting points, not rules. For streaming endpoints or large downloads, keep the server-wide values tight and extend the deadline per request with <code>http.NewResponseController(w).SetWriteDeadline</code>. That call needs to reach the real connection, which is why <code>statusWriter</code> implements <code>Unwrap</code>.</p>
+
+<p>When <code>WriteTimeout</code> passes, further writes to the connection fail, but the handler is not interrupted. Handlers stop early only if they honour a context, which is the next point.</p>
+
+<h2>Context propagation</h2>
+
+<p><code>r.Context()</code> is cancelled when the client disconnects or the request finishes. Derive a deadline from it in the handler and pass that context to every database query and outbound call, so abandoned requests stop consuming connections. The handler above shows the pattern with a 2 second budget. Missing deadlines are also one of the main causes of tail latency, covered in <a href="/guides/reduce-go-api-p95-latency">how to reduce p95 latency in a Go API</a>.</p>
+
+<p>Use an unexported key type such as <code>ctxKey struct{}</code> for context values. A string key can collide with another package's.</p>
+
+<h2>Structured logging and request IDs</h2>
+
+<p><code>log/slog</code> (Go 1.21+) with the JSON handler writes one object per line to stdout, which every log collector can parse. The access log uses <code>LogAttrs</code> with typed attributes, the cheapest form on a hot path.</p>
+
+<p>The request ID middleware accepts an incoming <code>X-Request-ID</code>, so an ID assigned by a gateway survives through your service, and generates one otherwise. Cap the accepted length, because the value goes into your logs. Echo it in the response so a user can quote it in a bug report, and forward it on outbound calls. If you already run OpenTelemetry, log the trace ID in the same way.</p>
+
+<p>Middleware order matters: <code>requestID</code> is outermost so everything inside has the ID, <code>accessLog</code> wraps <code>recoverPanic</code> so a recovered panic is still logged as a 500 with its duration.</p>
+
+<h2>Panic recovery</h2>
+
+<p><code>net/http</code> already recovers a panic in a handler: it logs a stack trace and closes the connection, and the process keeps running. The middleware improves on that by logging through <code>slog</code> with the stack as a field and returning a 500 when no response has started. It re-panics on <code>http.ErrAbortHandler</code>, the sentinel value that tells the server to abort a response quietly.</p>
+
+<p>Recovery only covers the goroutine serving the request. A panic in a goroutine you start yourself still crashes the process, so any background goroutine needs its own <code>defer</code> with <code>recover</code>.</p>
+
+<h2>Health and readiness endpoints</h2>
+
+<ul>
+<li><strong>Liveness</strong> (<code>/healthz</code>) answers "should this process be restarted?". Keep it trivial. If it checks the database, a database outage restarts every replica and makes recovery slower.</li>
+<li><strong>Readiness</strong> (<code>/readyz</code>) answers "should this instance receive traffic?". It is false during startup and shutdown. Checking a hard dependency here, such as <code>db.PingContext</code> with a short timeout, is reasonable.</li>
+</ul>
+
+<p>In a real service, set <code>ready</code> to true after migrations have been checked and caches are warm, not straight after the listener starts.</p>
+
+<h2>Graceful shutdown on SIGTERM</h2>
+
+<p>Kubernetes, Cloud Run, ECS and systemd all stop a process with SIGTERM, wait for a grace period, then send SIGKILL. The sequence in the code is:</p>
+
+<ol>
+<li><code>signal.NotifyContext</code> cancels a context when SIGTERM or Ctrl+C arrives.</li>
+<li>Readiness starts returning 503. The 5 second sleep covers the time a load balancer or Kubernetes endpoint controller takes to stop routing new requests. Without it, requests arrive at a closed listener during every deploy.</li>
+<li><code>srv.Shutdown</code> closes the listener, closes idle connections and waits for in-flight requests, up to the 20 second deadline.</li>
+<li>If the deadline passes, <code>srv.Close</code> drops what is left.</li>
+</ol>
+
+<p>The sleep plus the shutdown deadline must fit inside the platform's grace period, which is 30 seconds by default in Kubernetes. <code>Shutdown</code> does not wait for hijacked connections such as WebSockets, or for your own background goroutines. Stop those yourself, using the same signal context, before the process exits.</p>
+
+<h2>What to add next</h2>
+
+<ul>
+<li>A request body limit with <code>http.MaxBytesReader</code> on endpoints that accept input.</li>
+<li>Metrics: a duration histogram per route pattern, plus pool statistics.</li>
+<li>Rate limiting at the edge or in middleware. See <a href="/guides/design-rate-limiter">how to design a rate limiter</a>.</li>
+<li>TLS, if the service is not behind a proxy that terminates it.</li>
+</ul>
+
+<p>This skeleton is where I start a new Go service. If you need one built or reviewed, see my work as a <a href="/hire/go-developer">Go developer</a>.</p>

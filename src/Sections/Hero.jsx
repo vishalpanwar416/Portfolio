@@ -6,7 +6,7 @@ import profilePhoto from '../assets/vishal-panwar-profile.jpeg'
 import TypingAnimation from '../components/TypingAnimation'
 import { usePortfolio } from '../contexts/PortfolioContext'
 import posthog from '../lib/posthog'
-import { startProject } from './Services'
+import { startProject } from '../lib/startProject'
 
 const ease = [0.22, 1, 0.36, 1]
 

@@ -1,0 +1,139 @@
+<!--meta
+{
+  "title": "Offline-First Mobile Sync: A Practical Design",
+  "description": "Offline-first sync design for a field mobile app: local store, mutation outbox, client IDs, conflict resolution, idempotent APIs and cursor-based pull.",
+  "h1": "Designing offline-first sync for a mobile app used in the field",
+  "summary": "Offline-first means the app reads and writes a local database and treats the network as a background detail. This guide covers the outbox, client-generated IDs, conflict handling and a push and pull protocol that survives retries.",
+  "category": "System design",
+  "date": "2026-12-01",
+  "services": ["backend-developer"],
+  "caseStudies": ["splink-pro"],
+  "faq": [
+    { "q": "What is the difference between offline-first and caching?", "a": "A cache lets the app show old data without a network. Offline-first also lets the user create and edit data offline: writes go to a local database and an outbox, and are sent to the server later. The local database is the app's source of truth for the UI." },
+    { "q": "How do you resolve conflicts in offline sync?", "a": "Pick a rule per entity. Last write wins on the whole record is the simplest, per-field merge loses less data, and rejecting a stale write and asking the user is right for data where silent overwrites are unacceptable. Use server-assigned versions to detect conflicts, not device clocks." },
+    { "q": "Do I need CRDTs for an offline-first app?", "a": "Usually not. CRDTs are worth their complexity for collaborative text or many people editing the same record at once. For field apps where one person mostly owns a record, an outbox with version checks is simpler and easier to debug." }
+  ]
+}
+-->
+<p>Short answer: make the local database the only thing the UI talks to, record every change as a row in an <strong>outbox</strong> in the same local transaction, generate IDs on the device, and sync with two idempotent calls: <strong>push</strong> the outbox in order, then <strong>pull</strong> server changes after a cursor. Conflicts are detected with server-assigned versions and resolved by a rule you choose per entity.</p>
+
+<p>The mistake to avoid is treating offline as an error state bolted onto an online app: a request fails, so it goes into a retry list. That design leaks into every screen. In an offline-first app the screens never make network calls at all.</p>
+
+<h2>The moving parts</h2>
+
+<table>
+<thead><tr><th>Part</th><th>Job</th></tr></thead>
+<tbody>
+<tr><td>Local store (SQLite)</td><td>Everything the UI reads and writes. Survives app restarts and days without signal.</td></tr>
+<tr><td>Outbox table</td><td>An ordered log of mutations not yet confirmed by the server.</td></tr>
+<tr><td>Sync engine</td><td>A background loop: push the outbox, pull changes, apply them locally.</td></tr>
+<tr><td>Push endpoint</td><td>Applies mutations idempotently and reports a result for each.</td></tr>
+<tr><td>Pull endpoint</td><td>Returns rows changed since the client's cursor, including deletions.</td></tr>
+</tbody>
+</table>
+
+<h2>Write locally, queue in the same transaction</h2>
+
+<p>When the user saves a form, the app updates the entity table and inserts an outbox row in one SQLite transaction. Either both happen or neither does, so the UI can never show a change that will not be synced.</p>
+
+<pre><code>CREATE TABLE outbox (
+  seq          INTEGER PRIMARY KEY AUTOINCREMENT,  -- send order
+  mutation_id  TEXT NOT NULL UNIQUE,               -- UUID, the idempotency key
+  entity       TEXT NOT NULL,                      -- 'inspection', 'photo', ...
+  entity_id    TEXT NOT NULL,
+  op           TEXT NOT NULL,                      -- 'create' | 'update' | 'delete'
+  payload      TEXT NOT NULL,                      -- JSON of the changed fields
+  base_version INTEGER,                            -- server version the edit was based on
+  attempts     INTEGER NOT NULL DEFAULT 0,
+  last_error   TEXT
+);
+</code></pre>
+
+<p>Send the outbox in <code>seq</code> order. A later mutation often depends on an earlier one (create a visit, then add a reading to it), so if one fails with a retryable error, stop and try again later instead of skipping ahead.</p>
+
+<h2>Client-generated IDs</h2>
+
+<p>If the server assigns primary keys, an offline-created record has no ID until it syncs, and every child row that points at it needs remapping afterwards. Generate UUIDs on the device and use them as the real primary key everywhere. UUID version 7 is a good default because it is time-ordered, which is kinder to B-tree indexes than random version 4 values.</p>
+
+<p>The server should still check that an incoming ID does not already belong to another user or tenant. Treat the client's ID as a proposal, not as proof of ownership.</p>
+
+<h2>Idempotent push</h2>
+
+<p>Mobile networks fail in the worst place: after the server has committed and before the response arrives. The client cannot tell the difference between "never arrived" and "arrived, reply lost", so it retries, and the server must make the retry harmless.</p>
+
+<pre><code>POST /sync/push
+{
+  "mutations": [
+    { "mutation_id": "0193b2c4-7a10-7c3e-9d41-2f6f0c1a8e55",
+      "entity": "inspection", "entity_id": "0193b2c4-6f02-7b1a-8c77-51d2e9a4b310",
+      "op": "update", "base_version": 4,
+      "payload": { "status": "completed", "notes": "Meter replaced" } }
+  ]
+}
+
+200 OK
+{
+  "results": [
+    { "mutation_id": "0193b2c4-7a10-7c3e-9d41-2f6f0c1a8e55",
+      "status": "applied", "version": 5 }
+  ]
+}
+</code></pre>
+
+<p>On the server, each mutation runs in its own transaction that first records the mutation ID:</p>
+
+<pre><code>CREATE TABLE applied_mutations (
+  mutation_id uuid PRIMARY KEY,
+  user_id     uuid NOT NULL,
+  result      jsonb NOT NULL,
+  applied_at  timestamptz NOT NULL DEFAULT now()
+);
+
+-- inside the transaction that applies the change
+INSERT INTO applied_mutations (mutation_id, user_id, result)
+VALUES ($1, $2, $3)
+ON CONFLICT (mutation_id) DO NOTHING;
+</code></pre>
+
+<p>If the insert affects no rows, the mutation was applied earlier: return the stored result and change nothing. Per-mutation results matter because one bad record must not block the batch forever. The client removes <code>applied</code> and <code>duplicate</code> rows from the outbox, keeps retryable failures, and moves permanent rejections (validation, permission) to a state the user can see and fix.</p>
+
+<h2>Conflict resolution strategies</h2>
+
+<p>A conflict is an update whose <code>base_version</code> is older than the server's current version: someone else changed the record while this device was offline.</p>
+
+<table>
+<thead><tr><th>Strategy</th><th>How it works</th><th>Use it when</th></tr></thead>
+<tbody>
+<tr><td>Last write wins, whole record</td><td>The later arrival overwrites everything</td><td>One person owns each record, conflicts are rare</td></tr>
+<tr><td>Per-field merge</td><td>Payload carries only changed fields; different fields merge, same field falls back to a rule</td><td>Several people edit different parts of a record</td></tr>
+<tr><td>Reject and ask</td><td>Server returns <code>conflict</code> with the current row; the app shows both versions</td><td>Silent overwrites are unacceptable (money, sign-offs)</td></tr>
+<tr><td>Append-only</td><td>Model the change as a new row (a reading, a comment, a status event) so nothing can conflict</td><td>Whenever the domain allows it</td></tr>
+<tr><td>CRDTs</td><td>Data types that merge automatically</td><td>Real-time collaborative editing of the same content</td></tr>
+</tbody>
+</table>
+
+<p>Two practical points. First, the best strategy is the append-only one: many "edits" in field work are really events, and events do not conflict. Second, never order writes by device clocks. Phones in the field have wrong times, changed time zones and occasionally a user who set the date by hand. Use the server version for conflict detection and keep the device timestamp only as information to display.</p>
+
+<h2>Pull with a cursor</h2>
+
+<p>The pull call is <code>GET /sync/changes?cursor=1842&amp;limit=500</code>. It returns changed rows, a <code>next_cursor</code> and a <code>has_more</code> flag. The client applies each page and stores the new cursor in one local transaction, so a crash mid-sync resumes cleanly.</p>
+
+<ul>
+<li><strong>Deletes are changes.</strong> Use a <code>deleted_at</code> tombstone instead of removing rows, or devices that were offline will keep the record forever. Purge tombstones only after the longest offline period you support, and force a full resync for a device with an older cursor.</li>
+<li><strong>Skip rows with pending local edits.</strong> If the outbox still holds a mutation for a record, do not overwrite the local copy with the pulled one. Push first, then pull.</li>
+<li><strong>Scope by user.</strong> The server decides which rows a device may see. When an assignment is removed, send that as a change so the device drops the data.</li>
+</ul>
+
+<p>The cursor itself needs care. <code>updated_at &gt; last_sync</code> misses rows when two changes share a timestamp, and a plain database sequence has a subtler problem: sequence values are handed out before commit, so a transaction with a lower number can commit after a client has already read past it. Either assign the change number while holding a lock on the scope being synced (a counter row per tenant, incremented in the same transaction), or have the pull endpoint return only changes below a horizon that no open transaction can still write under.</p>
+
+<h2>Details that decide whether it works in the field</h2>
+
+<ul>
+<li><strong>Files go separately.</strong> Photos and signatures are uploaded by a resumable background task to object storage; the synced record holds only a reference and an upload state.</li>
+<li><strong>Old app versions keep syncing.</strong> A device may come back online running a build from two months ago, so the API has to accept old payload shapes for a while. Plan schema changes as additive steps, as described in <a href="/guides/zero-downtime-database-migrations">zero-downtime database migrations</a>.</li>
+<li><strong>Expired sessions must not lose data.</strong> If the token expired while offline, keep the outbox, ask the user to sign in, then resume. Never clear local data on a 401.</li>
+<li><strong>Show sync state.</strong> A small "3 changes waiting" indicator and a per-record error state remove most support questions.</li>
+<li><strong>Test the ugly paths.</strong> Kill the app mid-push, replay the same batch twice, sync two devices against the same record. These are the cases that occur daily at scale.</li>
+</ul>
+
+<p>This is the pattern behind the offline-first Flutter app I built for field assessors in Splink Pro, talking to a Go API on PostgreSQL. Server-side work triggered by synced data, such as report generation, belongs on a queue: see <a href="/guides/background-jobs-postgres-queue">background jobs with a PostgreSQL queue</a>. If you need a sync backend designed or reviewed, that is part of my <a href="/hire/backend-developer">backend development</a> work.</p>

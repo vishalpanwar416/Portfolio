@@ -1,0 +1,182 @@
+<!--meta
+{
+  "title": "GitHub Actions to Cloud Run Without Service Account Keys",
+  "description": "CI/CD to Cloud Run from GitHub Actions with Workload Identity Federation: setup commands, a full workflow, canary traffic split and rollback.",
+  "h1": "CI/CD to Cloud Run from GitHub Actions, without service account keys",
+  "summary": "Set up Workload Identity Federation once, then build, push and deploy on every merge to main with short-lived credentials. Includes a complete workflow with a canary step, and the rollback command.",
+  "category": "DevOps & cloud",
+  "date": "2026-12-01",
+  "services": ["devops-engineer"],
+  "faq": [
+    { "q": "How do I authenticate GitHub Actions to Google Cloud without a JSON key?", "a": "Use Workload Identity Federation. GitHub issues an OIDC token for the workflow run, Google exchanges it for short-lived credentials, and the google-github-actions/auth action does the exchange. No long-lived key is stored in GitHub secrets." },
+    { "q": "What permissions does the workflow need for Workload Identity Federation?", "a": "The job needs permissions with id-token set to write, so GitHub will issue the OIDC token, and contents set to read for checkout. Without id-token: write the auth step fails." },
+    { "q": "How do I roll back a Cloud Run deployment?", "a": "Send traffic back to the previous revision with gcloud run services update-traffic and the --to-revisions flag. The old revision still exists, so no rebuild is needed and the switch takes seconds." }
+  ]
+}
+-->
+<p>Short answer: do not put a service account JSON key in GitHub secrets. Use <strong>Workload Identity Federation</strong>: GitHub signs an OIDC token for each workflow run, Google Cloud exchanges it for credentials that expire within the hour, and access is tied to your repository. After a one-time setup, the workflow below builds an image tagged with the commit SHA, pushes it to Artifact Registry, deploys a new Cloud Run revision with no traffic, sends it 10% as a canary, then promotes it.</p>
+
+<h2>Why not a key</h2>
+
+<p>A JSON key is a long-lived password. It does not expire, it works from anywhere, and it tends to get copied into more places over time. With federation there is nothing to leak or rotate: the credential exists only during the job, and Google checks claims in the token (which repository, which branch) before issuing it.</p>
+
+<h2>One-time setup in Google Cloud</h2>
+
+<p>Create a deployer service account, a workload identity pool, and a GitHub OIDC provider inside it. Replace the project, organisation and repository names with your own.</p>
+
+<pre><code>PROJECT_ID=acme-prod
+PROJECT_NUMBER=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')
+REPO=acme/api
+
+gcloud iam service-accounts create github-deployer --project "$PROJECT_ID"
+
+gcloud iam workload-identity-pools create github \
+  --project "$PROJECT_ID" --location global
+
+gcloud iam workload-identity-pools providers create-oidc github-oidc \
+  --project "$PROJECT_ID" --location global \
+  --workload-identity-pool github \
+  --issuer-uri "https://token.actions.githubusercontent.com" \
+  --attribute-mapping "google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
+  --attribute-condition "assertion.repository_owner == 'acme'"
+
+gcloud iam service-accounts add-iam-policy-binding \
+  "github-deployer@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --project "$PROJECT_ID" \
+  --role roles/iam.workloadIdentityUser \
+  --member "principalSet://iam.googleapis.com/projects/${PROJECT_NUMBER}/locations/global/workloadIdentityPools/github/attributes/repository/${REPO}"
+</code></pre>
+
+<p>The two lines that carry the security are the attribute condition and the member. The condition rejects tokens from any GitHub organisation other than yours. Without it, any repository on GitHub could present a token to your pool. The <code>principalSet</code> member then limits impersonation of the deployer to one repository. To restrict it further to the main branch, extend the condition with <code>&amp;&amp; assertion.ref == 'refs/heads/main'</code>.</p>
+
+<h3>Roles for the deployer</h3>
+
+<table>
+<thead><tr><th>Role</th><th>Granted on</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td><code>roles/artifactregistry.writer</code></td><td>The image repository</td><td>Push images</td></tr>
+<tr><td><code>roles/run.developer</code></td><td>The project or the service</td><td>Create revisions and change traffic</td></tr>
+<tr><td><code>roles/iam.serviceAccountUser</code></td><td>The service's runtime service account</td><td>Deploy a revision that runs as that account</td></tr>
+</tbody>
+</table>
+
+<p>That is all it needs. It does not need Owner or Editor, and it does not need to read the application's secrets. The service, its runtime account and the registry are best created in Terraform: see <a href="/guides/terraform-cloud-run-go-api">deploying an API to Cloud Run with Terraform</a>.</p>
+
+<h2>The workflow</h2>
+
+<p>Save this as <code>.github/workflows/deploy.yml</code>. The provider name and service account are identifiers, not secrets, so they can sit in the file or in repository variables.</p>
+
+<pre><code>name: deploy
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  PROJECT_ID: acme-prod
+  REGION: asia-south1
+  SERVICE: api
+  REPOSITORY: api
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/123456789012/locations/global/workloadIdentityPools/github/providers/github-oidc
+          service_account: github-deployer@acme-prod.iam.gserviceaccount.com
+
+      - uses: google-github-actions/setup-gcloud@v3
+
+      - name: Build and push image
+        run: |
+          IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPOSITORY}/${SERVICE}:${GITHUB_SHA}"
+          gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "IMAGE=$IMAGE" &gt;&gt; "$GITHUB_ENV"
+          echo "TAG=sha-${GITHUB_SHA::7}" &gt;&gt; "$GITHUB_ENV"
+
+      - name: Deploy new revision with no traffic
+        run: |
+          gcloud run deploy "$SERVICE" \
+            --project "$PROJECT_ID" --region "$REGION" \
+            --image "$IMAGE" \
+            --no-traffic --tag "$TAG"
+
+      - name: Send 10% of traffic to the new revision
+        run: |
+          gcloud run services update-traffic "$SERVICE" \
+            --project "$PROJECT_ID" --region "$REGION" \
+            --to-tags "${TAG}=10"
+
+      - name: Smoke test the new revision
+        run: |
+          URL=$(gcloud run services describe "$SERVICE" \
+            --project "$PROJECT_ID" --region "$REGION" \
+            --format 'value(status.url)')
+          curl --fail --silent --show-error --retry 5 --retry-delay 3 \
+            "https://${TAG}---${URL#https://}/healthz"
+
+      - name: Promote to 100%
+        run: |
+          gcloud run services update-traffic "$SERVICE" \
+            --project "$PROJECT_ID" --region "$REGION" \
+            --to-latest
+</code></pre>
+
+<h2>What each part is doing</h2>
+
+<ul>
+<li><strong><code>permissions</code>:</strong> <code>id-token: write</code> lets the job request the OIDC token. Without it the auth step fails.</li>
+<li><strong><code>concurrency</code>:</strong> two merges in quick succession deploy one after the other, not at the same time, and a running deploy is never cancelled halfway.</li>
+<li><strong>Commit SHA as the image tag:</strong> every revision maps to exactly one commit, and a tag is never reused. Do not deploy <code>latest</code>: you cannot tell what is running, and a rollback has nothing fixed to point at.</li>
+<li><strong><code>--no-traffic --tag</code>:</strong> the revision is created and must pass its startup probe, but receives no user traffic. The tag gives it a private URL of the form <code>https://TAG---SERVICE-HASH.a.run.app</code>, which the smoke test calls. Revision tags must start with a letter, hence the <code>sha-</code> prefix. The smoke test assumes the service allows unauthenticated requests. For a private service, add an identity token header.</li>
+<li><strong><code>--to-tags TAG=10</code>:</strong> 10% of requests go to the new revision and the rest stay where they were.</li>
+<li><strong><code>--to-latest</code>:</strong> all traffic moves to the newest ready revision, and the service returns to following the latest revision.</li>
+</ul>
+
+<p>If you do not need a canary, the whole deploy can be one step with <code>google-github-actions/deploy-cloudrun@v3</code>, given <code>service</code>, <code>region</code> and <code>image</code> inputs. I prefer plain <code>gcloud</code> commands when there is a traffic split, because the same commands work from a terminal during an incident.</p>
+
+<h2>Making the canary mean something</h2>
+
+<p>A health check proves the process starts. It does not prove the release is good. For a real gate, put a GitHub environment with required reviewers between the 10% step and the promotion, or have a job wait and then query your error rate before promoting. The second option needs an alerting signal you trust: see <a href="/guides/prometheus-alerts-that-matter">alerts that page only for real problems</a>. How long to hold the canary depends on your traffic. A service with few requests needs longer to show a difference than a busy one.</p>
+
+<p>Traffic splitting also means two versions serve requests at once, so database changes must work with both. That is the subject of <a href="/guides/zero-downtime-database-migrations">zero-downtime database migrations</a>.</p>
+
+<h2>Rollback</h2>
+
+<p>Cloud Run keeps old revisions, so rolling back is a traffic change, not a rebuild:</p>
+
+<pre><code>gcloud run revisions list --service api --region asia-south1
+
+gcloud run services update-traffic api --region asia-south1 \
+  --to-revisions api-00041-xyz=100
+</code></pre>
+
+<p>Traffic is now pinned to that revision. New deploys from the workflow still take over at the promote step, because <code>--to-latest</code> resets the pin. Follow the rollback with a <code>git revert</code> on main so the next pipeline run does not ship the bad commit again.</p>
+
+<h2>Common failures</h2>
+
+<ul>
+<li><strong>Auth step fails with a permission error on the OIDC token:</strong> the job is missing <code>id-token: write</code>, or the workflow runs from a fork, where GitHub withholds the token.</li>
+<li><strong>Token exchange is rejected:</strong> the attribute condition does not match. Check the organisation name and, if you restricted by branch, the ref.</li>
+<li><strong>Deploy fails with "permission denied on service account":</strong> the deployer lacks <code>roles/iam.serviceAccountUser</code> on the runtime account.</li>
+<li><strong>The very first deploy fails on <code>--no-traffic</code>:</strong> the flag only works on a service that already exists. Create the service first, with Terraform or one plain deploy.</li>
+<li><strong>Push is denied:</strong> the <code>configure-docker</code> host does not match the registry region, or the writer role is on a different repository.</li>
+</ul>
+
+<p>My client projects run on Cloud Run and on ECS Fargate. On AWS the same idea uses GitHub's OIDC provider with an IAM role. If you want a pipeline like this built for your stack, see my <a href="/hire/devops-engineer">DevOps services</a>.</p>

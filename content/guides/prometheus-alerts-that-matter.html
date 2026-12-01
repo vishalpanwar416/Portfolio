@@ -1,0 +1,202 @@
+<!--meta
+{
+  "title": "Prometheus Alerts That Matter: SLO Burn-Rate Alerting",
+  "description": "How to page only for real problems with Prometheus: symptom-based alerts, RED and USE, multi-window SLO burn-rate rules, Alertmanager routing, runbooks.",
+  "h1": "Prometheus alerting that pages only for real problems",
+  "summary": "Page on user-visible symptoms measured against an SLO, send everything else to a ticket or a dashboard. Includes working multi-window burn-rate rules and an Alertmanager routing config.",
+  "category": "DevOps & cloud",
+  "date": "2026-12-01",
+  "services": ["devops-engineer"],
+  "faq": [
+    { "q": "What is a burn-rate alert?", "a": "It fires when a service is consuming its error budget faster than the SLO allows. A burn rate of 1 uses the budget exactly over the SLO period, and a burn rate of 14.4 on a 30-day SLO uses 2% of the budget in one hour, which is worth a page." },
+    { "q": "Should I alert on high CPU usage?", "a": "Not with a page. High CPU is a cause, and it often has no effect on users. Page on symptoms such as error rate and latency, and keep CPU on a dashboard or a low-severity alert to help diagnosis and capacity planning." },
+    { "q": "How do I stop alert fatigue in Prometheus?", "a": "Delete or downgrade every alert that does not require a person to act now. Page only on SLO burn and on missing data, group and inhibit related alerts in Alertmanager, and review every page afterwards to decide whether it should fire again." }
+  ]
+}
+-->
+<p>Short answer: page a person only when users are being affected, or will be soon, and a person can do something about it. In practice that means two kinds of paging alert per service: the <strong>error budget is burning too fast</strong>, and the <strong>data has gone missing</strong>. Everything else, such as high CPU, a restarting pod or a full queue, belongs on a dashboard or in a ticket, where it helps you find the cause once a symptom alert fires.</p>
+
+<h2>Symptoms over causes</h2>
+
+<p>A cause-based alert says something inside the system looks unusual: CPU above 80%, a pod restarted, replication lag grew. A symptom-based alert says users are getting errors or slow responses. Cause alerts fail in both directions. They fire when nothing is wrong for users, because the system has headroom or redundancy, and they stay silent when something breaks in a way nobody wrote a rule for. A symptom alert covers every cause, including ones you have not thought of.</p>
+
+<p>Before adding any alert, answer three questions. Does it mean users are affected, now or within hours? Is there an action to take? Does the action need to happen now, or can it wait for working hours? If the last answer is "it can wait", it is a ticket, not a page.</p>
+
+<h2>What to measure: RED and USE</h2>
+
+<table>
+<thead><tr><th>Method</th><th>Applies to</th><th>Signals</th><th>Use for</th></tr></thead>
+<tbody>
+<tr><td>RED</td><td>Request-driven services</td><td>Rate, Errors, Duration</td><td>Alerting, because these are what users experience</td></tr>
+<tr><td>USE</td><td>Resources: CPU, memory, disks, pools, queues</td><td>Utilisation, Saturation, Errors</td><td>Diagnosis and capacity planning</td></tr>
+</tbody>
+</table>
+
+<p>RED metrics become your service level indicators. USE metrics go on the dashboard you open after the page. A few saturation signals do deserve a non-paging alert when they predict a hard failure, such as a disk that will fill within days (<code>predict_linear</code> is built for this) or a TLS certificate close to expiry.</p>
+
+<h2>SLOs and error budgets</h2>
+
+<p>An SLO turns "is it bad enough to wake someone" into arithmetic. Say 99.9% of requests should succeed over 30 days. The error budget is the remaining 0.1%. <strong>Burn rate</strong> is how fast you are spending it: at burn rate 1 the budget lasts exactly 30 days, and at burn rate 14.4 you spend 2% of it in one hour.</p>
+
+<p>Alerting on burn rate over two windows at once solves the usual trade-off. The long window shows that the problem is significant. The short window shows that it is still happening, so the alert clears soon after recovery. These thresholds, for a 30-day SLO, come from the Google SRE Workbook:</p>
+
+<table>
+<thead><tr><th>Budget consumed</th><th>Long window</th><th>Short window</th><th>Burn rate</th><th>Action</th></tr></thead>
+<tbody>
+<tr><td>2%</td><td>1 hour</td><td>5 minutes</td><td>14.4</td><td>Page</td></tr>
+<tr><td>5%</td><td>6 hours</td><td>30 minutes</td><td>6</td><td>Page</td></tr>
+<tr><td>10%</td><td>3 days</td><td>6 hours</td><td>1</td><td>Ticket</td></tr>
+</tbody>
+</table>
+
+<h2>The rules</h2>
+
+<p>Recording rules compute the error ratio per window, and the alerts compare it with burn rate multiplied by the budget (0.001 for 99.9%). This assumes a counter named <code>http_requests_total</code> with a <code>code</code> label. Adjust the names to your instrumentation.</p>
+
+<pre><code>groups:
+  - name: api-slo-recording
+    rules:
+      - record: job:http_requests:error_ratio_rate5m
+        expr: |
+          sum by (job) (rate(http_requests_total{job="api", code=~"5.."}[5m]))
+          /
+          sum by (job) (rate(http_requests_total{job="api"}[5m]))
+      - record: job:http_requests:error_ratio_rate30m
+        expr: |
+          sum by (job) (rate(http_requests_total{job="api", code=~"5.."}[30m]))
+          /
+          sum by (job) (rate(http_requests_total{job="api"}[30m]))
+      - record: job:http_requests:error_ratio_rate1h
+        expr: |
+          sum by (job) (rate(http_requests_total{job="api", code=~"5.."}[1h]))
+          /
+          sum by (job) (rate(http_requests_total{job="api"}[1h]))
+      - record: job:http_requests:error_ratio_rate6h
+        expr: |
+          sum by (job) (rate(http_requests_total{job="api", code=~"5.."}[6h]))
+          /
+          sum by (job) (rate(http_requests_total{job="api"}[6h]))
+      - record: job:http_requests:error_ratio_rate3d
+        expr: |
+          sum by (job) (rate(http_requests_total{job="api", code=~"5.."}[3d]))
+          /
+          sum by (job) (rate(http_requests_total{job="api"}[3d]))
+
+  - name: api-slo-alerts
+    rules:
+      - alert: ApiErrorBudgetFastBurn
+        expr: |
+          (
+            job:http_requests:error_ratio_rate1h{job="api"} &gt; (14.4 * 0.001)
+            and
+            job:http_requests:error_ratio_rate5m{job="api"} &gt; (14.4 * 0.001)
+          )
+          or
+          (
+            job:http_requests:error_ratio_rate6h{job="api"} &gt; (6 * 0.001)
+            and
+            job:http_requests:error_ratio_rate30m{job="api"} &gt; (6 * 0.001)
+          )
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "API is burning its error budget fast"
+          description: "Error ratio is {{ $value | humanizePercentage }} against a 99.9% SLO."
+          runbook_url: https://runbooks.example.com/api/error-budget-burn
+          dashboard_url: https://grafana.example.com/d/api-overview
+
+      - alert: ApiErrorBudgetSlowBurn
+        expr: |
+          job:http_requests:error_ratio_rate3d{job="api"} &gt; (1 * 0.001)
+          and
+          job:http_requests:error_ratio_rate6h{job="api"} &gt; (1 * 0.001)
+        for: 1h
+        labels:
+          severity: ticket
+        annotations:
+          summary: "API error budget is being consumed steadily"
+          runbook_url: https://runbooks.example.com/api/error-budget-burn
+
+      - alert: ApiMetricsAbsent
+        expr: absent(up{job="api"} == 1)
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "No healthy API scrape targets"
+          runbook_url: https://runbooks.example.com/api/metrics-absent
+</code></pre>
+
+<p>The same structure works for latency. Define the indicator as the share of requests slower than a threshold, taken from histogram buckets, and substitute it for the error ratio.</p>
+
+<p>One limit to know: ratio alerts are unreliable at very low traffic. If a service gets a handful of requests per hour, one failure is a large percentage. Either require a minimum request rate in the expression or rely on synthetic probes for quiet services.</p>
+
+<h2>Alert on the absence of data</h2>
+
+<p>When a service is completely down, or its scrape target has disappeared, the error ratio has no samples and the burn-rate alert stays silent. Nothing in the expression is false. There is simply no data. <code>ApiMetricsAbsent</code> above closes that gap. <code>absent()</code> returns 1 only when its argument matches no series, so the rule fires both when every target is down and when the job has vanished from service discovery.</p>
+
+<p>Cover the monitoring pipeline too. Keep an always-firing alert (commonly called <code>Watchdog</code>, with the expression <code>vector(1)</code>) routed to an external heartbeat service that notifies you when the signal stops. Otherwise a dead Prometheus or Alertmanager looks exactly like a quiet night.</p>
+
+<h2>Severity and routing in Alertmanager</h2>
+
+<p>Keep severities few and tied to a response: <code>page</code> means act now, <code>ticket</code> means act this week. Alertmanager then routes on that label.</p>
+
+<pre><code>route:
+  receiver: slack-alerts
+  group_by: [alertname, job]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers:
+        - severity="page"
+      receiver: pagerduty-oncall
+    - matchers:
+        - severity="ticket"
+      receiver: ticket-queue
+      repeat_interval: 24h
+
+inhibit_rules:
+  - source_matchers:
+      - severity="page"
+    target_matchers:
+      - severity="ticket"
+    equal: [job]
+
+receivers:
+  - name: slack-alerts
+    slack_configs:
+      - channel: "#alerts"
+        api_url_file: /etc/alertmanager/secrets/slack-webhook-url
+  - name: pagerduty-oncall
+    pagerduty_configs:
+      - routing_key_file: /etc/alertmanager/secrets/pagerduty-routing-key
+  - name: ticket-queue
+    webhook_configs:
+      - url: https://tickets.example.com/hooks/alertmanager
+</code></pre>
+
+<p>Grouping turns many firing instances of one problem into one notification. The inhibit rule suppresses the ticket-level alert for a job while a page for the same job is firing, so the on-call engineer sees one thing to act on. Check rule and config files in CI with <code>promtool check rules</code> and <code>amtool check-config</code> so a syntax error never silently disables alerting.</p>
+
+<h2>Runbook links</h2>
+
+<p>Every paging alert should carry a <code>runbook_url</code>. A useful runbook is short: what the alert means in user terms, which dashboard to open, the three or four checks that find most causes (recent deploys first), how to mitigate (roll back, scale, fail over), and who to escalate to. If you cannot write that page, the alert is probably not actionable and should not page.</p>
+
+<h2>One Grafana dashboard per service</h2>
+
+<p>The alert tells you there is a problem. The dashboard is where you find it. Give each service one overview dashboard, linked from the alert, laid out in the order you would investigate:</p>
+
+<ol>
+<li>SLO status: current error ratio and budget remaining for the period.</li>
+<li>RED panels: request rate, error rate by endpoint and status code, latency percentiles.</li>
+<li>Deploy annotations, so a change that lines up with the start of the errors is obvious.</li>
+<li>Dependencies: the database, queue and downstream API error and latency, as seen from this service.</li>
+<li>USE panels: CPU, memory, restarts, connection pool saturation.</li>
+</ol>
+
+<p>Keep dashboards in git as JSON or provisioned through Helm, like the rules. If your cluster is managed through <a href="/guides/gitops-kubernetes-argocd-helm">GitOps with ArgoCD and Helm</a>, alert rules and dashboards deploy the same way as everything else. A burn-rate signal you trust can also gate deploys: see <a href="/guides/github-actions-deploy-cloud-run">canary rollouts on Cloud Run</a>.</p>
+
+<h2>Keep the list short</h2>
+
+<p>After every page, ask whether it was real and actionable. If not, fix the rule or delete it. In my day job I run Prometheus and Grafana for production Kubernetes on GCP, and the rule I hold to is that every page must be worth being woken for. If your alerting needs that kind of cleanup, see my <a href="/hire/devops-engineer">DevOps services</a>.</p>

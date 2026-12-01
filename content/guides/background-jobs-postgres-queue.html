@@ -1,0 +1,179 @@
+<!--meta
+{
+  "title": "Background Jobs on PostgreSQL With SKIP LOCKED",
+  "description": "Build a reliable job queue on PostgreSQL: jobs table, SKIP LOCKED workers, retries with backoff, stuck-job recovery, and when to move to a broker.",
+  "h1": "Running background jobs on PostgreSQL without a separate broker",
+  "summary": "A jobs table and SELECT … FOR UPDATE SKIP LOCKED give you a transactional, retrying job queue in the database you already run. The schema, the worker loop, and the point where a real queue is worth it.",
+  "category": "Backend",
+  "date": "2026-12-01",
+  "services": ["backend-developer"],
+  "faq": [
+    { "q": "Can PostgreSQL be used as a job queue?", "a": "Yes. With FOR UPDATE SKIP LOCKED, several workers can claim different rows from one jobs table without blocking each other. It works well for the job volumes of most products, and it lets you enqueue a job in the same transaction as the data change that caused it." },
+    { "q": "What does FOR UPDATE SKIP LOCKED do?", "a": "It locks the rows a query selects and silently skips rows that another transaction has already locked, instead of waiting for them. Each worker therefore gets a different job, with no coordination outside the database." },
+    { "q": "When should I move from a Postgres queue to SQS or Kafka?", "a": "When the queue's write churn starts to affect the main database, when other services need to consume the same events, or when you need fan-out or replay. Measure before moving: the limit depends on your hardware and job size." }
+  ]
+}
+-->
+<p>Short answer: for most products, a <code>jobs</code> table in the PostgreSQL database you already have is a good job queue. Workers claim rows with <code>SELECT … FOR UPDATE SKIP LOCKED</code>, failed jobs are rescheduled with backoff, and a lease column recovers jobs whose worker died. You get one thing a broker cannot give you: the job is enqueued <strong>in the same transaction</strong> as the business change, so you never have an order without its confirmation email job, or the reverse.</p>
+
+<h2>The jobs table</h2>
+
+<pre><code>CREATE TABLE jobs (
+  id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  kind         text        NOT NULL,
+  payload      jsonb       NOT NULL DEFAULT '{}',
+  status       text        NOT NULL DEFAULT 'queued'
+               CHECK (status IN ('queued', 'running', 'done', 'failed')),
+  run_at       timestamptz NOT NULL DEFAULT now(),
+  attempts     int         NOT NULL DEFAULT 0,
+  max_attempts int         NOT NULL DEFAULT 5,
+  locked_until timestamptz,
+  last_error   text,
+  dedupe_key   text,
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+
+-- Small partial index: only the rows workers are looking for.
+CREATE INDEX jobs_ready_idx ON jobs (run_at) WHERE status = 'queued';
+
+-- Optional: at most one job per (kind, dedupe_key).
+CREATE UNIQUE INDEX jobs_dedupe_idx ON jobs (kind, dedupe_key)
+  WHERE dedupe_key IS NOT NULL;</code></pre>
+
+<p>Enqueueing is an ordinary insert, inside the transaction that creates the work:</p>
+
+<pre><code>BEGIN;
+INSERT INTO orders (customer_id, status, total_cents) VALUES (4821, 'paid', 129900);
+INSERT INTO jobs (kind, payload)
+VALUES ('send_order_email', '{"order_id": 9917}');
+COMMIT;</code></pre>
+
+<h2>Claiming a job with SKIP LOCKED</h2>
+
+<p>Without <code>SKIP LOCKED</code>, two workers selecting the oldest queued row would both pick the same one, and the second would block until the first finished. With it, the second worker skips the locked row and takes the next. The claim is a single statement:</p>
+
+<pre><code>UPDATE jobs
+SET status = 'running',
+    attempts = attempts + 1,
+    locked_until = now() + interval '5 minutes'
+WHERE id = (
+  SELECT id FROM jobs
+  WHERE status = 'queued' AND run_at &lt;= now()
+  ORDER BY run_at
+  FOR UPDATE SKIP LOCKED
+  LIMIT 1
+)
+RETURNING id, kind, payload;</code></pre>
+
+<p>This statement commits immediately, and the job runs outside any transaction. The alternative is to keep the row lock for the whole job in one long transaction. That is simpler, because a crashed worker's lock disappears with its connection, but it pins a connection per running job and long transactions hold back vacuum for the entire database. For anything slower than a few hundred milliseconds, claim and commit.</p>
+
+<h2>Retries with backoff</h2>
+
+<p>On success, mark the job done. On failure, put it back with a later <code>run_at</code>, or mark it failed when attempts run out:</p>
+
+<pre><code>UPDATE jobs
+SET status = CASE WHEN attempts &gt;= max_attempts THEN 'failed' ELSE 'queued' END,
+    run_at = now() + interval '10 seconds' * power(2, attempts),
+    locked_until = NULL,
+    last_error = $2
+WHERE id = $1;</code></pre>
+
+<p>With these values the retries come after 20, 40, 80 and 160 seconds. Add random jitter if many jobs can fail together, for example when a downstream API goes down, so they do not all return at the same instant. Rows in <code>failed</code> are your dead-letter queue: alert when the count grows, and keep <code>last_error</code> so someone can decide whether to requeue.</p>
+
+<h2>Stuck-job recovery</h2>
+
+<p>If a worker is killed mid-job, the row stays in <code>running</code> forever. <code>locked_until</code> is a lease, the same idea as a visibility timeout in SQS. A periodic sweep, run by any worker every minute, returns expired leases to the queue:</p>
+
+<pre><code>UPDATE jobs
+SET status = CASE WHEN attempts &gt;= max_attempts THEN 'failed' ELSE 'queued' END,
+    locked_until = NULL,
+    last_error = 'lease expired'
+WHERE status = 'running' AND locked_until &lt; now();</code></pre>
+
+<p>The lease must be longer than the longest a job can legitimately run, otherwise a slow job is handed to a second worker while the first is still working. Enforce that with a timeout in the worker that is shorter than the lease, or extend <code>locked_until</code> from a heartbeat for long jobs.</p>
+
+<h2>A worker in Go</h2>
+
+<pre><code>type Job struct {
+	ID      int64
+	Kind    string
+	Payload []byte
+}
+
+// claimSQL and failSQL are the two statements shown above.
+func Run(ctx context.Context, db *sql.DB, handle func(context.Context, Job) error) error {
+	for ctx.Err() == nil {
+		var j Job
+		err := db.QueryRowContext(ctx, claimSQL).Scan(&amp;j.ID, &amp;j.Kind, &amp;j.Payload)
+		if errors.Is(err, sql.ErrNoRows) {
+			select { // queue is empty: wait before polling again
+			case &lt;-ctx.Done():
+			case &lt;-time.After(time.Second):
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+
+		// Give the handler less time than the lease, so two workers never overlap.
+		jobCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+		err = handle(jobCtx, j)
+		cancel()
+
+		if err != nil {
+			_, err = db.ExecContext(ctx, failSQL, j.ID, err.Error())
+		} else {
+			_, err = db.ExecContext(ctx,
+				`UPDATE jobs SET status = 'done', locked_until = NULL WHERE id = $1`, j.ID)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}</code></pre>
+
+<p>Run several of these goroutines, or several processes. Concurrency is the number of loops, and each one holds a database connection only for the short claim and completion statements. Polling once a second on an empty queue is cheap with the partial index. If you need lower pickup latency, have the enqueuer call <code>NOTIFY</code> and let workers <code>LISTEN</code>, keeping the poll as a fallback. Cancel the context on SIGTERM so workers stop claiming; a job cut off mid-flight is returned by the lease sweep.</p>
+
+<h2>Handlers must be idempotent</h2>
+
+<p>This queue is <strong>at-least-once</strong>. A worker can finish the work and die before marking the job done, and the job will run again. No queue, broker-based or not, removes this, so design every handler to be safe to repeat:</p>
+
+<ul>
+<li>Database effects: do the work and mark the job done in one transaction, or write with <code>INSERT … ON CONFLICT DO NOTHING</code> on a natural key.</li>
+<li>External calls: pass an idempotency key derived from the job, such as <code>job-9917</code>, to payment and email providers that support one.</li>
+<li>Otherwise: record "sent" in your own table before or after the call, and decide deliberately whether a rare duplicate or a rare miss is the lesser harm.</li>
+</ul>
+
+<p>The same reasoning applies to incoming events, covered in <a href="/guides/design-payment-webhook-handler">how to design a payment webhook handler</a>.</p>
+
+<h2>Scheduled and recurring jobs</h2>
+
+<p>A delayed job is just an insert with a future <code>run_at</code>. For recurring work, every instance of the app can run the same scheduler tick, as long as the insert is deduplicated per period:</p>
+
+<pre><code>INSERT INTO jobs (kind, dedupe_key, run_at)
+VALUES ('daily_report', '2026-12-01', '2026-12-01 02:00:00+00')
+ON CONFLICT (kind, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING;</code></pre>
+
+<p>Ten replicas attempt the insert, one row exists. No leader election, no separate cron host.</p>
+
+<h2>Keeping the table healthy</h2>
+
+<p>A queue table is the highest-churn table in most databases: every job is at least one insert and two updates. Delete or archive <code>done</code> rows on a schedule, in batches, so the table stays small. Watch for long-running transactions anywhere in the database, because they stop vacuum from removing dead rows and the claim query slows down as it wades through them. If the table grows large anyway, lower its autovacuum thresholds or partition it by time and drop old partitions.</p>
+
+<h2>When to move to a real queue</h2>
+
+<table>
+<thead><tr><th>Signal</th><th>Better fit</th></tr></thead>
+<tbody>
+<tr><td>Queue churn shows up in the primary's CPU, WAL volume or replication lag</td><td>SQS or Pub/Sub: managed, scales without touching your database</td></tr>
+<tr><td>Several services need to react to the same event</td><td>Pub/Sub or SNS with SQS for fan-out</td></tr>
+<tr><td>Consumers need ordered streams or replay from an offset</td><td>Redis Streams, Kafka or Kinesis</td></tr>
+<tr><td>Producers and consumers do not share a database</td><td>Any broker, with an outbox table on the producer side</td></tr>
+</tbody>
+</table>
+
+<p>The throughput at which a PostgreSQL queue stops being comfortable depends on hardware, job size and what else the database is doing, so measure yours instead of trusting a quoted number. When you do move, keep the jobs table as an outbox: insert in the transaction as before, and let one worker forward rows to the broker. You keep transactional enqueueing and gain the broker's scale.</p>
+
+<p>Until one of those signals appears, a queue in the database is one less system to run, which matters most on the small teams that pick a <a href="/guides/modular-monolith-vs-microservices">modular monolith</a> in the first place. If you want this designed into your backend, see my <a href="/hire/backend-developer">backend development</a> work.</p>

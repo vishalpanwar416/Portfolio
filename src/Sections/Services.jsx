@@ -2,18 +2,11 @@ import { motion } from 'framer-motion'
 import { ArrowUpRight, Server, Cloud, Globe, Cpu, Sparkles } from 'lucide-react'
 import SectionShell from '../components/SectionShell'
 import SectionHeader from '../components/SectionHeader'
-import { smoothScrollTo } from '../lib/utils.js'
+import { startProject } from '../lib/startProject'
 import posthog from '../lib/posthog'
 import services from '../data/services.json'
 
 const ICONS = { 'backend-developer': Server, 'devops-engineer': Cloud, 'nextjs-developer': Globe, 'go-developer': Cpu, 'ai-developer': Sparkles }
-
-/** Scrolls to the contact form with this project type picked (Contacts.jsx listens). */
-export function startProject(source, project = '') {
-  posthog.capture('hire_cta_clicked', { source, service: project, page: '/' })
-  window.dispatchEvent(new CustomEvent('portfolio:enquire', { detail: { project } }))
-  smoothScrollTo('contact')
-}
 
 // The freelance offer, from src/data/services.json. The same file builds the
 // static /hire and /work pages (scripts/build-seo-pages.mjs); the links here
@@ -100,6 +93,10 @@ export default function Services() {
         ))}
         <a href="/hire" className="inline-flex items-center gap-1 text-orange-400 hover:text-orange-300 transition-colors">
           How I work <ArrowUpRight className="w-3.5 h-3.5" />
+        </a>
+        {/* Static pages built from content/guides (scripts/build-seo-pages.mjs). */}
+        <a href="/guides" className="inline-flex items-center gap-1 text-orange-400 hover:text-orange-300 transition-colors">
+          Engineering guides <ArrowUpRight className="w-3.5 h-3.5" />
         </a>
       </div>
 

@@ -1,0 +1,218 @@
+<!--meta
+{
+  "title": "GitOps on Kubernetes with ArgoCD and Helm: A Working Setup",
+  "description": "A practical GitOps setup with ArgoCD and Helm: repo layout, Application and ApplicationSet manifests, image promotion, sync policies, secrets, rollback.",
+  "h1": "GitOps on Kubernetes with ArgoCD and Helm",
+  "summary": "How to lay out the repositories, define environments with values files, promote image tags, choose sync policies and handle secrets, with manifests you can apply.",
+  "category": "DevOps & cloud",
+  "date": "2026-12-01",
+  "services": ["devops-engineer"],
+  "faq": [
+    { "q": "Should Kubernetes manifests live in the application repo or a separate repo?", "a": "A separate config repo is the better default. It keeps deploy history apart from code history, stops CI commits from triggering more CI, and lets you control who can change production without limiting who can change code." },
+    { "q": "How do you roll back with ArgoCD?", "a": "Revert the commit in the config repo and let ArgoCD sync. With automated sync enabled, a rollback done in the ArgoCD UI or CLI is not allowed, and a manual kubectl change would be undone by self-heal, so git revert is the reliable path." },
+    { "q": "How do you manage secrets in GitOps?", "a": "Never commit plain secrets. Either commit a reference and let External Secrets Operator fetch the value from a cloud secret manager, or commit an encrypted SealedSecret that only the cluster can decrypt." }
+  ]
+}
+-->
+<p>Short answer: keep the desired state of every environment in a git repository, let ArgoCD apply it and keep the cluster matching it, and make every deploy and rollback a commit. Helm supplies the templating, with one chart per service and one values file per environment. The setup below is the plain version of that. It needs no extra tooling beyond ArgoCD itself.</p>
+
+<p>The benefit is not the tooling. It is that "what is running in production" has one answer, readable in git, with an author and a timestamp on every change.</p>
+
+<h2>Repo layout: app repo and config repo</h2>
+
+<p>Use two kinds of repository. Each <strong>app repo</strong> holds source code and a Dockerfile, and its CI builds and pushes an image. One <strong>config repo</strong> holds what should run where.</p>
+
+<pre><code>platform-config/
+  charts/
+    api/
+      Chart.yaml
+      values.yaml            # defaults shared by every environment
+      templates/
+  envs/
+    staging/
+      api.yaml               # overrides: replicas, resources, image tag
+    prod/
+      api.yaml
+  argocd/
+    api.yaml                 # the Application or ApplicationSet manifests
+</code></pre>
+
+<p>Reasons to keep config apart from code:</p>
+<ul>
+<li>A deploy is a commit to the config repo, so <code>git log envs/prod</code> is the production change history, free of code commits.</li>
+<li>CI in the app repo can write an image tag to the config repo without triggering itself.</li>
+<li>Branch protection on the config repo controls who can change production, separately from who can merge code.</li>
+</ul>
+
+<p>Use directories per environment, not branches. Long-lived environment branches drift, and promoting by merge drags along unrelated changes.</p>
+
+<h2>An Application manifest</h2>
+
+<p>An ArgoCD <code>Application</code> ties a path in git to a namespace in a cluster.</p>
+
+<pre><code>apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: api-prod
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/acme/platform-config.git
+    targetRevision: main
+    path: charts/api
+    helm:
+      releaseName: api
+      valueFiles:
+        - values.yaml
+        - ../../envs/prod/api.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: api
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 2m
+</code></pre>
+
+<p>Value file paths are relative to the chart path and may point elsewhere in the same repository, which is how the chart and the environment overrides stay in separate directories. Later files override earlier ones. ArgoCD renders the chart with <code>helm template</code> and applies the output itself, so <code>helm list</code> will not show the release, and Helm hooks are mapped to ArgoCD sync hooks.</p>
+
+<h2>Many environments: ApplicationSet</h2>
+
+<p>Writing one <code>Application</code> per service per environment gets repetitive. An <code>ApplicationSet</code> generates them from a list.</p>
+
+<pre><code>apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: api
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - list:
+        elements:
+          - env: staging
+            cluster: https://kubernetes.default.svc
+          - env: prod
+            cluster: https://prod.example.internal
+  template:
+    metadata:
+      name: 'api-{{ .env }}'
+    spec:
+      project: default
+      source:
+        repoURL: https://github.com/acme/platform-config.git
+        targetRevision: main
+        path: charts/api
+        helm:
+          valueFiles:
+            - values.yaml
+            - '../../envs/{{ .env }}/api.yaml'
+      destination:
+        server: '{{ .cluster }}'
+        namespace: api
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true
+</code></pre>
+
+<p>With many services, a git directory generator can create an application for every chart directory, so adding a service is just adding a folder.</p>
+
+<h2>Sync policies and what they do</h2>
+
+<table>
+<thead><tr><th>Setting</th><th>Effect</th><th>When to leave it off</th></tr></thead>
+<tbody>
+<tr><td><code>automated</code></td><td>ArgoCD applies new commits without a manual sync</td><td>If production deploys need a person to press sync. A pull request approval is usually a better gate</td></tr>
+<tr><td><code>prune: true</code></td><td>Resources removed from git are deleted from the cluster</td><td>While adopting existing workloads, until git fully describes them</td></tr>
+<tr><td><code>selfHeal: true</code></td><td>Manual changes in the cluster are reverted to match git</td><td>Rarely. Without it, drift accumulates silently</td></tr>
+</tbody>
+</table>
+
+<p>Self-heal conflicts with anything else that edits the same fields. The usual case is a HorizontalPodAutoscaler changing <code>spec.replicas</code>. Leave <code>replicas</code> out of the Deployment template when an HPA owns it, or list the field under <code>ignoreDifferences</code>.</p>
+
+<h2>Promoting an image tag</h2>
+
+<p>The chart reads the tag from values:</p>
+
+<pre><code># envs/staging/api.yaml
+image:
+  tag: "3f2c1ab"
+replicaCount: 2
+</code></pre>
+
+<p>Promotion is then a small, reviewable commit:</p>
+
+<ol>
+<li>CI in the app repo builds the image, tags it with the commit SHA and pushes it.</li>
+<li>CI commits the new tag to <code>envs/staging/api.yaml</code> in the config repo, for example with <code>yq -i '.image.tag = "3f2c1ab"' envs/staging/api.yaml</code>. ArgoCD syncs staging.</li>
+<li>After checks pass, a pull request changes the same line in <code>envs/prod/api.yaml</code>. Merging it is the production deploy.</li>
+</ol>
+
+<p>Always use immutable tags or digests. With a mutable tag such as <code>latest</code>, git does not change when the image does, so ArgoCD sees nothing to sync and git no longer describes what is running. Argo CD Image Updater can automate step 2 if you prefer the cluster to watch the registry, but an explicit commit from CI is easier to reason about.</p>
+
+<h2>Secrets</h2>
+
+<p>Git must not contain plain secrets, and a Kubernetes <code>Secret</code> manifest is only base64 encoded. Two approaches work well:</p>
+
+<ul>
+<li><strong>External Secrets Operator:</strong> the value lives in a cloud secret manager, and git holds a reference. The operator creates and refreshes the Kubernetes Secret. This is my default on GCP and AWS, because rotation and audit stay in the secret manager.</li>
+<li><strong>Sealed Secrets:</strong> you encrypt the secret with the cluster's public key using <code>kubeseal</code> and commit the <code>SealedSecret</code>. Only the controller in that cluster can decrypt it. It needs no external service, but you must back up the controller's private key.</li>
+</ul>
+
+<pre><code>apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: api-db
+  namespace: api
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: gcp-secret-manager
+  target:
+    name: api-db
+  data:
+    - secretKey: DB_PASSWORD
+      remoteRef:
+        key: api-db-password
+</code></pre>
+
+<p>Older installations of the operator serve this resource as <code>external-secrets.io/v1beta1</code>. Check which version your cluster has with <code>kubectl api-resources</code>.</p>
+
+<h2>Rollback by git revert</h2>
+
+<p>To roll back, revert the promotion commit and push:</p>
+
+<pre><code>git revert --no-edit &lt;commit-sha&gt;
+git push origin main
+</code></pre>
+
+<p>ArgoCD syncs to the previous tag on its next poll, or immediately if the repository sends it a webhook. Do not fix production with <code>kubectl edit</code> or <code>helm rollback</code>: self-heal will undo the change, and <code>argocd app rollback</code> is refused while automated sync is on. During an incident you can turn automated sync off for one application, but the revert is usually faster and leaves a record.</p>
+
+<p>A revert restores manifests, not data. If the release ran a schema migration, the old code must still work against the new schema: see <a href="/guides/zero-downtime-database-migrations">zero-downtime database migrations</a>.</p>
+
+<h2>Practical notes</h2>
+
+<ul>
+<li>Manage ArgoCD's own <code>Application</code> manifests from git too (the app-of-apps pattern), so a new cluster can be bootstrapped from one manifest.</li>
+<li>Replace the <code>default</code> project with an <code>AppProject</code> per team that limits source repositories, destination namespaces and allowed resource kinds.</li>
+<li>Send sync failures and degraded health to chat with ArgoCD notifications, and alert on applications that stay out of sync. For what deserves a page, see <a href="/guides/prometheus-alerts-that-matter">alerts that matter</a>.</li>
+<li>Run <code>helm template</code> and a schema check in the config repo's CI, so a broken values file fails the pull request and not the sync.</li>
+</ul>
+
+<p>This is close to how I run production Kubernetes on GCP in my day job, with Terraform for the cluster and Helm and ArgoCD for everything inside it. If a cluster is more than you need, <a href="/guides/cloud-run-vs-kubernetes">Cloud Run may be the better fit</a>. For help setting up GitOps, see my <a href="/hire/devops-engineer">DevOps services</a>.</p>

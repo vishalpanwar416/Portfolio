@@ -1,0 +1,140 @@
+<!--meta
+{
+  "title": "PostgreSQL Indexing for API Developers: A Practical Guide",
+  "description": "How to read EXPLAIN (ANALYZE, BUFFERS), order composite index columns, use partial and covering indexes, paginate by keyset and build indexes safely.",
+  "h1": "PostgreSQL indexing for API developers",
+  "summary": "Most slow API endpoints are one missing or badly ordered index away from fast. How to read a query plan, design the index a query needs, and add it to a live table without blocking writes.",
+  "category": "Backend",
+  "date": "2026-12-01",
+  "services": ["backend-developer"],
+  "faq": [
+    { "q": "What order should columns be in a composite index?", "a": "Columns compared with equality first, then the column used for a range filter or ORDER BY. An index on (customer_id, created_at) serves WHERE customer_id = ? ORDER BY created_at, but not a query that filters on created_at alone." },
+    { "q": "Why is PostgreSQL not using my index?", "a": "Usually because the planner estimates that the query returns a large share of the table, the index column order does not match the filter, the query wraps the column in a function or cast, or table statistics are stale. EXPLAIN (ANALYZE, BUFFERS) shows which." },
+    { "q": "Is OFFSET pagination bad in PostgreSQL?", "a": "It is fine for the first few pages. The cost grows with the offset because PostgreSQL must produce and discard every skipped row, so deep pages get slow. Keyset pagination stays constant-time at any depth." }
+  ]
+}
+-->
+<p>Short answer: index for the queries your endpoints actually run, not for the columns in the table. For each slow endpoint, take the exact query, run <code>EXPLAIN (ANALYZE, BUFFERS)</code>, and build one index whose columns match the query's shape: equality filters first, then the range or sort column. Use partial and covering indexes when a query is hot enough to justify them, and build every index on a live table with <code>CONCURRENTLY</code>.</p>
+
+<p>The examples use this table:</p>
+
+<pre><code>CREATE TABLE orders (
+  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  customer_id bigint      NOT NULL,
+  status      text        NOT NULL,
+  total_cents bigint      NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);</code></pre>
+
+<h2>Reading EXPLAIN (ANALYZE, BUFFERS)</h2>
+
+<p><code>EXPLAIN</code> alone shows the plan and the planner's estimates. <code>ANALYZE</code> runs the query and adds real timings and row counts. <code>BUFFERS</code> adds how many 8 kB pages each node touched, which is the most stable measure of work because it does not depend on what happens to be cached.</p>
+
+<pre><code>EXPLAIN (ANALYZE, BUFFERS)
+SELECT id, status, total_cents, created_at
+FROM orders
+WHERE customer_id = 4821
+ORDER BY created_at DESC
+LIMIT 20;</code></pre>
+
+<p><code>ANALYZE</code> really executes the statement. To inspect an <code>UPDATE</code> or <code>DELETE</code>, wrap it in <code>BEGIN</code> and <code>ROLLBACK</code>.</p>
+
+<p>Read the output from the innermost node outwards and check five things:</p>
+
+<table>
+<thead><tr><th>What you see</th><th>What it means</th></tr></thead>
+<tbody>
+<tr><td><code>Seq Scan</code> with a large <code>Rows Removed by Filter</code></td><td>The whole table was read to find a few rows. An index on the filter columns is missing.</td></tr>
+<tr><td>Estimated <code>rows=</code> far from actual <code>rows=</code></td><td>Statistics are stale or the columns are correlated. Run <code>ANALYZE orders</code>; a bad estimate leads to a bad join or scan choice.</td></tr>
+<tr><td>A <code>Sort</code> node under a <code>Limit</code></td><td>Every matching row was fetched and sorted to return 20. An index in the sort order would stop after 20 rows.</td></tr>
+<tr><td><code>Buffers: shared hit=… read=…</code></td><td><code>hit</code> came from PostgreSQL's cache, <code>read</code> came from the OS or disk. A high total for a small result means wasted work.</td></tr>
+<tr><td><code>loops=N</code> on an inner node</td><td>The times and rows shown are per loop. Multiply by <code>loops</code> for the real cost. This is where N+1 patterns inside a join show up.</td></tr>
+</tbody>
+</table>
+
+<p>Test with the parameters of a slow request, such as your largest customer, and on production-sized data. The planner picks a different plan for a table of 1,000 rows than for 50 million.</p>
+
+<h2>Composite index column order</h2>
+
+<p>A B-tree index is sorted by its first column, then by the second within each value of the first, and so on. PostgreSQL can jump straight to a range of the index only when the leading columns are pinned by equality. So the rule is: <strong>equality columns first, then one range or sort column</strong>.</p>
+
+<pre><code>CREATE INDEX orders_customer_created_idx
+  ON orders (customer_id, created_at DESC);</code></pre>
+
+<p>For the query above, PostgreSQL goes to <code>customer_id = 4821</code>, reads the first 20 entries, already in order, and stops. No sort node, a handful of buffers. The same index also serves <code>WHERE customer_id = 4821 AND created_at &gt;= now() - interval '30 days'</code>.</p>
+
+<p>It does not serve <code>WHERE created_at &gt;= …</code> alone efficiently, because <code>created_at</code> is not the leading column. And an index on <code>(created_at, customer_id)</code> would be poor for the original query: the scan would walk all customers' orders in date order, discarding the rest.</p>
+
+<p>Two more consequences. An index on <code>(a, b)</code> makes a separate index on <code>(a)</code> redundant. And among several equality columns, order matters much less than people think: pick the order that lets the index serve other queries too.</p>
+
+<h2>Partial indexes</h2>
+
+<p>When a query always targets a small, fixed slice of the table, index only that slice:</p>
+
+<pre><code>CREATE INDEX orders_pending_idx
+  ON orders (created_at)
+  WHERE status = 'pending';</code></pre>
+
+<p>If 1% of orders are pending, this index is about 1% of the size of a full one, stays in memory, and costs nothing on writes to rows outside the slice. The query must contain a condition the planner can prove implies the predicate, in practice the same <code>status = 'pending'</code> written as a literal. Job tables, soft deletes (<code>WHERE deleted_at IS NULL</code>) and "unprocessed" flags are the common uses. A queue built this way is described in <a href="/guides/background-jobs-postgres-queue">background jobs on PostgreSQL</a>.</p>
+
+<h2>Covering indexes and index-only scans</h2>
+
+<p>A normal index scan finds the row's location in the index, then fetches the row from the table (the heap). If the index contains every column the query needs, PostgreSQL can skip the heap: an <strong>index-only scan</strong>. <code>INCLUDE</code> adds payload columns that are stored in the index but are not part of its sort key:</p>
+
+<pre><code>CREATE INDEX orders_customer_created_cover_idx
+  ON orders (customer_id, created_at DESC)
+  INCLUDE (status, total_cents);</code></pre>
+
+<p>There is a condition. PostgreSQL can only skip the heap for pages marked all-visible in the visibility map, which <code>VACUUM</code> maintains. On a table with heavy recent writes, the plan says <code>Index Only Scan</code> but <code>Heap Fetches</code> is high, and the benefit shrinks. Check that number in the <code>EXPLAIN ANALYZE</code> output, and make sure autovacuum keeps up.</p>
+
+<p>Covering indexes are larger, and an update to any included column can no longer be a cheap heap-only update. Use them for a few hot read paths, not everywhere, and never with <code>SELECT *</code>.</p>
+
+<h2>Keyset pagination vs OFFSET</h2>
+
+<p><code>OFFSET 100000 LIMIT 20</code> makes PostgreSQL produce 100,020 rows and discard 100,000. Page 1 is fast, page 5,000 is not, and rows inserted between requests shift the pages so users see duplicates or miss items.</p>
+
+<p>Keyset pagination passes the last row's sort key back as a cursor and continues from there:</p>
+
+<pre><code>CREATE INDEX orders_customer_keyset_idx
+  ON orders (customer_id, created_at DESC, id DESC);
+
+SELECT id, status, total_cents, created_at
+FROM orders
+WHERE customer_id = $1
+  AND (created_at, id) &lt; ($2, $3)   -- created_at and id of the last row on the previous page
+ORDER BY created_at DESC, id DESC
+LIMIT 20;</code></pre>
+
+<p>The row comparison <code>(created_at, id) &lt; ($2, $3)</code> maps directly onto the index, so every page costs the same. <code>id</code> is the tie-breaker: without a unique last column, rows sharing a timestamp are skipped or repeated. The first page simply omits the cursor condition.</p>
+
+<p>The trade-off: keyset gives "next" and "previous" but not "jump to page 37", and the sort order must be fixed. For feeds, lists in mobile apps and exports that is fine. Keep <code>OFFSET</code> for small admin tables where page numbers matter.</p>
+
+<h2>When an index hurts writes</h2>
+
+<p>Every index is updated on every <code>INSERT</code>, and on every <code>UPDATE</code> that changes one of its columns. Indexes also block the heap-only tuple (HOT) optimisation: an update that touches no indexed column can skip index maintenance entirely, and each indexed column you add shrinks the set of updates that qualify. More indexes also mean more WAL, more memory pressure and slower vacuum.</p>
+
+<p>How many is too many depends on the write rate, so measure instead of guessing. Find indexes that are never read:</p>
+
+<pre><code>SELECT relname AS table_name,
+       indexrelname AS index_name,
+       idx_scan,
+       pg_size_pretty(pg_relation_size(indexrelid)) AS size
+FROM pg_stat_user_indexes
+ORDER BY idx_scan, pg_relation_size(indexrelid) DESC;</code></pre>
+
+<p>An index with <code>idx_scan = 0</code> after a few weeks, that does not enforce a unique or primary key constraint, is a candidate to drop. Counters are per server, so check replicas if they serve reads.</p>
+
+<h2>CREATE INDEX CONCURRENTLY</h2>
+
+<p>A plain <code>CREATE INDEX</code> blocks all writes to the table until it finishes, which on a large table means minutes of failed requests. On a live table, always use:</p>
+
+<pre><code>CREATE INDEX CONCURRENTLY IF NOT EXISTS orders_customer_created_idx
+  ON orders (customer_id, created_at DESC);</code></pre>
+
+<ul>
+<li>It cannot run inside a transaction block. Many migration tools wrap each migration in a transaction, so mark this one as non-transactional.</li>
+<li>It takes longer, because it scans the table twice and waits for older transactions to finish.</li>
+<li>If it fails or is cancelled, it leaves an index marked <code>INVALID</code> that still slows writes. With <code>IF NOT EXISTS</code>, a retry will silently skip it. Drop it with <code>DROP INDEX CONCURRENTLY</code> first, then run the build again.</li>
+</ul>
+
+<p>The rest of the safe-migration rules, including lock timeouts and constraints, are in <a href="/guides/zero-downtime-database-migrations">zero-downtime database migrations</a>. If your API has endpoints that have outgrown their queries, this is routine work in my <a href="/hire/backend-developer">backend development</a> engagements.</p>

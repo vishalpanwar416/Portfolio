@@ -1,0 +1,119 @@
+<!--meta
+{
+  "title": "Modular Monolith vs Microservices: How to Choose",
+  "description": "When a modular monolith beats microservices, what it costs to split later, and a checklist for choosing the architecture of a new product.",
+  "h1": "Modular monolith vs microservices: how to choose for a new product",
+  "summary": "For most new products a well-structured modular monolith ships faster and costs less to run. Here is how to structure one, and the signals that tell you a module should become its own service.",
+  "category": "System design",
+  "date": "2026-12-01",
+  "services": ["backend-developer", "go-developer"],
+  "caseStudies": ["splink-pro"],
+  "faq": [
+    { "q": "Is a modular monolith just a monolith with folders?", "a": "No. The difference is enforced boundaries: each module owns its tables and exposes a small interface, and other modules may not reach past it. Without that rule you have an ordinary monolith." },
+    { "q": "When should a startup move to microservices?", "a": "When a specific module has a different scaling profile, release cadence or team from the rest, and the cost of keeping it inside is visible in incidents or delivery time. Not before there is a concrete problem to solve." },
+    { "q": "Can a modular monolith scale?", "a": "Yes. It scales horizontally like any stateless service: more replicas behind a load balancer, with the database as the real limit. Most products hit product problems long before they hit that limit." }
+  ]
+}
+-->
+<p>Short answer: start with a <strong>modular monolith</strong> unless you already have several teams that need to release independently. You get one deployable, one database and one place to debug, and if you keep the module boundaries honest you can split a module out later in weeks, not quarters.</p>
+
+<p>Microservices solve an organisational problem (many teams stepping on each other) and a few specific technical ones (very different scaling or runtime needs). A team of two to eight engineers building a new product usually has neither, and pays the full cost anyway.</p>
+
+<h2>What each option really costs</h2>
+
+<table>
+<thead><tr><th></th><th>Modular monolith</th><th>Microservices</th></tr></thead>
+<tbody>
+<tr><td>Deploys</td><td>One pipeline, one artifact</td><td>One pipeline per service, plus version compatibility between them</td></tr>
+<tr><td>A change across two domains</td><td>One pull request, one transaction</td><td>Two releases, an API contract change, and a rollout order</td></tr>
+<tr><td>Data consistency</td><td>Database transactions</td><td>Sagas, outbox tables, idempotent consumers</td></tr>
+<tr><td>Debugging</td><td>One stack trace, one log stream</td><td>Distributed tracing is mandatory</td></tr>
+<tr><td>Local development</td><td>Run one process and a database</td><td>Run or mock every dependency</td></tr>
+<tr><td>Infrastructure bill at low traffic</td><td>One small service</td><td>A minimum footprint per service, plus a broker and a gateway</td></tr>
+<tr><td>Independent scaling and releases</td><td>No</td><td>Yes: this is what you are buying</td></tr>
+</tbody>
+</table>
+
+<p>The last row is the only one where microservices win. If you don't need it yet, every other row is cost with no return.</p>
+
+<h2>What makes a monolith "modular"</h2>
+
+<p>A modular monolith is one process split into modules that could become services, because they already behave like services towards each other. Three rules do most of the work:</p>
+
+<ol>
+<li><strong>Each module owns its tables.</strong> The billing module never queries the <code>users</code> table directly, and nobody joins across module boundaries. If billing needs a user's email, it asks the users module.</li>
+<li><strong>Modules talk through a small interface.</strong> In Go that is an interface type the module exports; everything else stays in an <code>internal</code> package, so the compiler stops other modules from importing it.</li>
+<li><strong>Side effects between modules go through events.</strong> "Assessment completed" is published in-process today; tomorrow the same event can go onto a queue without the publisher changing.</li>
+</ol>
+
+<p>A layout that enforces this in Go:</p>
+
+<pre><code>cmd/api/main.go            // wires modules together, starts HTTP
+internal/
+  users/
+    service.go             // exported interface: users.Service
+    internal/              // handlers, repository, SQL: not importable
+  billing/
+    service.go             // depends on users.Service, not on users' tables
+    internal/
+  platform/                // shared: db pool, logging, auth middleware, event bus
+</code></pre>
+
+<pre><code>// internal/users/service.go
+package users
+
+type Service interface {
+    Get(ctx context.Context, id string) (User, error)
+    Deactivate(ctx context.Context, id string) error
+}
+</code></pre>
+
+<p>Because <code>billing</code> only ever sees <code>users.Service</code>, replacing the in-process implementation with an HTTP or gRPC client later is a change in <code>main.go</code>, not a rewrite of billing.</p>
+
+<h2>The database is where boundaries leak</h2>
+
+<p>Code boundaries are easy to keep; data boundaries are not. The usual ways a monolith turns into a ball of mud are a reporting query that joins five modules' tables, and a foreign key from one module's table into another's.</p>
+
+<ul>
+<li>Give each module its own PostgreSQL schema (<code>users.*</code>, <code>billing.*</code>) in the same database. You keep transactions and cheap operations, and ownership is visible in every query.</li>
+<li>Reference other modules' rows by ID without a foreign key constraint, or accept the constraint knowing it has to go before a split.</li>
+<li>Build cross-module reports from a read model fed by events, or from a replica, not by joining live tables.</li>
+</ul>
+
+<h2>Signals that a module should become a service</h2>
+
+<p>Split when you can name the problem it solves. In practice it is one of these:</p>
+
+<ul>
+<li><strong>Different scaling profile.</strong> An ingestion or media-processing path needs ten times the CPU of the rest of the API, or bursts when the rest is quiet.</li>
+<li><strong>Different runtime.</strong> A Python model-serving component next to a Go API. That is two services from the start, and that is fine.</li>
+<li><strong>Different failure tolerance.</strong> A slow third-party integration keeps exhausting connection pools or memory and takes checkout down with it.</li>
+<li><strong>Different team and release cadence.</strong> Two teams keep blocking each other's deploys in the same repository.</li>
+<li><strong>Compliance isolation.</strong> A module handling payment or health data needs a smaller audit scope than the whole codebase.</li>
+</ul>
+
+<p>"The codebase is getting big" is not on the list. Size is solved by modules; services are for the cases above.</p>
+
+<h2>How to extract a module when the time comes</h2>
+
+<ol>
+<li>Confirm the boundary is clean: no other module touches its tables, and all calls go through its interface.</li>
+<li>Put the interface behind a network client in the monolith, pointing at a new deployment of the same code. Run both paths and compare results.</li>
+<li>Move the module's schema to its own database. Replace in-process events with a queue using an outbox table, so an event is never lost between commit and publish.</li>
+<li>Make every consumer idempotent, because the queue will deliver some messages twice.</li>
+<li>Add timeouts, retries with backoff and tracing on the new network hop, then switch traffic gradually.</li>
+</ol>
+
+<p>If step 1 fails, you have found the work that would have been hidden inside a "microservices migration" anyway.</p>
+
+<h2>A decision checklist</h2>
+
+<ul>
+<li>Fewer than about ten engineers on the backend? Modular monolith.</li>
+<li>No component with a clearly different scaling or runtime need? Modular monolith.</li>
+<li>Product still changing shape every month? Modular monolith: boundaries you draw today will be wrong, and moving code between modules is far cheaper than moving it between services.</li>
+<li>One component that is obviously different (ML inference, video transcoding, a high-volume ingest pipeline)? Monolith plus that one service.</li>
+<li>Several teams, stable domains, real contention on deploys? Now microservices earn their cost.</li>
+</ul>
+
+<p>This is the approach I took for Splink Pro: a Go modular-monolith API on PostgreSQL, with the pieces that need a different runtime kept outside it. If you are deciding where to run the result, see <a href="/guides/cloud-run-vs-kubernetes">Cloud Run vs Kubernetes</a>; if you want a second opinion on an architecture, that is part of my <a href="/hire/backend-developer">backend development</a> work.</p>

@@ -1,0 +1,149 @@
+<!--meta
+{
+  "title": "Zero-Downtime Database Migrations on PostgreSQL",
+  "description": "Change a live PostgreSQL schema safely: expand/contract, which ALTER TABLE operations lock, lock_timeout, NOT VALID constraints and batched backfills.",
+  "h1": "Zero-downtime schema migrations on PostgreSQL",
+  "summary": "Schema changes cause outages through locks and through old code meeting a new schema. The expand/contract pattern, the lock behaviour of common ALTER TABLE operations, and safe recipes for each.",
+  "category": "Backend",
+  "date": "2026-12-01",
+  "services": ["backend-developer", "devops-engineer"],
+  "faq": [
+    { "q": "Does ALTER TABLE ADD COLUMN lock the table in PostgreSQL?", "a": "It takes an ACCESS EXCLUSIVE lock, but only for a metadata change, so it is near-instant for a nullable column or one with a constant default (PostgreSQL 11+). The danger is waiting for that lock behind a long transaction, which lock_timeout protects against." },
+    { "q": "How do I add a NOT NULL constraint without downtime?", "a": "Add a CHECK (col IS NOT NULL) constraint as NOT VALID, validate it in a separate statement, then run SET NOT NULL. From PostgreSQL 12 the final step uses the validated constraint as proof and skips the table scan." },
+    { "q": "How do I rename a column without breaking the running application?", "a": "Do not use RENAME on a live column. Add the new column, write to both, backfill, switch reads, then drop the old column in a later deploy, so every running version of the code always finds the column it expects." }
+  ]
+}
+-->
+<p>Short answer: a migration is zero-downtime when two things hold. It never keeps a lock that blocks reads or writes for more than a moment, and every version of the application running during the deploy works with the schema as it is at that instant. The first is handled by <code>lock_timeout</code>, <code>NOT VALID</code> constraints, <code>CREATE INDEX CONCURRENTLY</code> and batched backfills. The second is handled by the expand/contract pattern.</p>
+
+<h2>Expand and contract</h2>
+
+<p>During a rolling deploy, old and new code run side by side, and a rollback brings old code back after the migration has run. So a schema change is split into steps that are each compatible with the code before and after it:</p>
+
+<ol>
+<li><strong>Expand.</strong> Add the new column, table or index. Nothing existing changes, so old code is unaffected.</li>
+<li><strong>Migrate.</strong> Deploy code that writes the new shape, backfill old rows, then deploy code that reads it.</li>
+<li><strong>Contract.</strong> Once no running code uses the old shape, remove it.</li>
+</ol>
+
+<p>The rule that follows: additive changes ship before the code that needs them, destructive changes ship after the code that stopped needing them, and they are never in the same release.</p>
+
+<h2>Which operations take heavy locks</h2>
+
+<p>Most <code>ALTER TABLE</code> forms take an <code>ACCESS EXCLUSIVE</code> lock, which blocks everything including <code>SELECT</code>. What matters is how long they hold it.</p>
+
+<table>
+<thead><tr><th>Operation</th><th>Behaviour on a large table</th><th>Safe approach</th></tr></thead>
+<tbody>
+<tr><td>Add a nullable column, or one with a constant default</td><td>Metadata only, near-instant (PostgreSQL 11+)</td><td>Run with <code>lock_timeout</code></td></tr>
+<tr><td>Add a column with a volatile default such as <code>gen_random_uuid()</code></td><td>Rewrites the whole table under the lock</td><td>Add without default, backfill in batches</td></tr>
+<tr><td>Change a column type</td><td>Usually a full rewrite. A few changes, such as <code>varchar(50)</code> to <code>text</code>, are metadata only</td><td>New column, dual-write, backfill, switch</td></tr>
+<tr><td><code>SET NOT NULL</code></td><td>Scans the table under the lock</td><td><code>CHECK … NOT VALID</code> first, see below</td></tr>
+<tr><td>Add a foreign key</td><td>Scans the table while blocking writes on both tables</td><td><code>NOT VALID</code>, then <code>VALIDATE</code></td></tr>
+<tr><td><code>CREATE INDEX</code></td><td>Blocks writes for the whole build</td><td><code>CREATE INDEX CONCURRENTLY</code></td></tr>
+<tr><td>Add a unique constraint</td><td>Builds an index under the lock</td><td>Build a unique index concurrently, then attach it</td></tr>
+<tr><td>Drop a column</td><td>Metadata only, but breaks any code still reading it</td><td>Contract phase only</td></tr>
+</tbody>
+</table>
+
+<h2>Always set lock_timeout</h2>
+
+<p>Even an instant <code>ALTER TABLE</code> can take the site down. If a long-running query or an idle transaction holds any lock on the table, the <code>ALTER</code> waits for it. While it waits, every new query on that table queues <strong>behind the waiting ALTER</strong>, including plain reads. A 5 ms change becomes an outage as long as someone's forgotten transaction.</p>
+
+<pre><code>SET lock_timeout = '3s';
+
+ALTER TABLE orders ADD COLUMN region text;</code></pre>
+
+<p>With <code>lock_timeout</code>, the statement gives up after 3 seconds instead of blocking traffic, and the migration runner retries after a pause. Set it at the top of every migration. If your database role has a <code>statement_timeout</code>, raise it only for statements that are expected to be slow and are known not to block, such as a validation or a concurrent index build.</p>
+
+<h2>Adding NOT NULL safely</h2>
+
+<p><code>ALTER COLUMN … SET NOT NULL</code> has to prove no row is null, which means a full scan while holding <code>ACCESS EXCLUSIVE</code>. Since PostgreSQL 12 it skips the scan if a valid <code>CHECK</code> constraint already proves it, and a check constraint can be validated without blocking writes:</p>
+
+<pre><code>-- 1. Instant: enforced for new and updated rows, existing rows not checked yet.
+ALTER TABLE orders
+  ADD CONSTRAINT orders_region_not_null CHECK (region IS NOT NULL) NOT VALID;
+
+-- 2. Slow but non-blocking: reads and writes continue during the scan.
+ALTER TABLE orders VALIDATE CONSTRAINT orders_region_not_null;
+
+-- 3. Instant: uses the validated constraint as proof, no scan.
+ALTER TABLE orders ALTER COLUMN region SET NOT NULL;
+
+-- 4. The check is now redundant.
+ALTER TABLE orders DROP CONSTRAINT orders_region_not_null;</code></pre>
+
+<p>Before step 1, the application must already write a value for every new row, and existing nulls must be backfilled, or the validation fails.</p>
+
+<h2>Adding a foreign key safely</h2>
+
+<p>The same two-step shape works for foreign keys:</p>
+
+<pre><code>ALTER TABLE orders
+  ADD CONSTRAINT orders_customer_fk
+  FOREIGN KEY (customer_id) REFERENCES customers (id) NOT VALID;
+
+ALTER TABLE orders VALIDATE CONSTRAINT orders_customer_fk;</code></pre>
+
+<p>The first statement takes a brief lock on both tables and enforces the constraint for new writes. The second checks existing rows while normal reads and writes continue. Index the referencing column as well (<code>orders.customer_id</code>), or every delete on <code>customers</code> scans <code>orders</code>.</p>
+
+<h2>Backfilling in batches</h2>
+
+<p>One <code>UPDATE</code> over 50 million rows holds row locks until it commits, generates a burst of WAL that can push replicas behind, and leaves a table's worth of dead rows. Update in small batches, each in its own transaction:</p>
+
+<pre><code>WITH batch AS (
+  SELECT id FROM orders
+  WHERE region IS NULL
+  ORDER BY id
+  LIMIT 5000
+  FOR UPDATE SKIP LOCKED
+)
+UPDATE orders o
+SET region = 'unknown'
+FROM batch
+WHERE o.id = batch.id;</code></pre>
+
+<p>Run it in a loop from a script or a background job until it updates zero rows, with a short sleep between batches. The right batch size depends on row width and write load: start in the low thousands, watch replication lag and lock waits, and adjust. On very large tables, walk the primary key in ranges (<code>WHERE id &gt; $last AND id &lt;= $last + 5000</code>) instead, so each batch does not rescan rows already done. Keep backfills out of the schema migration itself, so a deploy never waits on one. A job queue such as <a href="/guides/background-jobs-postgres-queue">background jobs on PostgreSQL</a> is a good place to run them.</p>
+
+<h2>Renaming a column across deploys</h2>
+
+<p><code>ALTER TABLE … RENAME COLUMN</code> is instant and still causes downtime: the moment it commits, every running instance of the old code fails on the old name. Rename by expand and contract instead. To turn <code>orders.amount</code> into <code>orders.total_cents</code>:</p>
+
+<table>
+<thead><tr><th>Step</th><th>Change</th><th>Code running after it</th></tr></thead>
+<tbody>
+<tr><td>1. Migration</td><td>Add <code>total_cents</code>, nullable</td><td>Reads and writes <code>amount</code></td></tr>
+<tr><td>2. Deploy</td><td>Write both columns on every insert and update</td><td>Reads <code>amount</code>, writes both</td></tr>
+<tr><td>3. Backfill</td><td>Copy <code>amount</code> into <code>total_cents</code> where it is null, in batches</td><td>Same</td></tr>
+<tr><td>4. Deploy</td><td>Read from <code>total_cents</code>, still write both</td><td>Reads <code>total_cents</code>, writes both</td></tr>
+<tr><td>5. Deploy</td><td>Stop writing <code>amount</code></td><td>Uses only <code>total_cents</code></td></tr>
+<tr><td>6. Migration</td><td>Drop <code>amount</code></td><td>Unaffected</td></tr>
+</tbody>
+</table>
+
+<p>Each step can be rolled back to the previous one without data loss, up to the final drop. If <code>amount</code> is <code>NOT NULL</code> without a default, drop that constraint before step 5, or inserts from the new code fail. If some writers cannot be changed, a trigger that copies between the columns can stand in for the dual-write in step 2. It is more work than a one-line rename, so first ask whether the rename is worth it. Often the right answer is to rename the field in the API and leave the column alone.</p>
+
+<h2>Indexes and unique constraints</h2>
+
+<p>Build indexes on live tables with <code>CONCURRENTLY</code>, outside a transaction block. For a unique constraint, build the index first and attach it, which needs only a brief lock:</p>
+
+<pre><code>CREATE UNIQUE INDEX CONCURRENTLY orders_external_ref_key
+  ON orders (external_ref);
+
+ALTER TABLE orders
+  ADD CONSTRAINT orders_external_ref_key UNIQUE USING INDEX orders_external_ref_key;</code></pre>
+
+<p>A concurrent build that fails leaves an <code>INVALID</code> index behind. Check for one and drop it with <code>DROP INDEX CONCURRENTLY</code> before retrying. Choosing which indexes to build is covered in <a href="/guides/postgresql-indexing-for-api-developers">PostgreSQL indexing for API developers</a>.</p>
+
+<h2>A checklist for every migration</h2>
+
+<ul>
+<li>Is it additive? If not, has the code that used the old shape been fully rolled out and retired?</li>
+<li>Does it start with <code>SET lock_timeout</code>, and does the runner retry on timeout?</li>
+<li>Does any statement scan or rewrite a large table while holding a blocking lock?</li>
+<li>Are data changes batched and separate from schema changes?</li>
+<li>Has it been run against a copy with production-sized data, with timings noted?</li>
+<li>Does the previous release still work after it runs? That is your rollback path.</li>
+</ul>
+
+<p>A linter such as Squawk can enforce several of these rules in CI. Migrations and deploy pipelines that respect these rules are part of my <a href="/hire/backend-developer">backend development</a> work.</p>

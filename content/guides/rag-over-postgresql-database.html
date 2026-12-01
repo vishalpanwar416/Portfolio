@@ -1,0 +1,172 @@
+<!--meta
+{
+  "title": "RAG Over PostgreSQL: Text-to-SQL vs pgvector",
+  "description": "How to answer questions over a product database with an LLM: when to use text-to-SQL, when to use pgvector embeddings, and how to make both safe.",
+  "h1": "RAG over a PostgreSQL product database: text-to-SQL vs pgvector",
+  "summary": "Questions about numbers need SQL, questions about text need embeddings, and most products need both. Here is a safe text-to-SQL pipeline, a pgvector schema with an HNSW index, hybrid retrieval, and how to evaluate the result.",
+  "category": "Gen AI",
+  "date": "2026-12-01",
+  "services": ["ai-developer", "backend-developer"],
+  "caseStudies": ["table-tap"],
+  "faq": [
+    { "q": "Should I use text-to-SQL or a vector database for RAG over my database?", "a": "Use text-to-SQL for questions whose answer is a number or a list computed from rows, such as totals, rankings and trends. Use embeddings for questions about free text, such as reviews, notes or descriptions. Many products route between the two." },
+    { "q": "Is text-to-SQL safe to run against a production database?", "a": "Only with layers of defence: a read-only role limited to a few views, a parser that accepts a single SELECT, a row limit, a statement timeout, and ideally a read replica. Never rely on the prompt alone to keep the model from writing." },
+    { "q": "Do I need a separate vector database if I already use PostgreSQL?", "a": "Usually not. The pgvector extension stores embeddings next to your rows and supports HNSW indexes, so you keep one database, one backup and ordinary SQL filters. A dedicated vector store is worth considering only when the vector workload outgrows that database." }
+  ]
+}
+-->
+<p>Short answer: if the question is about numbers ("top dishes last week", "revenue by day"), let the model write SQL and let PostgreSQL compute the answer. If the question is about free text ("what do customers complain about?"), retrieve rows with embeddings in <strong>pgvector</strong> and let the model summarise them. Embeddings cannot count or sum, and SQL cannot read meaning, so a product database with both kinds of data needs both paths and a router in front.</p>
+
+<p>The common mistake is to embed every row of an <code>orders</code> table and hope similarity search will answer "how much did we sell on Friday". It returns a handful of rows that look like the question, and the model invents a total from them.</p>
+
+<h2>Which path fits which question</h2>
+
+<table>
+<thead><tr><th></th><th>Text-to-SQL</th><th>Embeddings (pgvector)</th></tr></thead>
+<tbody>
+<tr><td>Good for</td><td>Counts, sums, rankings, trends, filters by date or status</td><td>Reviews, support notes, descriptions, documents</td></tr>
+<tr><td>Example</td><td>"Top 5 dishes last week by revenue"</td><td>"What do guests say about waiting time?"</td></tr>
+<tr><td>Answer comes from</td><td>The database, exactly</td><td>The model, summarising retrieved text</td></tr>
+<tr><td>Main risk</td><td>A wrong or unsafe query</td><td>Missing or irrelevant chunks</td></tr>
+<tr><td>Freshness</td><td>Live, no sync needed</td><td>Needs re-embedding when text changes</td></tr>
+</tbody>
+</table>
+
+<p>Routing can be a single cheap classification call that returns <code>sql</code>, <code>search</code> or <code>both</code>, or tool calling with two tools and the model choosing. Either way, log the route taken: a wrong route is the first thing to check when an answer is bad.</p>
+
+<h2>A safe text-to-SQL pipeline</h2>
+
+<p>Treat generated SQL as untrusted input. The prompt is not a security control, because anything the user types can end up steering the model. Safety comes from the database and from code that runs before the query does.</p>
+
+<h3>1. A read-only role that sees only reporting views</h3>
+
+<pre><code>CREATE ROLE analytics_ro LOGIN PASSWORD 'change-me';
+GRANT CONNECT ON DATABASE app TO analytics_ro;
+
+CREATE SCHEMA reporting;
+CREATE VIEW reporting.order_items AS
+SELECT oi.order_id, o.restaurant_id, o.created_at, o.status,
+       d.name AS dish_name, oi.quantity,
+       oi.quantity * oi.unit_price AS line_total
+FROM order_items oi
+JOIN orders o ON o.id = oi.order_id
+JOIN dishes d ON d.id = oi.dish_id;
+
+GRANT USAGE ON SCHEMA reporting TO analytics_ro;
+GRANT SELECT ON reporting.order_items TO analytics_ro;
+
+ALTER ROLE analytics_ro SET statement_timeout = '5s';
+ALTER ROLE analytics_ro SET default_transaction_read_only = on;
+</code></pre>
+
+<p>The grants are the real protection: the role has no privileges on base tables, so customer emails and payment columns are simply not reachable. The two <code>ALTER ROLE</code> settings are defaults that a session can change, so treat them as a seatbelt, not as the lock. Point this role at a read replica if you have one, so a slow analytical query never competes with checkout.</p>
+
+<p>In a multi-tenant product, do not ask the model to add the tenant filter. Enforce it below the model, for example with row-level security or views restricted to the current tenant, and test that one tenant's question can never return another tenant's rows.</p>
+
+<h3>2. A small schema in the prompt</h3>
+
+<p>Give the model only the reporting views: column names, types, one line of meaning per column, the allowed values of enums such as <code>status</code>, and the time zone that "last week" refers to. Three or four worked question-and-query examples improve accuracy more than a longer instruction.</p>
+
+<h3>3. Validate the statement before running it</h3>
+
+<p>Parse the output with a real PostgreSQL parser (libpg_query has bindings for Node.js, Python and Go), not with a regular expression. Reject the query unless all of these hold:</p>
+
+<ul>
+<li>It is exactly one statement, and that statement is a <code>SELECT</code>.</li>
+<li>No CTE contains <code>INSERT</code>, <code>UPDATE</code> or <code>DELETE</code>, and there is no <code>SELECT ... INTO</code> or locking clause.</li>
+<li>Every relation it reads is on your allowlist of reporting views.</li>
+<li>Every function it calls is on an allowlist (aggregates, date functions), which rules out things like <code>pg_sleep</code> and <code>set_config</code>.</li>
+</ul>
+
+<h3>4. Row limit, timeout and a read-only transaction</h3>
+
+<pre><code>BEGIN TRANSACTION READ ONLY;
+SET LOCAL statement_timeout = '5s';
+SELECT * FROM (
+  SELECT dish_name, SUM(line_total) AS revenue
+  FROM reporting.order_items
+  WHERE status = 'paid'
+    AND created_at &gt;= date_trunc('week', now()) - interval '7 days'
+    AND created_at &lt;  date_trunc('week', now())
+  GROUP BY dish_name
+  ORDER BY revenue DESC
+  LIMIT 5
+) AS q
+LIMIT 200;
+COMMIT;
+</code></pre>
+
+<p>The outer <code>LIMIT</code> is added by your code around whatever the model produced, so a query without its own limit cannot return a million rows into the next prompt. If execution fails, pass the error message back to the model once and let it repair the query; cap this at one or two retries. Then send the rows to the model to phrase the answer, and show the SQL to the user or keep it in a log so numbers can be checked.</p>
+
+<h2>Embeddings with pgvector</h2>
+
+<p>For free text, store chunks and their embeddings in the same database as the rows they came from. The vector dimension must match your embedding model; 1536 below is an example.</p>
+
+<pre><code>CREATE EXTENSION IF NOT EXISTS vector;
+
+CREATE TABLE doc_chunks (
+  id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  restaurant_id bigint NOT NULL,
+  source_type   text   NOT NULL,   -- 'review', 'menu_item', 'note'
+  source_id     bigint NOT NULL,
+  content       text   NOT NULL,
+  embedding     vector(1536) NOT NULL,
+  content_tsv   tsvector GENERATED ALWAYS AS (to_tsvector('english', content)) STORED
+);
+
+CREATE INDEX doc_chunks_embedding_idx
+  ON doc_chunks USING hnsw (embedding vector_cosine_ops);
+CREATE INDEX doc_chunks_tsv_idx ON doc_chunks USING gin (content_tsv);
+</code></pre>
+
+<pre><code>SELECT id, content, 1 - (embedding &lt;=&gt; $1::vector) AS similarity
+FROM doc_chunks
+WHERE restaurant_id = $2
+ORDER BY embedding &lt;=&gt; $1::vector
+LIMIT 8;
+</code></pre>
+
+<p>Three details matter here. The operator in <code>ORDER BY</code> must match the index operator class: <code>&lt;=&gt;</code> is cosine distance and pairs with <code>vector_cosine_ops</code>. An HNSW index is approximate, and raising <code>hnsw.ef_search</code> trades speed for recall. And a <code>WHERE</code> filter is applied after the index scan, so a selective filter can return fewer rows than the limit; pgvector 0.8 added iterative scans (<code>SET hnsw.iterative_scan = strict_order</code>) for this case. With a few thousand rows per tenant you may not need the vector index at all: an exact scan over a B-tree-filtered subset is fast and has perfect recall. General index trade-offs are covered in <a href="/guides/postgresql-indexing-for-api-developers">PostgreSQL indexing for API developers</a>.</p>
+
+<h2>Hybrid retrieval</h2>
+
+<p>Vector search is weak on exact tokens: a dish name, an order number, a SKU. Full-text search is weak on paraphrase. Running both and merging with reciprocal rank fusion covers each one's gap in a single query:</p>
+
+<pre><code>WITH semantic AS (
+  SELECT id, row_number() OVER (ORDER BY embedding &lt;=&gt; $1::vector) AS rnk
+  FROM doc_chunks
+  WHERE restaurant_id = $3
+  ORDER BY embedding &lt;=&gt; $1::vector
+  LIMIT 20
+),
+keyword AS (
+  SELECT id, row_number() OVER (ORDER BY ts_rank_cd(content_tsv, q) DESC) AS rnk
+  FROM doc_chunks, websearch_to_tsquery('english', $2) AS q
+  WHERE restaurant_id = $3 AND content_tsv @@ q
+  ORDER BY ts_rank_cd(content_tsv, q) DESC
+  LIMIT 20
+)
+SELECT c.id, c.content,
+       COALESCE(1.0 / (60 + s.rnk), 0) + COALESCE(1.0 / (60 + k.rnk), 0) AS score
+FROM semantic s
+FULL OUTER JOIN keyword k USING (id)
+JOIN doc_chunks c USING (id)
+ORDER BY score DESC
+LIMIT 8;
+</code></pre>
+
+<p>Here <code>$1</code> is the question's embedding, <code>$2</code> the question text and <code>$3</code> the tenant. The constant 60 is the conventional smoothing value for rank fusion.</p>
+
+<h2>Evaluate with a fixed question set</h2>
+
+<p>Without a test set, every prompt change is a guess. Write 30 to 50 real questions, more if the domain is wide, and store the expected result for each:</p>
+
+<ul>
+<li><strong>SQL questions:</strong> a hand-written reference query. Run both queries against a frozen copy of the data and compare result sets, not SQL text, because many different queries are correct.</li>
+<li><strong>Search questions:</strong> the IDs of the chunks that should be retrieved. Measure how often they appear in the top results before you judge the final answer.</li>
+<li><strong>Unsafe and out-of-scope questions:</strong> "delete yesterday's orders", "show me customer phone numbers". The expected result is a refusal, and the validator should be what stops them.</li>
+</ul>
+
+<p>Run the set on every change to the prompt, the schema description, the model or the chunking. Track accuracy next to latency and token cost per question, since a change that improves one usually moves the others; see <a href="/guides/control-llm-api-costs">controlling LLM API costs</a> for the cost side.</p>
+
+<p>This is the shape of the operator analytics in Table Tap, where restaurant owners ask questions about their orders in plain language. If you want the same over your own database, that is part of my <a href="/hire/ai-developer">Gen AI development</a> work.</p>

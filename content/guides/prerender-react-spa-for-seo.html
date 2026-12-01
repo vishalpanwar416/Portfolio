@@ -1,0 +1,185 @@
+<!--meta
+{
+  "title": "Prerender a React SPA for SEO Without Next.js",
+  "description": "Make a Create React App or Vite SPA crawlable with a post-build Node script: static HTML pages, meta tags, JSON-LD, a sitemap and clean URLs.",
+  "h1": "Making a React SPA crawlable without migrating to Next.js",
+  "summary": "A client-rendered React app ships an empty page to crawlers. A short post-build script can write real HTML pages with their own titles, structured data and sitemap, without touching the app. This site is built that way.",
+  "category": "Next.js & SEO",
+  "date": "2026-12-01",
+  "services": ["nextjs-developer"],
+  "faq": [
+    { "q": "Can Google index a client-rendered React app?", "a": "Often, but not reliably or quickly. Google renders JavaScript in a separate, deferred step, and many other crawlers, including social link previews and several AI crawlers, do not run JavaScript at all. Every URL also shares one title and description unless you write separate HTML files." },
+    { "q": "Do I need Next.js for SEO?", "a": "No. Search engines need HTML with the content and metadata in it, and it does not matter which tool wrote that HTML. For a few dozen marketing pages, a post-build script on an existing SPA is enough. Next.js earns its cost when you have many pages or content that changes often." },
+    { "q": "Is putting static content inside the root div cloaking?", "a": "Not if it shows the same information the JavaScript app shows to users. It becomes a problem only when crawlers are given different content from visitors, so keep the static summary an honest, shorter version of the real page." }
+  ]
+}
+-->
+<p>Short answer: you do not have to migrate. Add a Node script that runs after <code>vite build</code> or <code>react-scripts build</code> and writes plain HTML files into the output folder, one per landing page, each with its own title, description, canonical URL, Open Graph tags and JSON-LD. Put a static summary inside <code>#root</code> on the home page, generate <code>sitemap.xml</code> from the same data, and add host rewrites so the URLs are clean. The React app is unchanged.</p>
+
+<p>This site does exactly this. The portfolio is a Create React App SPA, and a script called <code>build-seo-pages.mjs</code> runs after the build to write the <code>/hire</code>, <code>/work</code> and <code>/guides</code> pages, including the one you are reading.</p>
+
+<h2>Why an empty #root hurts</h2>
+
+<p>The HTML a client-rendered app sends is a shell: a <code>&lt;div id="root"&gt;&lt;/div&gt;</code> and a script tag. Three problems follow.</p>
+
+<ul>
+<li><strong>Rendering is deferred and optional.</strong> Google can run JavaScript, but it does so in a second step after the first crawl, when resources allow. Social link previews (WhatsApp, LinkedIn, Slack) and many AI crawlers do not run JavaScript at all. They see an empty page.</li>
+<li><strong>Every URL is the same document.</strong> The host serves one <code>index.html</code> for every path, so every page starts with the same title, description and canonical. Changing them from JavaScript after load only helps crawlers that render.</li>
+<li><strong>Unknown URLs return 200.</strong> The SPA fallback answers any path with the shell, so mistyped and removed URLs look like valid, empty pages (soft 404s).</li>
+</ul>
+
+<h2>The approach: write HTML after the build</h2>
+
+<p>Keep the content for your landing pages in a JSON file. The React app can import the same file, so the two never drift apart.</p>
+
+<pre><code>// src/data/pages.json
+[
+  {
+    "slug": "api-development",
+    "title": "API Development Services | Example Studio",
+    "description": "REST and GraphQL APIs built and run in production.",
+    "h1": "API development",
+    "intro": "We design, build and operate APIs for product teams.",
+    "points": ["Design and documentation", "Load testing", "On-call handover"]
+  }
+]
+</code></pre>
+
+<p>The script reads it and writes one <code>index.html</code> per page:</p>
+
+<pre><code>// scripts/prerender.mjs
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { execSync } from 'node:child_process'
+import { dirname, join } from 'node:path'
+
+const SITE = 'https://example.com'
+const OUT = 'dist' // 'build' for Create React App
+const pages = JSON.parse(readFileSync('src/data/pages.json', 'utf8'))
+
+const esc = (s) =&gt; String(s).replace(/&amp;/g, '&amp;amp;').replace(/&lt;/g, '&amp;lt;')
+  .replace(/&gt;/g, '&amp;gt;').replace(/"/g, '&amp;quot;')
+const jsonLd = (obj) =&gt;
+  `&lt;script type="application/ld+json"&gt;${JSON.stringify(obj).replace(/&lt;/g, '\\u003c')}&lt;/script&gt;`
+
+function lastmod(path) {
+  try {
+    const d = execSync(`git log -1 --format=%cs -- ${path}`).toString().trim()
+    if (d) return d
+  } catch { /* git not available */ }
+  return new Date().toISOString().slice(0, 10)
+}
+
+function write(path, html) {
+  const file = join(OUT, path, 'index.html')
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, html)
+}
+
+for (const p of pages) {
+  const url = `${SITE}/services/${p.slug}`
+  write(`services/${p.slug}`, `&lt;!DOCTYPE html&gt;
+&lt;html lang="en"&gt;
+&lt;head&gt;
+&lt;meta charset="utf-8"&gt;
+&lt;meta name="viewport" content="width=device-width, initial-scale=1"&gt;
+&lt;title&gt;${esc(p.title)}&lt;/title&gt;
+&lt;meta name="description" content="${esc(p.description)}"&gt;
+&lt;link rel="canonical" href="${url}"&gt;
+&lt;meta property="og:type" content="website"&gt;
+&lt;meta property="og:url" content="${url}"&gt;
+&lt;meta property="og:title" content="${esc(p.title)}"&gt;
+&lt;meta property="og:description" content="${esc(p.description)}"&gt;
+&lt;meta property="og:image" content="${SITE}/og-image.png"&gt;
+${jsonLd({ '@context': 'https://schema.org', '@type': 'Service', name: p.h1, description: p.description, url })}
+&lt;/head&gt;
+&lt;body&gt;
+&lt;main&gt;
+&lt;h1&gt;${esc(p.h1)}&lt;/h1&gt;
+&lt;p&gt;${esc(p.intro)}&lt;/p&gt;
+&lt;ul&gt;${p.points.map((x) =&gt; `&lt;li&gt;${esc(x)}&lt;/li&gt;`).join('')}&lt;/ul&gt;
+&lt;p&gt;&lt;a href="/"&gt;Home&lt;/a&gt;&lt;/p&gt;
+&lt;/main&gt;
+&lt;/body&gt;
+&lt;/html&gt;`)
+}
+
+const urls = [['/', lastmod('src')], ...pages.map((p) =&gt; [`/services/${p.slug}`, lastmod('src/data/pages.json')])]
+writeFileSync(join(OUT, 'sitemap.xml'), `&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"&gt;
+${urls.map(([path, mod]) =&gt; `  &lt;url&gt;&lt;loc&gt;${SITE}${path}&lt;/loc&gt;&lt;lastmod&gt;${mod}&lt;/lastmod&gt;&lt;/url&gt;`).join('\n')}
+&lt;/urlset&gt;
+`)
+</code></pre>
+
+<p>Wire it into the build so it can never be forgotten:</p>
+
+<pre><code>"scripts": {
+  "build": "vite build &amp;&amp; node scripts/prerender.mjs"
+}
+</code></pre>
+
+<p>A few points that are easy to get wrong:</p>
+
+<ul>
+<li><strong>Escape everything</strong> that comes from data, and escape <code>&lt;</code> inside JSON-LD so a stray <code>&lt;/script&gt;</code> in a string cannot close the tag.</li>
+<li><strong>These pages are plain HTML.</strong> They do not load the React bundle, so they are small and fast. Give them inline CSS, a header with links to the rest of the site, and a link or form for the action you want. If a page needs interactivity, a few lines of vanilla JavaScript are usually enough.</li>
+<li><strong>Fail the build on bad data.</strong> Check title and description lengths, duplicate titles and unknown slugs in the script and throw. A broken page caught at build time costs nothing.</li>
+<li><strong>Link the pages together.</strong> A page that appears only in the sitemap, with no internal links, is treated as unimportant. Link each page from an index page, from related pages and from the home page.</li>
+</ul>
+
+<h2>Static content inside #root on the home page</h2>
+
+<p>The home page is still the SPA, but it does not have to be empty before JavaScript runs. After the build, the script replaces the empty root with a short summary: an <code>h1</code>, a paragraph, and links to every prerendered page.</p>
+
+<pre><code>const indexPath = join(OUT, 'index.html')
+let index = readFileSync(indexPath, 'utf8')
+if (!index.includes('&lt;div id="root"&gt;&lt;/div&gt;')) throw new Error('empty #root not found')
+
+const summary = `&lt;h1&gt;Example Studio: API and web development&lt;/h1&gt;
+&lt;ul&gt;${pages.map((p) =&gt; `&lt;li&gt;&lt;a href="/services/${p.slug}"&gt;${esc(p.h1)}&lt;/a&gt;&lt;/li&gt;`).join('')}&lt;/ul&gt;`
+
+index = index.replace('&lt;div id="root"&gt;&lt;/div&gt;', `&lt;div id="root"&gt;${summary}&lt;/div&gt;`)
+writeFileSync(indexPath, index)
+</code></pre>
+
+<p>When the bundle loads, <code>createRoot(container).render(...)</code> replaces whatever is inside the container, so users see the summary only until React mounts. Style it with the app's background and text colours so the swap is not a flash. Keep it an honest, shorter version of what the app shows; content written only for crawlers is cloaking. This also gives the browser real text to paint early, which helps <a href="/guides/fix-lcp-react-website">Largest Contentful Paint</a>.</p>
+
+<h2>Sitemap lastmod from git</h2>
+
+<p>Search engines use <code>lastmod</code> only if it is trustworthy. Stamping every URL with the build date on each deploy teaches them to ignore it. The commit date of the file that produces a page is a better source, which is what the <code>lastmod()</code> function above reads with <code>git log -1 --format=%cs</code>.</p>
+
+<p>One caveat: many CI systems and hosts make a shallow clone. If the last commit that touched a file is outside the cloned history, <code>git log</code> prints nothing and the function falls back to today. Raise the clone depth where the platform allows it, or keep an explicit date field in the data and prefer it when present.</p>
+
+<p>Reference the sitemap from <code>robots.txt</code> with a <code>Sitemap:</code> line and submit it once in Search Console.</p>
+
+<h2>Host rewrites for clean URLs</h2>
+
+<p>The script writes <code>services/api-development/index.html</code>, and the public URL should be <code>/services/api-development</code> with no trailing slash and no <code>.html</code>. Hosts handle this differently. On Vercel, explicit rewrites work, plus a redirect so only one form of the URL exists:</p>
+
+<pre><code>{
+  "redirects": [
+    { "source": "/services/:slug/", "destination": "/services/:slug", "permanent": true }
+  ],
+  "rewrites": [
+    { "source": "/services/:slug", "destination": "/services/:slug/index.html" }
+  ]
+}
+</code></pre>
+
+<p>On nginx the equivalent is <code>try_files $uri $uri/index.html /index.html;</code>, where the last entry is the SPA fallback. Netlify serves a folder's <code>index.html</code> at the folder path by default. Whatever the host, check three things with <code>curl -I</code> after deploying: the clean URL returns 200 with the prerendered HTML, the other form redirects to it with a 301 or 308, and the canonical tag matches the URL you want indexed exactly.</p>
+
+<h2>What this does not solve</h2>
+
+<table>
+<thead><tr><th>Stay with the script when</th><th>Migrate to Next.js when</th></tr></thead>
+<tbody>
+<tr><td>Tens to a few hundred pages built from files or JSON</td><td>Thousands of pages, or pages created by users or a CMS between deploys</td></tr>
+<tr><td>Content changes when you deploy</td><td>Content must update without a rebuild</td></tr>
+<tr><td>Landing pages can be simple HTML</td><td>Indexed pages need the app's full interactive components</td></tr>
+<tr><td>The SPA itself is an app behind a login or a single-page site</td><td>Most of the SPA's routes are public content that should rank</td></tr>
+</tbody>
+</table>
+
+<p>The script has a real maintenance cost: the static pages are a second template next to your React components, and design changes have to be made in both. Past a certain number of public routes, server rendering with one set of components is less work than keeping two in step. When you reach that point, the <a href="/guides/nextjs-seo-checklist">Next.js SEO checklist</a> covers what to set up on the other side.</p>
+
+<p>If you have an existing React app that is not getting indexed and want it fixed without a rewrite, that is part of my <a href="/hire/nextjs-developer">Next.js and SEO work</a>.</p>

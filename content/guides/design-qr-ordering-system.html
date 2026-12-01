@@ -1,0 +1,138 @@
+<!--meta
+{
+  "title": "QR Ordering System Design for Restaurants",
+  "description": "System design of a contactless QR ordering system: multi-tenant data model, order state machine, live kitchen display, flaky Wi-Fi and peak-hour load.",
+  "h1": "System design: a contactless QR ordering system for restaurants",
+  "summary": "A QR ordering system is a small multi-tenant order pipeline with one hard requirement: an order placed at a table must reach the kitchen exactly once, even on bad Wi-Fi. Here is the data model, state machine and real-time design that gets you there.",
+  "category": "System design",
+  "date": "2026-12-01",
+  "services": ["backend-developer"],
+  "caseStudies": ["table-tap"],
+  "faq": [
+    { "q": "How does a QR code ordering system work?", "a": "Each table has a QR code that encodes a URL with an opaque table token. The guest's browser loads the menu for that restaurant, submits an order to the backend, and the backend pushes it to a kitchen display and tracks it through a small state machine until it is served and paid." },
+    { "q": "Do I need WebSockets for a kitchen display?", "a": "No. Updates flow one way, from server to kitchen, so Server-Sent Events are enough and reconnect on their own. Whatever transport you choose, the display must also refetch open orders on reconnect so a missed message never loses an order." },
+    { "q": "How do you stop duplicate orders when the guest's connection drops?", "a": "The client generates an idempotency key before the first attempt and sends it with every retry. The server has a unique constraint on restaurant and key, so a retry returns the original order instead of creating a second one." }
+  ]
+}
+-->
+<p>Short answer: a QR ordering system is a multi-tenant web app with four parts: a menu read path that is cached hard, an order write path that is idempotent, a state machine that the kitchen drives, and a one-way real-time channel to the kitchen display. One API service and one database carry it a long way. The difficult parts are not scale, they are duplicate orders on bad Wi-Fi, stale menus and a kitchen screen that silently stops updating.</p>
+
+<h2>The flow, end to end</h2>
+
+<ol>
+<li>The guest scans a QR code on the table. It encodes a URL such as <code>https://order.example.com/t/9fK2xQ7b</code>.</li>
+<li>The server resolves the token to a restaurant and a table, and opens or joins a <strong>table session</strong> (one sitting at that table).</li>
+<li>The browser loads the menu, the guest builds a cart on the device and submits an order.</li>
+<li>The API validates items and prices on the server, stores the order and publishes an event.</li>
+<li>The kitchen display shows the ticket. Staff move it through accepted, preparing and ready.</li>
+<li>The guest pays, either per order or once for the whole session, and the session closes.</li>
+</ol>
+
+<p>The token in the QR code should be random and opaque, not <code>?restaurant=12&amp;table=4</code>. A guessable URL lets anyone place orders for any table from anywhere. Because printed codes last for years, store the token in a table of its own so you can rotate one without reprinting the rest.</p>
+
+<h2>Multi-tenant data model</h2>
+
+<p>Use a shared database with a <code>restaurant_id</code> on every row. A database per restaurant sounds safer and becomes an operations problem at a few hundred tenants. The rule that keeps the shared model safe: the tenant ID comes from the resolved QR token or the staff login, never from the request body, and every query filters on it.</p>
+
+<pre><code>CREATE TABLE orders (
+  id              uuid PRIMARY KEY,
+  restaurant_id   uuid NOT NULL REFERENCES restaurants (id),
+  table_id        uuid NOT NULL,
+  session_id      uuid NOT NULL,
+  idempotency_key uuid NOT NULL,
+  status          text NOT NULL DEFAULT 'placed',
+  total_paise     bigint NOT NULL,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (restaurant_id, idempotency_key)
+);
+
+CREATE TABLE order_items (
+  order_id         uuid NOT NULL REFERENCES orders (id),
+  menu_item_id     uuid NOT NULL,
+  name             text NOT NULL,     -- copied at order time
+  unit_price_paise bigint NOT NULL,   -- copied at order time
+  quantity         int NOT NULL CHECK (quantity &gt; 0),
+  notes            text
+);
+
+CREATE INDEX orders_open_idx
+  ON orders (restaurant_id, created_at)
+  WHERE status IN ('placed', 'accepted', 'preparing', 'ready');
+</code></pre>
+
+<p>Three details matter here. Money is stored in the smallest unit as an integer, never a float. Item name and price are copied onto the order line, so editing the menu tomorrow does not rewrite yesterday's bill. And the partial index covers exactly the query the kitchen screen runs all evening. The same shape works in a document store: Table Tap, the QR ordering product I built, runs on Node.js and MongoDB, where the items are embedded in the order document.</p>
+
+<h2>The order state machine</h2>
+
+<table>
+<thead><tr><th>State</th><th>Set by</th><th>Allowed next states</th></tr></thead>
+<tbody>
+<tr><td>placed</td><td>Guest submits</td><td>accepted, cancelled</td></tr>
+<tr><td>accepted</td><td>Kitchen or auto-accept</td><td>preparing, cancelled</td></tr>
+<tr><td>preparing</td><td>Kitchen</td><td>ready</td></tr>
+<tr><td>ready</td><td>Kitchen</td><td>served</td></tr>
+<tr><td>served</td><td>Waiter</td><td>none (terminal)</td></tr>
+<tr><td>cancelled</td><td>Staff, or guest before acceptance</td><td>none (terminal)</td></tr>
+</tbody>
+</table>
+
+<p>Keep payment status as a separate field. An order can be served and unpaid (pay at the end) or paid and not yet accepted (pay first), and mixing the two into one status column produces states nobody planned for.</p>
+
+<p>Enforce transitions in the write itself, not with a read followed by a write:</p>
+
+<pre><code>UPDATE orders
+   SET status = 'preparing', updated_at = now()
+ WHERE id = $1
+   AND restaurant_id = $2
+   AND status = 'accepted';
+</code></pre>
+
+<p>If the update touches zero rows, another tablet got there first or the order was cancelled. Return the current state and let the screen refresh. Two kitchen tablets tapping the same ticket is normal, not an edge case.</p>
+
+<h2>Real-time updates to the kitchen</h2>
+
+<p>Kitchen updates flow one way, server to screen, so Server-Sent Events fit: plain HTTP, automatic reconnect in the browser, and no protocol upgrade for a restaurant's router to mishandle. Staff actions go back as ordinary POST requests.</p>
+
+<p>The rule that makes this reliable: <strong>the push channel is a hint, the database is the truth</strong>. The display must work with the stream alone removed.</p>
+
+<ul>
+<li>On load and on every reconnect, fetch all open orders for the restaurant, then apply stream events on top.</li>
+<li>Give each event an increasing ID so the browser's <code>Last-Event-ID</code> header lets the server replay what was missed.</li>
+<li>Poll the open-orders endpoint every 20 to 30 seconds as a safety net.</li>
+<li>Send a heartbeat comment on the stream every 15 seconds or so, and show a visible "offline" banner on the display when it stops. A kitchen that does not know its screen is stale is the worst failure this system has.</li>
+</ul>
+
+<p>With more than one API instance, an order accepted on instance A must reach a stream held by instance B. Redis pub/sub or PostgreSQL <code>LISTEN/NOTIFY</code> with one channel per restaurant is enough. On platforms that cap request duration, such as Cloud Run, streams are cut at the timeout, which is one more reason the reconnect path has to be correct.</p>
+
+<h2>Designing for flaky restaurant Wi-Fi</h2>
+
+<ul>
+<li><strong>Idempotent order submission.</strong> The client creates a UUID when the guest taps "Place order" and sends it on every retry. The unique constraint above turns a retry into a lookup of the original order. Without it, a timeout followed by a second tap sends two biryanis to the kitchen.</li>
+<li><strong>Cart on the device.</strong> Keep the cart in local storage. Nothing about browsing or building an order should need a round trip.</li>
+<li><strong>Cache the menu.</strong> Serve it as one JSON document per restaurant behind a CDN with an ETag, and bump a version when staff edit it. Item availability ("sold out") changes far more often than the menu, so serve it from a separate short-lived endpoint.</li>
+<li><strong>Honest submit state.</strong> Show "sending", retry with backoff, and confirm only when the server has answered. Never show a success screen on an optimistic guess.</li>
+<li><strong>Validate on the server.</strong> Recompute prices and check availability at submit time. The client's cart is input, not a fact.</li>
+</ul>
+
+<h2>Payment and notifications</h2>
+
+<p>Whether guests pay first or at the end is a per-restaurant setting, so model payments against the session with links to the orders they cover. Mark an order paid only when the payment provider's webhook says so, not when the browser returns from the payment page: the guest may close the tab before the redirect. The details are in <a href="/guides/design-payment-webhook-handler">designing a payment webhook handler</a>.</p>
+
+<p>"Your order is ready" messages and staff alerts should hang off order events through a queue, so a slow SMS provider never delays an order. See <a href="/guides/design-notification-system">designing a notification system</a>.</p>
+
+<h2>Peak-hour load estimate</h2>
+
+<p>Load depends on your tenant mix, so treat this as a method. Assume 500 restaurants, 40 tables each, every table occupied at peak, two sittings per hour and three order submissions per sitting:</p>
+
+<pre><code>500 restaurants x 40 tables x 2 sittings x 3 orders = 120,000 orders per hour
+120,000 / 3,600                                      = about 33 writes per second
+</code></pre>
+
+<p>Each order also causes a handful of status updates and reads, so plan for a few hundred requests per second at the API, with menu reads absorbed by the CDN. That is well inside what a single PostgreSQL or MongoDB primary and two or three stateless API instances handle. Long-lived connections are the other number: one or two kitchen displays per restaurant is about a thousand open streams, which is small. Guest-side live order status multiplies that by occupied tables, and polling every few seconds is often the simpler choice there.</p>
+
+<p>The traffic shape matters more than the average: almost all of it arrives in two windows, lunch and dinner, and for a single-city product they hit every tenant at once. Autoscaling that needs five minutes to react is too slow for a rush that starts at 8 pm, so keep a warm minimum.</p>
+
+<h2>What I would build first</h2>
+
+<p>A single service with clear modules for menu, orders, kitchen and payments, one database, SSE for the kitchen and a queue for notifications. That is a <a href="/guides/modular-monolith-vs-microservices">modular monolith</a>, and it is the right size for this problem until you have a specific reason to split. If you are building something similar, this is the kind of work I take on as a <a href="/hire/backend-developer">backend developer</a>.</p>

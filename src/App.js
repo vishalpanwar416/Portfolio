@@ -1,7 +1,5 @@
 import Navbar from './components/navbar.jsx'
 import Hero from './Sections/Hero'
-import About from './Sections/About'
-import Services from './Sections/Services'
 import { lazy, Suspense, useEffect } from 'react'
 import ScrollProgress from './components/ScrollProgress'
 import BackToTop from './components/BackToTop'
@@ -10,6 +8,8 @@ import { PortfolioProvider } from './contexts/PortfolioContext'
 
 // Below-the-fold sections load as their own chunks right after the first
 // render, so the hero paints without waiting for the whole page to mount.
+const About = lazy(() => import('./Sections/About'))
+const Services = lazy(() => import('./Sections/Services'))
 const Skills = lazy(() => import('./Sections/Skills'))
 const Certifications = lazy(() => import('./Sections/Certifications'))
 const Portfolio = lazy(() => import('./Sections/Portfolio'))
@@ -38,9 +38,9 @@ export default function App() {
         <PointerGlow />
         <Navbar />
         <Hero />
-        <About />
-        <Services />
         <Suspense fallback={<div className="min-h-screen bg-black" />}>
+          <About />
+          <Services />
           <Skills />
           <Certifications />
           <Portfolio />

@@ -1,0 +1,180 @@
+<!--meta
+{
+  "title": "API Rate Limiter Design: Token Bucket with Redis and Go",
+  "description": "How to design an API rate limiter: fixed window vs sliding window vs token bucket, an atomic Redis Lua script, Go middleware, headers and fail-open rules.",
+  "h1": "Designing an API rate limiter: algorithms, Redis and a Go middleware",
+  "summary": "Use a token bucket in Redis, updated by one atomic Lua script, keyed by API key or user and by IP for anonymous traffic. This guide compares the algorithms and gives a working script and Go middleware.",
+  "category": "System design",
+  "date": "2026-12-01",
+  "services": ["backend-developer", "go-developer"],
+  "faq": [
+    { "q": "Which rate limiting algorithm is best for an API?", "a": "Token bucket for most APIs: it allows short bursts up to a set size and enforces a steady average rate, with two numbers stored per client. Use a sliding window counter when the rule you need to enforce is literally 'N requests per minute'." },
+    { "q": "Why use a Lua script for rate limiting in Redis?", "a": "A limiter has to read the current state, compute and write it back. Done as separate commands, two concurrent requests can both read the same value and both pass. Redis runs a Lua script atomically, so the read and write cannot interleave." },
+    { "q": "Should a rate limiter fail open or fail closed when Redis is down?", "a": "Fail open for general API traffic, so a Redis outage does not become a full outage, and alert on it. Fail closed, or fall back to a strict in-memory limit, for endpoints where abuse is costly, such as login, OTP sending and payments." }
+  ]
+}
+-->
+<p>Short answer: for an API running on more than one instance, use a <strong>token bucket</strong> stored in Redis and updated by a single <strong>Lua script</strong>, so the check and the update are atomic. Key it by API key or user ID where the caller is authenticated and by IP address where it is not, return <code>429</code> with <code>Retry-After</code>, and decide in advance what happens when Redis is unreachable.</p>
+
+<h2>Fixed window vs sliding window vs token bucket</h2>
+
+<table>
+<thead><tr><th>Algorithm</th><th>State per key</th><th>Bursts</th><th>Weakness</th></tr></thead>
+<tbody>
+<tr><td>Fixed window counter</td><td>One counter</td><td>Up to 2x the limit across a window boundary</td><td>100 requests at 12:00:59 and 100 more at 12:01:00 both pass a limit of 100 per minute</td></tr>
+<tr><td>Sliding window log</td><td>One timestamp per request</td><td>None, exact</td><td>Memory grows with the limit; expensive for high limits</td></tr>
+<tr><td>Sliding window counter</td><td>Two counters</td><td>Small, approximate</td><td>Assumes requests were spread evenly over the previous window</td></tr>
+<tr><td>Token bucket</td><td>Token count and a timestamp</td><td>Allowed, up to the bucket capacity</td><td>Two parameters to explain to API consumers</td></tr>
+</tbody>
+</table>
+
+<p>A fixed window is <code>INCR</code> plus <code>EXPIRE</code> and is fine for coarse quotas such as requests per day. The sliding window counter weights the previous window by how much of it still overlaps: 40 seconds into the current minute, the estimate is the current count plus one third of the previous count.</p>
+
+<p>The token bucket is my default. A bucket holds up to <code>capacity</code> tokens and refills at <code>rate</code> tokens per second; each request takes one, and an empty bucket means reject. Real clients are bursty (a page load fires eight calls at once), and the bucket allows that while holding the long-run average. It also extends naturally to weighted costs: an export endpoint can take ten tokens.</p>
+
+<h2>The Redis Lua token bucket</h2>
+
+<p>The limiter must read the bucket, add the tokens earned since the last request, decide, and write back. As separate commands from the application, two concurrent requests can read the same token count and both pass. A Lua script runs atomically inside Redis, so there is no race and only one round trip.</p>
+
+<pre><code>-- KEYS[1] = bucket key
+-- ARGV[1] = capacity (max tokens)
+-- ARGV[2] = refill rate in tokens per second
+-- ARGV[3] = cost of this request in tokens
+-- returns { allowed (0 or 1), tokens remaining, ms until enough tokens }
+
+local capacity = tonumber(ARGV[1])
+local rate     = tonumber(ARGV[2])
+local cost     = tonumber(ARGV[3])
+
+local t = redis.call('TIME')
+local now_ms = t[1] * 1000 + math.floor(t[2] / 1000)
+
+local state  = redis.call('HMGET', KEYS[1], 'tokens', 'ts')
+local tokens = tonumber(state[1])
+local ts     = tonumber(state[2])
+
+if tokens == nil or ts == nil then
+  tokens = capacity
+  ts = now_ms
+end
+
+local elapsed_ms = math.max(0, now_ms - ts)
+tokens = math.min(capacity, tokens + elapsed_ms * rate / 1000)
+
+local allowed = 0
+local retry_ms = 0
+if tokens &gt;= cost then
+  tokens = tokens - cost
+  allowed = 1
+else
+  retry_ms = math.ceil((cost - tokens) * 1000 / rate)
+end
+
+redis.call('HSET', KEYS[1], 'tokens', tokens, 'ts', now_ms)
+redis.call('PEXPIRE', KEYS[1], math.ceil(capacity / rate * 1000) + 1000)
+
+return { allowed, math.floor(tokens), retry_ms }
+</code></pre>
+
+<p>Notes on why it is written this way:</p>
+
+<ul>
+<li><strong>Time comes from Redis</strong>, not from the application servers, so clock differences between instances cannot mint extra tokens. Calling <code>TIME</code> before a write in a script works on Redis 5 and later, where script effects are replicated instead of the script itself.</li>
+<li><strong>The key expires</strong> once the bucket would have refilled completely. An idle client costs no memory, and a missing key is treated as a full bucket, which is the same state.</li>
+<li><strong>One key per call</strong>, so the script works unchanged on Redis Cluster.</li>
+<li><strong>Integers in the reply.</strong> Redis truncates Lua numbers to integers when returning them, so the script rounds explicitly.</li>
+</ul>
+
+<h2>A Go middleware</h2>
+
+<p>This uses <code>go-redis</code> v9. <code>redis.NewScript</code> calls the script by its SHA and loads it on first use.</p>
+
+<pre><code>package ratelimit
+
+import (
+	"context"
+	_ "embed"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+)
+
+//go:embed token_bucket.lua
+var luaSrc string
+
+var tokenBucket = redis.NewScript(luaSrc)
+
+type Limiter struct {
+	Redis    *redis.Client
+	Capacity int                        // burst size
+	Rate     float64                    // tokens per second
+	Key      func(*http.Request) string // API key, user ID or client IP
+}
+
+func (l *Limiter) Middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 50*time.Millisecond)
+		defer cancel()
+
+		res, err := tokenBucket.Run(ctx, l.Redis,
+			[]string{"rl:" + l.Key(r)}, l.Capacity, l.Rate, 1).Int64Slice()
+		if err != nil || len(res) != 3 {
+			// Fail open: a limiter outage must not take the API down.
+			// Count and alert on this path.
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		w.Header().Set("X-RateLimit-Limit", strconv.Itoa(l.Capacity))
+		w.Header().Set("X-RateLimit-Remaining", strconv.FormatInt(res[1], 10))
+
+		if res[0] == 0 {
+			retrySeconds := (res[2] + 999) / 1000
+			w.Header().Set("Retry-After", strconv.FormatInt(retrySeconds, 10))
+			http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+</code></pre>
+
+<p>The short timeout matters as much as the script. Without it, a slow Redis adds its latency to every request, and the limiter becomes the incident.</p>
+
+<h2>Choosing the key: per user or per IP</h2>
+
+<ul>
+<li><strong>Authenticated traffic:</strong> key by API key, user ID or tenant ID. This is the limit you can explain and enforce fairly.</li>
+<li><strong>Anonymous traffic:</strong> key by IP, with a generous limit. Many real users share one address behind office NAT and mobile carrier-grade NAT, so a tight per-IP limit blocks legitimate people.</li>
+<li><strong>Sensitive endpoints:</strong> add a key on the thing being attacked. Limit login by account and OTP sending by phone number, as well as by IP, otherwise an attacker rotating addresses is never slowed.</li>
+<li><strong>Layer limits:</strong> a per-user limit protects fairness, a global or per-route limit protects the database. Include the route group in the key where endpoints have very different costs.</li>
+</ul>
+
+<p>Getting the client IP right is where most mistakes are. <code>X-Forwarded-For</code> is set by the client unless a proxy overwrites it, so trust only the entries appended by your own load balancer or CDN, and take the address from the position your infrastructure controls. Reading the leftmost value blindly lets anyone choose their own rate limit key.</p>
+
+<h2>Response headers and 429 handling</h2>
+
+<p>Return <code>429 Too Many Requests</code> with a <code>Retry-After</code> header in seconds, and a small JSON error body if the rest of your API uses one. <code>X-RateLimit-Limit</code>, <code>X-RateLimit-Remaining</code> and <code>X-RateLimit-Reset</code> are the widely used convention; an IETF draft defines standard <code>RateLimit</code> fields, but the <code>X-</code> names are what most client libraries read today. Send them on successful responses too, so well-behaved clients can slow down before they hit the limit.</p>
+
+<p>On the client side, honour <code>Retry-After</code> and add jitter. Clients that all retry at the same instant recreate the spike that triggered the limit.</p>
+
+<h2>Failing open vs failing closed</h2>
+
+<table>
+<thead><tr><th>When Redis is unreachable</th><th>Behaviour</th><th>Use for</th></tr></thead>
+<tbody>
+<tr><td>Fail open</td><td>Allow the request</td><td>General API traffic, where availability matters more than strict enforcement</td></tr>
+<tr><td>Fail closed</td><td>Reject with 503</td><td>Login, OTP and SMS sending, payment attempts, anything with a per-request cost</td></tr>
+<tr><td>Local fallback</td><td>Use an in-process limiter per instance</td><td>A middle ground: approximate limits instead of none</td></tr>
+</tbody>
+</table>
+
+<p>For the fallback in Go, <code>golang.org/x/time/rate</code> is a ready-made in-process token bucket. Its limits apply per instance, so the effective limit is multiplied by the number of replicas, which is acceptable for a degraded mode.</p>
+
+<h2>Where to put it</h2>
+
+<p>Blunt per-IP limits belong at the edge (CDN, WAF or API gateway), where rejected traffic never reaches your servers. Limits that need identity, plan tier or per-endpoint cost belong in the application, as middleware like the one above. Most production APIs use both. If one instance is all you run, skip Redis and use the in-process limiter until you scale out.</p>
+
+<p>Rate limiting inbound requests is half the picture: outbound calls to SMS or email providers need the same treatment, which I cover in <a href="/guides/design-notification-system">designing a notification system</a>. If you want this built into an existing API, see my <a href="/hire/backend-developer">backend development</a> page.</p>

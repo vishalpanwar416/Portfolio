@@ -1,0 +1,138 @@
+<!--meta
+{
+  "title": "How to Reduce p95 Latency in a Go REST API",
+  "description": "A measured way to cut p95 latency in a Go API: histograms, pprof and tracing first, then queries, pool settings, timeouts, allocations, locks and GC.",
+  "h1": "How to reduce p95 latency in a Go REST API",
+  "summary": "Tail latency in a Go API usually comes from waiting, not from slow code. Measure per route, profile under real load, then fix the causes in the order they most often appear.",
+  "category": "Backend",
+  "date": "2026-12-01",
+  "services": ["go-developer", "backend-developer"],
+  "faq": [
+    { "q": "What is a good p95 latency for a REST API?", "a": "It depends on what the endpoint does and who calls it. Set a target per route from the user's point of view, for example a few hundred milliseconds for an interactive read, and track it with a histogram instead of comparing against a universal number." },
+    { "q": "Why is my Go API's p95 high when the average is low?", "a": "A minority of requests are waiting on something: a database connection from an exhausted pool, a slow query on a large tenant, a lock, a downstream call without a timeout, or a garbage collection cycle. Averages hide these; percentiles and traces show them." },
+    { "q": "Does setting GOGC or GOMEMLIMIT reduce latency?", "a": "Only when the profile shows garbage collection taking a meaningful share of CPU. Raising GOGC with GOMEMLIMIT as a safety net makes collections less frequent, but reducing allocations per request usually helps more." }
+  ]
+}
+-->
+<p>Short answer: p95 latency in a Go API is rarely fixed by making Go code faster. It is fixed by finding what the slowest 5% of requests are <strong>waiting on</strong>: a database query, a connection from the pool, a lock, a downstream service, or the garbage collector. Measure per route, profile under production-like load, and work through the causes below in order. Most services get their biggest win from the first two.</p>
+
+<p>On the Go REST APIs I work on at Bluecopa, this kind of work cut p95 latency by about 40% at 1K+ RPS. The order of investigation matters more than any single trick.</p>
+
+<h2>Measure before changing anything</h2>
+
+<h3>Histograms per route</h3>
+
+<p>Record request duration in a histogram labelled by route pattern, method and status class. A single service-wide p95 mixes a 5 ms lookup with a 900 ms report and tells you nothing. With Prometheus:</p>
+
+<pre><code>histogram_quantile(
+  0.95,
+  sum by (le, route) (rate(http_request_duration_seconds_bucket[5m]))
+)</code></pre>
+
+<p>Never average percentiles across instances. Aggregate the buckets, then compute the quantile, as above. Make sure the bucket boundaries surround your target: if the target is 200 ms and the nearest buckets are 100 ms and 500 ms, the estimate is too coarse to steer by.</p>
+
+<h3>pprof profiles under load</h3>
+
+<p>Expose <code>net/http/pprof</code> on a separate, internal-only port, never on the public listener. Block and mutex profiles are off by default and must be enabled:</p>
+
+<pre><code>import (
+    "net/http"
+    _ "net/http/pprof" // registers /debug/pprof/* on http.DefaultServeMux
+    "runtime"
+)
+
+func startDebugServer() {
+    runtime.SetMutexProfileFraction(100)  // sample about 1 in 100 contention events
+    runtime.SetBlockProfileRate(1_000_000) // about one sample per 1 ms spent blocked
+    go http.ListenAndServe("127.0.0.1:6060", nil)
+}</code></pre>
+
+<p>Then collect profiles while the service is handling real or replayed traffic:</p>
+
+<pre><code># 30 seconds of CPU, opened in the browser UI (flame graph included)
+go tool pprof -http=:8081 'http://127.0.0.1:6060/debug/pprof/profile?seconds=30'
+
+# Where memory is allocated, by total bytes since start
+go tool pprof -sample_index=alloc_space http://127.0.0.1:6060/debug/pprof/allocs
+
+# Time goroutines spent blocked on channels, mutexes and sync primitives
+go tool pprof http://127.0.0.1:6060/debug/pprof/block
+go tool pprof http://127.0.0.1:6060/debug/pprof/mutex
+
+# Scheduler, GC and network wait detail for a 5 second window
+curl -o trace.out 'http://127.0.0.1:6060/debug/pprof/trace?seconds=5'
+go tool trace trace.out</code></pre>
+
+<p>A CPU profile only shows time spent on CPU. If the handler is slow and the CPU profile is flat, the request is waiting, and the block profile, the execution trace or a distributed trace will show where.</p>
+
+<h3>Tracing</h3>
+
+<p>Add OpenTelemetry spans around each database query and outbound HTTP call, then look at traces for requests above the p95, not typical ones. The question to answer is simple: in a slow request, which span holds the time, and is there a gap that no span explains? An unexplained gap before the first query is often pool wait.</p>
+
+<h2>The usual causes, in order</h2>
+
+<table>
+<thead><tr><th>Cause</th><th>How it shows up</th><th>First fix</th></tr></thead>
+<tbody>
+<tr><td>N+1 or slow queries</td><td>Many short DB spans, or one long one</td><td>Batch the query, add the right index</td></tr>
+<tr><td>Pool exhaustion</td><td><code>WaitCount</code> rising in <code>db.Stats()</code></td><td>Size the pool, shorten queries</td></tr>
+<tr><td>Missing timeouts</td><td>Rare, very long requests</td><td>Context deadlines on every call</td></tr>
+<tr><td>Allocations and JSON</td><td><code>mallocgc</code> and <code>encoding/json</code> high in CPU profile</td><td>Smaller responses, fewer allocations</td></tr>
+<tr><td>Lock contention</td><td>Mutex profile points at one lock</td><td>Shrink the critical section</td></tr>
+<tr><td>GC pressure</td><td><code>gcBgMarkWorker</code> high in CPU profile</td><td>Allocate less, then tune GOGC</td></tr>
+</tbody>
+</table>
+
+<h3>1. N+1 and slow queries</h3>
+
+<p>A handler that loads 50 orders and then queries the customer for each one makes 51 round trips. Each is fast, the sum is not, and the tail grows with page size. Replace the loop with one query using a join or <code>WHERE id = ANY($1)</code>. For single slow queries, run <code>EXPLAIN (ANALYZE, BUFFERS)</code> with the parameters of a slow request, not a typical one: the p95 often belongs to the largest tenant. The indexing side is covered in <a href="/guides/postgresql-indexing-for-api-developers">PostgreSQL indexing for API developers</a>.</p>
+
+<h3>2. Connection pool settings in database/sql</h3>
+
+<p>The defaults in <code>database/sql</code> are unlimited open connections and only 2 idle ones. Under bursty load that means either overwhelming the database or constantly opening new connections, and a new PostgreSQL connection with TLS costs milliseconds.</p>
+
+<pre><code>db.SetMaxOpenConns(25)                  // hard cap per instance
+db.SetMaxIdleConns(25)                  // keep them warm: match MaxOpenConns
+db.SetConnMaxLifetime(30 * time.Minute) // recycle before proxies or failovers cut them
+db.SetConnMaxIdleTime(5 * time.Minute)  // release capacity when traffic drops</code></pre>
+
+<p>The right cap depends on workload: instances multiplied by <code>MaxOpenConns</code> must stay under what the database can serve, with room for migrations and admin sessions. Export <code>db.Stats()</code> as metrics. If <code>WaitCount</code> and <code>WaitDuration</code> climb, requests are queuing for a connection. Raising the cap only helps if the database has spare capacity. Otherwise shorten the queries or the transactions that hold connections, especially ones that make an HTTP call while a transaction is open.</p>
+
+<h3>3. Missing timeouts</h3>
+
+<p><code>http.DefaultClient</code> has no timeout, and a query without a context deadline can wait as long as the database lets it. One slow dependency then holds goroutines and pool connections, and every other route's tail grows with it. Give each request a deadline and pass <code>r.Context()</code> to every call:</p>
+
+<pre><code>ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+defer cancel()
+
+rows, err := db.QueryContext(ctx, query, args...)</code></pre>
+
+<p>Set <code>Timeout</code> on every <code>http.Client</code> as well, and server-side timeouts on the listener, as in <a href="/guides/production-ready-go-http-server">a production-ready Go HTTP server</a>.</p>
+
+<h3>4. Allocations and JSON encoding</h3>
+
+<p>If <code>runtime.mallocgc</code> and <code>encoding/json</code> are prominent in the CPU profile, look at the alloc profile for the lines responsible. Common fixes: paginate instead of returning thousands of rows, select only the columns the response needs, preallocate slices with a known capacity, encode straight to the response with <code>json.NewEncoder(w)</code> instead of building a large intermediate byte slice, and reuse buffers through <code>sync.Pool</code> on hot paths. Swap the JSON library only after the profile shows encoding as a top cost and the response size is already reasonable.</p>
+
+<h3>5. Lock contention</h3>
+
+<p>A <code>sync.Mutex</code> around an in-memory cache or a shared map is invisible at low traffic and a queue at high traffic. The mutex profile names the lock. Fixes, cheapest first: do the slow work outside the critical section, switch to <code>sync.RWMutex</code> when reads dominate, shard the map by key hash, or use <code>atomic.Pointer</code> to swap an immutable snapshot for read-mostly config.</p>
+
+<h3>6. GC tuning with GOGC and GOMEMLIMIT</h3>
+
+<p>Go's collector is concurrent, with short pauses, but it uses CPU and makes allocating goroutines assist when it falls behind. That shows as <code>gcBgMarkWorker</code> and <code>gcAssistAlloc</code> in the profile. Reduce allocations first. Then, if the service has memory to spare, trade memory for fewer collections:</p>
+
+<pre><code># Container memory limit: 1 GiB
+GOMEMLIMIT=900MiB   # soft limit; leave headroom for non-heap memory
+GOGC=200            # collect when the heap grows 200% over live data (default 100)</code></pre>
+
+<p><code>GOMEMLIMIT</code> (Go 1.19+) is not read from the container limit automatically, so set it explicitly. It is a soft limit: if live memory truly exceeds it, the collector runs continuously instead of crashing, which is its own latency problem. Also check CPU limits: before Go 1.25 the runtime sets <code>GOMAXPROCS</code> from the host's cores, not the container's CPU quota, and the resulting throttling is a classic source of tail latency. Set <code>GOMAXPROCS</code> to match the quota on older versions.</p>
+
+<h2>Verify, then keep it fixed</h2>
+
+<ul>
+<li>Change one thing at a time and compare the same route's histogram before and after, at the same load.</li>
+<li>Load test at a fixed request rate, not a fixed number of concurrent clients. Closed-loop tools slow down when the server does and under-report the tail.</li>
+<li>Alert on the p95 per route so a regression is caught in the week it ships. See <a href="/guides/prometheus-alerts-that-matter">Prometheus alerts that matter</a> for how to keep that alert quiet when nothing is wrong.</li>
+</ul>
+
+<p>If you want someone to do this on your service, latency work is part of what I take on as a <a href="/hire/go-developer">Go developer</a>.</p>

@@ -42,7 +42,9 @@
     { "source": "/hire/", "destination": "/hire", "permanent": true },
     { "source": "/hire/:slug/", "destination": "/hire/:slug", "permanent": true },
     { "source": "/work/", "destination": "/work", "permanent": true },
-    { "source": "/work/:slug/", "destination": "/work/:slug", "permanent": true }
+    { "source": "/work/:slug/", "destination": "/work/:slug", "permanent": true },
+    { "source": "/guides/", "destination": "/guides", "permanent": true },
+    { "source": "/guides/:slug/", "destination": "/guides/:slug", "permanent": true }
   ],
   "rewrites": [
     { "source": "/sdc", "destination": "/sdc/index.html" },
@@ -50,6 +52,8 @@
     { "source": "/hire/:slug", "destination": "/hire/:slug/index.html" },
     { "source": "/work", "destination": "/work/index.html" },
     { "source": "/work/:slug", "destination": "/work/:slug/index.html" },
+    { "source": "/guides", "destination": "/guides/index.html" },
+    { "source": "/guides/:slug", "destination": "/guides/:slug/index.html" },
     { "source": "/docs/:slug", "destination": "/docs/:slug/index.html" }
   ],
   "headers": [

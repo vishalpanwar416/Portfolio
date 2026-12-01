@@ -1,0 +1,258 @@
+<!--meta
+{
+  "title": "Deploy a Go API to Cloud Run with Terraform",
+  "description": "Terraform for a containerised API on Cloud Run: GCS remote state, Artifact Registry, a least-privilege service account, secrets, Cloud SQL and IAM.",
+  "h1": "Deploying a containerised Go API to Cloud Run with Terraform",
+  "summary": "A complete, validated Terraform configuration for a Cloud Run service: remote state, image registry, a dedicated runtime identity, Secret Manager, a Cloud SQL connection and public access, with the reasons behind each block.",
+  "category": "DevOps & cloud",
+  "date": "2026-12-01",
+  "services": ["devops-engineer", "go-developer"],
+  "caseStudies": ["editiontv"],
+  "faq": [
+    { "q": "Which Terraform resource should I use for Cloud Run?", "a": "Use google_cloud_run_v2_service. It maps to the current Cloud Run Admin API v2 and has first-class blocks for scaling, secrets, probes and Cloud SQL volumes. The older google_cloud_run_service relies on annotations for most of these." },
+    { "q": "How do I pass secrets to Cloud Run with Terraform?", "a": "Store the value in Secret Manager, grant the service's runtime service account roles/secretmanager.secretAccessor on that secret, and reference it from an env block with value_source.secret_key_ref. Keep the secret value itself out of Terraform so it never lands in state." },
+    { "q": "Should Terraform or CI deploy new Cloud Run revisions?", "a": "Either works, but pick one owner for the image tag. If CI deploys with gcloud, add the image attribute to lifecycle ignore_changes so Terraform does not roll it back. If Terraform deploys, pass the tag as a variable from the pipeline." }
+  ]
+}
+-->
+<p>Short answer: a production Cloud Run service needs six things in Terraform: remote state, an Artifact Registry repository, a dedicated service account with only the roles it uses, the <code>google_cloud_run_v2_service</code> itself, secret and database wiring, and an IAM binding that says who may call it. The configuration below covers all six. It passes <code>terraform validate</code> against version 6 of the Google provider, and the same resources exist in version 5.</p>
+
+<p>The example is a Go API listening on port 8080, but nothing in it is specific to Go. Any container that reads its config from environment variables works the same way.</p>
+
+<h2>Remote state in a GCS bucket</h2>
+
+<p>State holds resource IDs and sometimes sensitive values, so it should not live on a laptop. Create the bucket once, outside this configuration, with versioning and uniform bucket-level access turned on:</p>
+
+<pre><code>gcloud storage buckets create gs://acme-tfstate \
+  --location=asia-south1 --uniform-bucket-level-access
+gcloud storage buckets update gs://acme-tfstate --versioning
+</code></pre>
+
+<p>The GCS backend locks state by itself, so there is no separate lock table to create. Use one prefix per stack and environment.</p>
+
+<pre><code>terraform {
+  required_version = "&gt;= 1.5"
+
+  required_providers {
+    google = {
+      source  = "hashicorp/google"
+      version = "~&gt; 6.0"
+    }
+  }
+
+  backend "gcs" {
+    bucket = "acme-tfstate"
+    prefix = "api/prod"
+  }
+}
+
+provider "google" {
+  project = var.project_id
+  region  = var.region
+}
+
+variable "project_id" {
+  type = string
+}
+
+variable "region" {
+  type    = string
+  default = "asia-south1"
+}
+
+variable "image_tag" {
+  type        = string
+  description = "Image tag to deploy, normally the git commit SHA"
+}
+</code></pre>
+
+<h2>Artifact Registry and the runtime identity</h2>
+
+<p>By default Cloud Run runs as the Compute Engine default service account, which usually has the Editor role on the whole project. Give each service its own account and grant roles to that account only.</p>
+
+<pre><code>resource "google_artifact_registry_repository" "api" {
+  location      = var.region
+  repository_id = "api"
+  format        = "DOCKER"
+}
+
+resource "google_service_account" "api" {
+  account_id   = "api-runtime"
+  display_name = "Cloud Run runtime identity for the API"
+}
+
+resource "google_project_iam_member" "api_cloudsql" {
+  project = var.project_id
+  role    = "roles/cloudsql.client"
+  member  = "serviceAccount:${google_service_account.api.email}"
+}
+
+resource "google_secret_manager_secret" "db_password" {
+  secret_id = "api-db-password"
+
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_iam_member" "api_db_password" {
+  secret_id = google_secret_manager_secret.db_password.id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.api.email}"
+}
+</code></pre>
+
+<p>Two details matter here. The secret accessor role is granted on the one secret, not on the project, so a compromised service cannot read every other secret. And Terraform creates the secret container but not its value. Add the value separately so it stays out of state and out of git:</p>
+
+<pre><code>printf '%s' "$DB_PASSWORD" | gcloud secrets versions add api-db-password --data-file=-
+</code></pre>
+
+<p>The service will fail to deploy until at least one version exists. When the image is in the same project, Cloud Run pulls it with its own service agent, so the runtime account does not need a registry role.</p>
+
+<h2>The Cloud Run service</h2>
+
+<pre><code>data "google_sql_database_instance" "main" {
+  name = "main-pg"
+}
+
+resource "google_cloud_run_v2_service" "api" {
+  name                = "api"
+  location            = var.region
+  ingress             = "INGRESS_TRAFFIC_ALL"
+  deletion_protection = true
+
+  template {
+    service_account                  = google_service_account.api.email
+    timeout                          = "60s"
+    max_instance_request_concurrency = 80
+
+    scaling {
+      min_instance_count = 0
+      max_instance_count = 5
+    }
+
+    containers {
+      image = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.api.repository_id}/api:${var.image_tag}"
+
+      ports {
+        container_port = 8080
+      }
+
+      resources {
+        limits = {
+          cpu    = "1"
+          memory = "512Mi"
+        }
+        cpu_idle          = true
+        startup_cpu_boost = true
+      }
+
+      env {
+        name  = "DB_HOST"
+        value = "/cloudsql/${data.google_sql_database_instance.main.connection_name}"
+      }
+
+      env {
+        name  = "DB_NAME"
+        value = "app"
+      }
+
+      env {
+        name = "DB_PASSWORD"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.db_password.secret_id
+            version = "latest"
+          }
+        }
+      }
+
+      startup_probe {
+        http_get {
+          path = "/healthz"
+        }
+        period_seconds    = 2
+        failure_threshold = 15
+      }
+
+      volume_mounts {
+        name       = "cloudsql"
+        mount_path = "/cloudsql"
+      }
+    }
+
+    volumes {
+      name = "cloudsql"
+      cloud_sql_instance {
+        instances = [data.google_sql_database_instance.main.connection_name]
+      }
+    }
+  }
+
+  depends_on = [
+    google_project_iam_member.api_cloudsql,
+    google_secret_manager_secret_iam_member.api_db_password,
+  ]
+}
+</code></pre>
+
+<p>What the less obvious settings do:</p>
+
+<ul>
+<li><strong><code>scaling</code>:</strong> <code>min_instance_count = 0</code> allows scale to zero. Set it to 1 for a user-facing service where cold starts hurt, and accept the idle cost. <code>max_instance_count</code> is a safety limit for both your bill and your database.</li>
+<li><strong><code>max_instance_request_concurrency</code>:</strong> how many requests one instance handles at once. A Go server handles many concurrent requests well. The right number depends on memory per request, so load test before raising it.</li>
+<li><strong><code>cpu_idle = true</code>:</strong> request-based billing, where CPU is allocated only while a request is in flight. Set it to <code>false</code> if the service does work in background goroutines after responding.</li>
+<li><strong><code>startup_probe</code>:</strong> traffic reaches a new instance only after <code>/healthz</code> answers, so a revision that cannot start never receives requests.</li>
+<li><strong><code>version = "latest"</code>:</strong> resolved when an instance starts. Pin a version number if you want secret changes to roll out as explicit revisions.</li>
+<li><strong><code>depends_on</code>:</strong> the first revision fails if the IAM bindings are not in place yet, and Terraform cannot infer that ordering by itself.</li>
+</ul>
+
+<p>The Go side needs a matching server: listen on <code>PORT</code>, answer the health path and shut down cleanly on SIGTERM. See <a href="/guides/production-ready-go-http-server">a production-ready Go HTTP server</a>.</p>
+
+<h2>Connecting to Cloud SQL</h2>
+
+<p>The <code>cloud_sql_instance</code> volume mounts a Unix socket at <code>/cloudsql/PROJECT:REGION:INSTANCE</code>, and Cloud Run handles authentication and encryption to the instance using the runtime account's <code>roles/cloudsql.client</code>. With PostgreSQL drivers such as pgx, pass that directory as the host. The alternative is a private IP: remove the volume, add a <code>vpc_access</code> block with <code>network_interfaces</code> to the template, and connect over the VPC.</p>
+
+<p>Whichever you use, budget connections. The worst case is <code>max_instance_count</code> multiplied by your pool size per instance, and it must stay below the instance's <code>max_connections</code> with room for migrations and admin sessions.</p>
+
+<h2>Who may call the service</h2>
+
+<p>Cloud Run rejects unauthenticated requests unless you grant the invoker role. For a public API:</p>
+
+<pre><code>resource "google_cloud_run_v2_service_iam_member" "public" {
+  name     = google_cloud_run_v2_service.api.name
+  location = google_cloud_run_v2_service.api.location
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}
+
+output "url" {
+  value = google_cloud_run_v2_service.api.uri
+}
+</code></pre>
+
+<p>For an internal service, replace <code>allUsers</code> with the calling service account and have the caller send an identity token. If an organisation policy restricts domain-wide sharing, the <code>allUsers</code> binding will be refused, and the fix belongs at the policy level.</p>
+
+<h2>Custom domain</h2>
+
+<p>There are two routes. Cloud Run domain mappings (<code>google_cloud_run_domain_mapping</code>) are simple, but they are a preview feature available only in certain regions, and Google's documentation does not recommend them for production. The more robust route is a global external Application Load Balancer with a serverless network endpoint group pointing at the service, a Google-managed certificate, and <code>ingress</code> set to <code>INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER</code> so the <code>run.app</code> URL cannot be used to bypass it. That also gives you Cloud Armor and CDN. It is more resources, so keep it in its own module.</p>
+
+<h2>Applying it, and who owns the image tag</h2>
+
+<pre><code>terraform init
+terraform plan  -var project_id=acme-prod -var image_tag=3f2c1ab
+terraform apply -var project_id=acme-prod -var image_tag=3f2c1ab
+</code></pre>
+
+<p>The repository must exist and contain the image before the service can start, so the first rollout is two steps: apply with <code>-target=google_artifact_registry_repository.api</code>, push the image, then apply everything.</p>
+
+<p>After that, decide who changes the image. If your pipeline runs <code>terraform apply</code> with a new <code>image_tag</code>, Terraform owns it. If the pipeline deploys with <code>gcloud run deploy</code>, as in <a href="/guides/github-actions-deploy-cloud-run">CI/CD to Cloud Run from GitHub Actions</a>, tell Terraform to leave the image alone:</p>
+
+<pre><code>  lifecycle {
+    ignore_changes = [template[0].containers[0].image]
+  }
+</code></pre>
+
+<p>Mixing the two without that block means the next <code>terraform apply</code> silently rolls production back to an old image.</p>
+
+<p>This is the shape I use for client infrastructure on GCP, including EditionTV, whose GCP infrastructure with Cloud SQL is all in Terraform. If you want this built or reviewed for your project, see my <a href="/hire/devops-engineer">DevOps services</a>.</p>

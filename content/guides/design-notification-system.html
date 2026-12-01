@@ -1,0 +1,148 @@
+<!--meta
+{
+  "title": "Notification System Design: SMS, WhatsApp, Email, Push",
+  "description": "Design a notification system for SMS, WhatsApp, email and push: queues, channel workers, templates, preferences, retries, dedup, failover and tracking.",
+  "h1": "Designing a notification system for SMS, WhatsApp, email and push",
+  "summary": "A notification system turns business events into messages on the right channel, once, without slowing the request that caused them. This guide covers the pipeline, data model, retries, deduplication, provider failover and delivery tracking.",
+  "category": "System design",
+  "date": "2026-12-01",
+  "services": ["backend-developer"],
+  "caseStudies": ["table-tap"],
+  "faq": [
+    { "q": "How do you prevent duplicate notifications?", "a": "Give every notification a deduplication key derived from the event, recipient, template and channel, and enforce it with a unique constraint. Retries and replayed events then hit the constraint instead of sending a second message. Pass the same key to the provider as an idempotency key where it supports one." },
+    { "q": "Should notifications be sent synchronously from the API?", "a": "No. Record the event in the same transaction as the business change and send from a worker. A provider that is slow or down then delays messages instead of failing user requests, and you get retries for free." },
+    { "q": "Do I need Kafka for a notification system?", "a": "Not for most products. A PostgreSQL-backed job table or a managed queue such as SQS or Pub/Sub handles thousands of messages per minute. Move to a log-based broker when you have many independent consumers of the same events or very high sustained volume." }
+  ]
+}
+-->
+<p>Short answer: publish a business event, let a router decide who should hear about it and on which channel, write one row per message, and have per-channel workers send through a provider adapter with retries, a dead-letter queue and a unique deduplication key. Delivery status comes back through provider callbacks and updates the same row. Nothing in the user-facing request path waits for a provider.</p>
+
+<h2>The pipeline</h2>
+
+<ol>
+<li><strong>Event.</strong> The order service records "order ready" in an outbox table inside the same transaction as the status change. The event says what happened, not what to send.</li>
+<li><strong>Router.</strong> A consumer looks up recipients, their preferences and the rules for this event type, and creates one notification row per recipient and channel.</li>
+<li><strong>Queues.</strong> One queue per channel, so an SMS provider outage does not hold up email, and each channel gets its own concurrency and rate limit.</li>
+<li><strong>Channel workers.</strong> Render the template, call the provider adapter, record the result.</li>
+<li><strong>Status callbacks.</strong> Providers report delivered, failed or bounced asynchronously, and a webhook endpoint updates the row.</li>
+</ol>
+
+<p>Keeping the event generic is what makes the system extensible. Adding "also send a WhatsApp message when an order is ready" becomes a routing rule and a template, not a change in the order service. Table Tap, the restaurant ordering product I built, sends its notifications this way: events from the order flow trigger messages through Twilio.</p>
+
+<h2>Data model</h2>
+
+<pre><code>CREATE TABLE notifications (
+  id                  uuid PRIMARY KEY,
+  dedup_key           text NOT NULL UNIQUE,
+  user_id             uuid NOT NULL,
+  channel             text NOT NULL,      -- 'sms' | 'whatsapp' | 'email' | 'push'
+  category            text NOT NULL,      -- 'transactional' | 'marketing' | ...
+  template            text NOT NULL,
+  locale              text NOT NULL,
+  data                jsonb NOT NULL,     -- variables for the template
+  status              text NOT NULL DEFAULT 'queued',
+  attempts            int NOT NULL DEFAULT 0,
+  next_attempt_at     timestamptz NOT NULL DEFAULT now(),
+  expires_at          timestamptz,
+  provider            text,
+  provider_message_id text,
+  last_error          text,
+  created_at          timestamptz NOT NULL DEFAULT now(),
+  sent_at             timestamptz,
+  delivered_at        timestamptz
+);
+
+CREATE INDEX notifications_due_idx
+  ON notifications (channel, next_attempt_at)
+  WHERE status IN ('queued', 'retrying');
+</code></pre>
+
+<p>The table is both the audit trail ("did we tell this customer?") and, at moderate volume, the queue itself: workers claim due rows with <code>FOR UPDATE SKIP LOCKED</code>, as described in <a href="/guides/background-jobs-postgres-queue">background jobs with a PostgreSQL queue</a>. At higher volume the rows stay and a dedicated broker carries the work.</p>
+
+<h2>Channels behave differently</h2>
+
+<table>
+<thead><tr><th>Channel</th><th>Good for</th><th>Constraints to design for</th></tr></thead>
+<tbody>
+<tr><td>SMS</td><td>OTPs, urgent alerts</td><td>Cost per message, length limits, sender and template registration in some countries (DLT in India), delivery reports that can be late or missing</td></tr>
+<tr><td>WhatsApp</td><td>Order updates, conversations</td><td>Business-initiated messages need pre-approved templates and user opt-in; free-form text only inside the 24-hour window after the user's last message</td></tr>
+<tr><td>Email</td><td>Receipts, long content</td><td>Deliverability depends on SPF, DKIM and DMARC; bounces and complaints must suppress future sends</td></tr>
+<tr><td>Push</td><td>Timely in-app nudges</td><td>Best effort, users can turn it off, device tokens go stale and must be removed when the provider reports them invalid</td></tr>
+</tbody>
+</table>
+
+<h2>Templates</h2>
+
+<p>Store the template name and its variables on the notification, not the rendered text, and render in the worker. That gives you one place to fix wording, per-locale versions and a preview tool. Version templates, because a retry tomorrow should not silently pick up different wording. For SMS and WhatsApp the text is approved by the operator or by Meta in advance, so your template must match the registered one exactly, and your registry needs to hold the provider's template ID next to your own name.</p>
+
+<h2>User preferences</h2>
+
+<p>Check preferences in the router, before a row is created:</p>
+
+<ul>
+<li><strong>Per category and channel.</strong> A user can turn off marketing email and keep order updates on WhatsApp.</li>
+<li><strong>Mandatory messages bypass opt-outs.</strong> OTPs, payment receipts and security alerts are not optional. Classify these in code, not in a setting someone can edit.</li>
+<li><strong>Quiet hours</strong> in the user's time zone: delay non-urgent messages by setting <code>next_attempt_at</code>, do not drop them.</li>
+<li><strong>Suppression list.</strong> Hard bounces, spam complaints and "STOP" replies block the address or number regardless of preferences.</li>
+</ul>
+
+<h2>Retries, backoff and the dead-letter queue</h2>
+
+<p>Classify every provider error before deciding what to do with it:</p>
+
+<ul>
+<li><strong>Retryable:</strong> timeouts, connection errors, HTTP 429 and 5xx.</li>
+<li><strong>Permanent:</strong> invalid number, unsubscribed recipient, rejected template, unregistered device token. Retrying these wastes money and can get your sender flagged.</li>
+</ul>
+
+<p>Retry with exponential backoff and jitter:</p>
+
+<pre><code>function nextDelayMs(attempt: number): number {
+  const base = 5_000;                 // 5 seconds
+  const cap = 15 * 60_000;            // 15 minutes
+  const ceiling = Math.min(cap, base * 2 ** attempt);
+  return Math.floor(Math.random() * ceiling);   // full jitter
+}
+</code></pre>
+
+<p>Jitter spreads retries out so a provider recovering from an outage is not hit by every queued message in the same second. Set a maximum number of attempts per channel, then move the row to a <code>dead</code> status, which is your dead-letter queue: visible on a dashboard, alertable, and replayable once the cause is fixed.</p>
+
+<p>Also give messages an expiry. An OTP that is valid for five minutes must not be delivered on the sixth, and a "your table is ready" message is worse than nothing an hour late. Workers skip rows whose <code>expires_at</code> has passed.</p>
+
+<h2>Deduplication</h2>
+
+<p>Queues deliver at least once and events get replayed, so the same "order ready" can reach the router twice. Build a deterministic key and let the unique constraint do the work:</p>
+
+<pre><code>INSERT INTO notifications (id, dedup_key, user_id, channel, category, template, locale, data)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (dedup_key) DO NOTHING;
+
+-- dedup_key example: 'order.ready:ord_8f3a:user_51c2:sms'
+</code></pre>
+
+<p>One gap remains: a worker sends the message and crashes before recording it, so the retry sends again. Where the provider accepts an idempotency key, pass the notification ID. Where it does not, accept that a rare duplicate is the cost of at-least-once delivery, which is the right trade for a notification: a duplicate is annoying, a lost OTP blocks a login.</p>
+
+<p>Deduplication is not the same as throttling. A separate per-user cap (for example a maximum number of marketing messages per day) and per-provider send rates protect users and your sender reputation. The token bucket in <a href="/guides/design-rate-limiter">designing an API rate limiter</a> works for outbound sends too.</p>
+
+<h2>Provider failover</h2>
+
+<p>Hide each provider behind one interface per channel, such as <code>send(message)</code> returning a provider message ID or a classified error. Then failover is configuration:</p>
+
+<ul>
+<li>Keep a primary and a secondary provider for the channels that matter most, usually SMS.</li>
+<li>Track the recent error rate per provider and stop routing to one that crosses a threshold for a cooling-off period (a circuit breaker), probing occasionally to see whether it has recovered.</li>
+<li>Fail over on retryable errors only. A permanent error from one provider will be a permanent error from the other.</li>
+<li>Remember that sender IDs, templates and WhatsApp numbers are registered per provider, so a secondary must be set up and tested before the day you need it.</li>
+</ul>
+
+<p>Channel fallback is a separate, product-level decision: if a push notification is not delivered within a minute, send an SMS. Model it as a delayed follow-up job that checks the first message's status, not as a retry.</p>
+
+<h2>Delivery tracking</h2>
+
+<p>"Accepted by the provider" is not "delivered". Track the states separately: <code>queued</code>, <code>sent</code>, <code>delivered</code>, <code>failed</code>, plus <code>opened</code> or <code>read</code> where the channel reports it. Final states arrive as provider status callbacks, which are webhooks with all the usual problems: duplicates, out-of-order arrival and the need for signature checks. The handling is the same as in <a href="/guides/design-payment-webhook-handler">designing a payment webhook handler</a>: store, acknowledge, process idempotently, and only move a status forward.</p>
+
+<p>The metrics worth alerting on are queue age per channel (the oldest unsent message), delivery rate per provider and template, and the size of the dead-letter set. A falling delivery rate on one template usually means the operator or Meta has started rejecting it.</p>
+
+<h2>What to build first</h2>
+
+<p>For a new product: an outbox, one notifications table used as the queue, one worker process, one provider per channel behind an interface, and the dedup key. Add the second provider, a dedicated broker and channel fallback when volume or an incident justifies them. If you need this designed into an existing backend, see my <a href="/hire/backend-developer">backend development</a> page.</p>

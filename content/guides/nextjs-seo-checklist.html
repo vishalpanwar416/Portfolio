@@ -1,0 +1,230 @@
+<!--meta
+{
+  "title": "Next.js SEO Checklist for the App Router",
+  "description": "A Next.js App Router SEO checklist with code: generateMetadata, canonicals, sitemap.ts, robots.ts, static generation, JSON-LD and Core Web Vitals.",
+  "h1": "Next.js SEO checklist for the App Router",
+  "summary": "The App Router has a built-in API for almost everything search engines need. This checklist covers metadata, canonicals, sitemap and robots files, static generation, structured data, images, fonts, redirects and Search Console, with TypeScript for each.",
+  "category": "Next.js & SEO",
+  "date": "2026-12-01",
+  "services": ["nextjs-developer"],
+  "caseStudies": ["sanero"],
+  "faq": [
+    { "q": "Is Next.js good for SEO?", "a": "Yes, because it sends complete HTML for each page and has built-in APIs for metadata, sitemaps, robots rules and image optimisation. It does not rank pages for you: content, internal links and correct canonicals still decide the outcome." },
+    { "q": "How do I add a canonical URL in the Next.js App Router?", "a": "Set metadataBase once in the root layout, then return alternates.canonical with the page's path from each page's metadata or generateMetadata. Do not set a canonical in the root layout, because pages that do not override it will inherit the home page's URL." },
+    { "q": "Does a 'use client' component hurt SEO in Next.js?", "a": "Not by itself. Client components are still rendered to HTML on the server. Content is missing from the HTML only when it is fetched in useEffect after load or imported with ssr set to false." }
+  ]
+}
+-->
+<p>Short answer: give every page its own metadata and canonical, publish a sitemap and robots file from code, statically generate landing pages, put JSON-LD in server components, keep the main content out of client-only rendering, use <code>next/image</code> and <code>next/font</code>, return real redirects and 404s, and submit the result to Search Console. Each of the ten items below has the code and the mistake that usually goes with it.</p>
+
+<p>The snippets are for current Next.js (15 and 16), where <code>params</code> is a Promise and must be awaited.</p>
+
+<h2>1. Metadata: metadataBase and generateMetadata</h2>
+
+<p>Set <code>metadataBase</code> once in the root layout. Relative URLs in canonicals and Open Graph images are resolved against it, so nothing else needs the domain hard-coded.</p>
+
+<pre><code>// app/layout.tsx
+import type { Metadata } from 'next'
+
+export const metadata: Metadata = {
+  metadataBase: new URL('https://example.com'),
+  title: { default: 'Example Studio', template: '%s | Example Studio' },
+  description: 'Web and API development for product teams.',
+  openGraph: { siteName: 'Example Studio', type: 'website', locale: 'en_IN' },
+}
+</code></pre>
+
+<p>Dynamic routes return their metadata from <code>generateMetadata</code>:</p>
+
+<pre><code>// app/services/[slug]/page.tsx
+import type { Metadata } from 'next'
+import { notFound } from 'next/navigation'
+import { getService, getServices } from '@/lib/services'
+
+type Props = { params: Promise&lt;{ slug: string }&gt; }
+
+export async function generateStaticParams() {
+  const services = await getServices()
+  return services.map((s) =&gt; ({ slug: s.slug }))
+}
+
+export async function generateMetadata({ params }: Props): Promise&lt;Metadata&gt; {
+  const { slug } = await params
+  const service = await getService(slug)
+  if (!service) return {}
+
+  return {
+    title: service.title,
+    description: service.description,
+    alternates: { canonical: `/services/${slug}` },
+    openGraph: {
+      title: service.title,
+      description: service.description,
+      url: `/services/${slug}`,
+    },
+  }
+}
+
+export default async function ServicePage({ params }: Props) {
+  const { slug } = await params
+  const service = await getService(slug)
+  if (!service) notFound()
+
+  return (
+    &lt;main&gt;
+      &lt;h1&gt;{service.h1}&lt;/h1&gt;
+      &lt;p&gt;{service.intro}&lt;/p&gt;
+    &lt;/main&gt;
+  )
+}
+</code></pre>
+
+<p>Metadata objects are merged shallowly from layout to page. If a page defines <code>openGraph</code>, it replaces the layout's <code>openGraph</code> entirely, so repeat shared fields or build them with a helper.</p>
+
+<h2>2. Canonical URLs</h2>
+
+<p>Every indexable page should name its own canonical through <code>alternates.canonical</code>, as above. Two mistakes are common:</p>
+
+<ul>
+<li><strong>A canonical in the root layout.</strong> Every page that does not set its own inherits it, and the whole site then declares the home page as canonical. Set it per page only.</li>
+<li><strong>Canonicals that disagree with the served URL.</strong> Pick one host (www or not) and one trailing-slash form, redirect the others, and make the canonical match exactly. Filter and tracking parameters should canonicalise to the clean URL.</li>
+</ul>
+
+<h2>3. sitemap.ts and robots.ts</h2>
+
+<pre><code>// app/sitemap.ts
+import type { MetadataRoute } from 'next'
+import { getServices } from '@/lib/services'
+
+const SITE = 'https://example.com'
+
+export default async function sitemap(): Promise&lt;MetadataRoute.Sitemap&gt; {
+  const services = await getServices()
+  return [
+    { url: SITE, lastModified: new Date('2026-11-20') },
+    ...services.map((s) =&gt; ({
+      url: `${SITE}/services/${s.slug}`,
+      lastModified: s.updatedAt,
+    })),
+  ]
+}
+</code></pre>
+
+<pre><code>// app/robots.ts
+import type { MetadataRoute } from 'next'
+
+export default function robots(): MetadataRoute.Robots {
+  return {
+    rules: [{ userAgent: '*', allow: '/', disallow: ['/api/', '/admin/'] }],
+    sitemap: 'https://example.com/sitemap.xml',
+  }
+}
+</code></pre>
+
+<p>Use a real modification date for <code>lastModified</code>, from your CMS or data file. <code>new Date()</code> on every build marks every page as changed on every deploy, and search engines learn to ignore the field. Also remember that <code>robots.txt</code> stops crawling, not indexing: to keep a page out of results, leave it crawlable and return <code>robots: { index: false }</code> in its metadata.</p>
+
+<h2>4. Static generation for landing pages</h2>
+
+<p><code>generateStaticParams</code> in the example above makes Next.js render each service page at build time. Static HTML is served from the CDN with a fast, stable time to first byte. Check the route table printed by <code>next build</code>: landing pages should be listed as static or SSG. A page becomes dynamic when it reads <code>cookies()</code>, <code>headers()</code> or <code>searchParams</code>, or makes an uncached fetch, and that often happens by accident through a shared layout or header component.</p>
+
+<p>For content that changes between deploys, use time-based or on-demand revalidation so pages stay static but refresh. Sanero Media's site, which I built on Next.js 16, has 49 prerendered SEO routes.</p>
+
+<h2>5. JSON-LD in a server component</h2>
+
+<p>Render structured data as a script tag in the page's server component, so it is in the initial HTML:</p>
+
+<pre><code>// inside app/services/[slug]/page.tsx
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'Service',
+  name: service.h1,
+  description: service.description,
+  url: `https://example.com/services/${slug}`,
+}
+
+return (
+  &lt;main&gt;
+    &lt;script
+      type="application/ld+json"
+      dangerouslySetInnerHTML={{
+        __html: JSON.stringify(jsonLd).replace(/&lt;/g, '\\u003c'),
+      }}
+    /&gt;
+    &lt;h1&gt;{service.h1}&lt;/h1&gt;
+  &lt;/main&gt;
+)
+</code></pre>
+
+<p>The <code>replace</code> escapes <code>&lt;</code> so a string from your CMS cannot close the script tag. Only mark up what is visible on the page (an FAQ block needs the questions on screen), and validate with Google's Rich Results Test.</p>
+
+<h2>6. Open Graph images</h2>
+
+<p>Place an <code>opengraph-image.png</code> (1200 by 630) in a route folder and Next.js adds the tags for that segment and its children. For per-page images, an <code>opengraph-image.tsx</code> file can generate one with <code>ImageResponse</code> from <code>next/og</code>. Because of <code>metadataBase</code>, the URLs come out absolute, which link previews require.</p>
+
+<h2>7. Core Web Vitals: next/image and next/font</h2>
+
+<pre><code>import Image from 'next/image'
+import { Inter } from 'next/font/google'
+
+export const inter = Inter({ subsets: ['latin'], display: 'swap' })
+
+export function Hero() {
+  return (
+    &lt;Image
+      src="/hero.jpg"
+      alt="Team reviewing an API dashboard"
+      width={1200}
+      height={630}
+      sizes="(max-width: 768px) 100vw, 1200px"
+      priority
+    /&gt;
+  )
+}
+</code></pre>
+
+<ul>
+<li><code>next/image</code> serves resized, modern-format images and reserves space from <code>width</code> and <code>height</code>, which prevents layout shift. Set <code>sizes</code> honestly or phones download the desktop image.</li>
+<li>Mark only the LCP image for eager loading. That is the <code>priority</code> prop; Next.js 16 introduces <code>preload</code> as its replacement. Everything else stays lazy, which is the default.</li>
+<li><code>next/font</code> self-hosts the font files at build time and applies size-adjusted fallbacks, so there is no request to a font CDN and little shift when the font swaps in.</li>
+<li>Load analytics and chat widgets with <code>next/script</code> and <code>strategy="lazyOnload"</code> or <code>"afterInteractive"</code>, never in the head.</li>
+</ul>
+
+<p>The diagnosis process is the same as for any React site; see <a href="/guides/fix-lcp-react-website">fixing a slow LCP on a React website</a>.</p>
+
+<h2>8. Keep main content out of client-only rendering</h2>
+
+<p><code>'use client'</code> is not the problem: client components are still rendered to HTML on the server. Content goes missing from the HTML in two cases: it is fetched in <code>useEffect</code> after load, or the component is imported with <code>dynamic(() =&gt; import('./X'), { ssr: false })</code>. Fetch page content in server components and pass it down as props.</p>
+
+<p>Check with <code>curl -s https://example.com/services/api | grep -i "&lt;h1"</code>, or View Source in the browser (not the Elements panel, which shows the DOM after JavaScript). If the heading and body text are not in that response, crawlers that do not run JavaScript will not see them.</p>
+
+<h2>9. Redirects and 404s</h2>
+
+<pre><code>// next.config.ts
+import type { NextConfig } from 'next'
+
+const nextConfig: NextConfig = {
+  async redirects() {
+    return [
+      { source: '/old-services/:slug', destination: '/services/:slug', permanent: true },
+    ]
+  },
+}
+
+export default nextConfig
+</code></pre>
+
+<ul>
+<li><code>permanent: true</code> sends a 308, which search engines treat like a 301. Use it for moved pages so links and rankings transfer. Redirect to the closest equivalent page, not everything to the home page.</li>
+<li>Unknown slugs must return a real 404. Call <code>notFound()</code> before rendering anything, as in the page above, and add <code>app/not-found.tsx</code> for the UI. If <code>notFound()</code> runs after the response has started streaming (for example below a <code>loading.tsx</code> boundary), the status is already 200 and Next.js can only add a noindex tag.</li>
+</ul>
+
+<h2>10. Search Console</h2>
+
+<ol>
+<li>Verify the domain property through DNS, so all hosts and protocols are covered.</li>
+<li>Submit <code>/sitemap.xml</code> once. After that it is fetched again automatically.</li>
+<li>Use URL Inspection on one page of each type and read the rendered HTML and the canonical Google selected. If it differs from the one you declared, you have duplicate content or conflicting signals.</li>
+<li>After a couple of weeks, check the Pages report for pages crawled but not indexed, and the Core Web Vitals report for field data.</li>
+</ol>
+
+<p>If you have a React SPA and are not ready to move to Next.js, <a href="/guides/prerender-react-spa-for-seo">prerendering it with a build script</a> covers a good part of this list. If you want a Next.js site built or audited against it, that is my <a href="/hire/nextjs-developer">Next.js development</a> work.</p>

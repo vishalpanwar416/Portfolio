@@ -1,0 +1,152 @@
+<!--meta
+{
+  "title": "Live Blog System Design: Polling, SSE and CDN Caching",
+  "description": "System design of a live blog or live news feed: CMS write path, high fan-out reads, polling with ETag vs SSE vs WebSocket, CDN caching, ordering and edits.",
+  "h1": "System design: a live blog and live news updates feed",
+  "summary": "A live blog has a handful of writers and possibly millions of readers who all want the same data. That makes it a caching problem: short-TTL polling through a CDN beats persistent connections for most newsrooms. Here is the full design.",
+  "category": "System design",
+  "date": "2026-12-01",
+  "services": ["backend-developer"],
+  "caseStudies": ["editiontv"],
+  "faq": [
+    { "q": "Should a live blog use WebSockets?", "a": "Usually not. Readers only receive, every reader gets the same content, and a delay of 10 to 30 seconds is acceptable for news. Polling a CDN-cached endpoint handles huge audiences with almost no origin load. WebSockets or SSE make sense when updates must arrive within a second or two." },
+    { "q": "How do you cache content that changes every few seconds?", "a": "Cache it for a short time. With a 30-second edge TTL the origin serves each URL about twice a minute per cache node no matter how many readers there are. Add ETags so unchanged responses revalidate as 304s, and stale-while-revalidate so readers never wait on the origin." },
+    { "q": "How do edits and deletions reach readers who already loaded the post?", "a": "Every create, edit and delete gets a new change sequence number. Clients ask for everything changed since the last sequence they saw, so an edited post is sent again and replaced in place, and a deleted post arrives as a tombstone that removes it." }
+  ]
+}
+-->
+<p>Short answer: treat a live blog as a <strong>read-heavy, cacheable feed</strong>. Editors write to a database through the CMS, each change gets a per-blog sequence number, and readers poll a small "changes since" endpoint that a CDN caches for a few seconds. Every reader gets the same bytes, so the edge absorbs the fan-out and the origin sees a trickle. Use SSE or WebSocket only if you need updates in about a second, and accept the connection cost when you do.</p>
+
+<h2>Requirements that shape the design</h2>
+
+<ul>
+<li><strong>Extreme read to write ratio.</strong> A few editors post every minute or two; a big story has hundreds of thousands of concurrent readers.</li>
+<li><strong>Identical content for everyone.</strong> No per-user data in the feed, which is what makes shared caching possible.</li>
+<li><strong>Bounded staleness, not real time.</strong> For news, a reader seeing an update 20 to 30 seconds after publication is fine. That number is a product decision, and everything below follows from it.</li>
+<li><strong>Spiky traffic.</strong> A push notification or a homepage link sends a wave of readers within seconds.</li>
+<li><strong>Edits are routine.</strong> Corrections, deletions and pinned posts must reach readers who already have the page open.</li>
+</ul>
+
+<h2>Write path: CMS to database</h2>
+
+<pre><code>CREATE TABLE live_blogs (
+  id             uuid PRIMARY KEY,
+  slug           text NOT NULL UNIQUE,
+  title          text NOT NULL,
+  status         text NOT NULL DEFAULT 'live',   -- 'live' | 'ended'
+  pinned_post_id uuid,
+  last_seq       bigint NOT NULL DEFAULT 0
+);
+
+CREATE TABLE live_posts (
+  id           uuid PRIMARY KEY,
+  blog_id      uuid NOT NULL REFERENCES live_blogs (id),
+  body_html    text NOT NULL,
+  published_at timestamptz NOT NULL,   -- display order, never changes on edit
+  change_seq   bigint NOT NULL,        -- bumped on every create, edit, delete
+  deleted_at   timestamptz,
+  UNIQUE (blog_id, change_seq)
+);
+
+CREATE INDEX live_posts_timeline_idx ON live_posts (blog_id, published_at DESC);
+</code></pre>
+
+<p>Every write takes the next sequence number from the blog row in the same transaction:</p>
+
+<pre><code>BEGIN;
+
+UPDATE live_blogs
+   SET last_seq = last_seq + 1
+ WHERE id = $1
+RETURNING last_seq;
+
+INSERT INTO live_posts (id, blog_id, body_html, published_at, change_seq)
+VALUES ($2, $1, $3, now(), $4);   -- $4 = the last_seq returned above
+
+COMMIT;
+</code></pre>
+
+<p>The row lock on the blog serialises its writers, so sequence numbers commit in order with no gaps. A global database sequence does not give you that: a transaction holding a lower number can commit after a reader has already moved past it, and that reader never sees the post. Write volume is a few posts a minute, so the lock costs nothing.</p>
+
+<p>Sanitise and render the post HTML once, at write time, and store embeds (tweets, video, images) as structured references. Rendering on the read path multiplies work by the size of the audience.</p>
+
+<h2>Read path: two endpoints</h2>
+
+<table>
+<thead><tr><th>Endpoint</th><th>Returns</th><th>Used</th></tr></thead>
+<tbody>
+<tr><td><code>GET /live/{slug}</code></td><td>Blog header, pinned post, latest page of posts, current <code>seq</code></td><td>First load, server-rendered for SEO</td></tr>
+<tr><td><code>GET /live/{slug}/changes?after={seq}</code></td><td>Posts with <code>change_seq</code> greater than <code>after</code>, including tombstones, plus the new <code>seq</code></td><td>Every poll</td></tr>
+<tr><td><code>GET /live/{slug}/posts?before={cursor}</code></td><td>Older posts by <code>published_at</code></td><td>Scrolling back</td></tr>
+</tbody>
+</table>
+
+<p>The changes endpoint is the important one. Because all readers who are up to date hold the same <code>seq</code>, they all request the same URL, and one cached response serves all of them. Never add a timestamp or random cache-buster to the query string: it gives every reader a private cache key and sends the full audience to your origin.</p>
+
+<h2>Polling vs SSE vs WebSocket</h2>
+
+<table>
+<thead><tr><th></th><th>Polling with short cache</th><th>Server-Sent Events</th><th>WebSocket</th></tr></thead>
+<tbody>
+<tr><td>Latency</td><td>Poll interval plus cache TTL</td><td>About a second</td><td>About a second</td></tr>
+<tr><td>Origin load</td><td>Independent of audience size</td><td>One open connection per reader</td><td>One open connection per reader</td></tr>
+<tr><td>CDN caching</td><td>Yes</td><td>No, each stream is its own connection</td><td>No</td></tr>
+<tr><td>Direction</td><td>Client pulls</td><td>Server to client</td><td>Both ways</td></tr>
+<tr><td>Failure handling</td><td>The next poll is the retry</td><td>Browser reconnects, replay from <code>Last-Event-ID</code></td><td>Reconnect and resync logic is yours</td></tr>
+<tr><td>Fits</td><td>News live blogs, most scoreboards</td><td>Low-latency one-way feeds</td><td>Chat, reactions, anything interactive</td></tr>
+</tbody>
+</table>
+
+<p>Persistent connections change the cost model: 200,000 readers means 200,000 open connections, a pub/sub layer to reach them and a reconnect stampede whenever you deploy. Polling has none of that. If you do adopt SSE later, keep the changes endpoint: it is the catch-up path after a reconnect and the fallback when streams fail.</p>
+
+<h2>CDN caching with about 30 seconds of freshness</h2>
+
+<pre><code>HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: public, max-age=5, s-maxage=15, stale-while-revalidate=15, stale-if-error=300
+ETag: "blog-7c1f-seq-1842"
+</code></pre>
+
+<ul>
+<li><code>s-maxage=15</code>: the CDN serves its copy for 15 seconds without contacting the origin.</li>
+<li><code>max-age=5</code>: the browser's own cache is kept shorter, so the edge stays in control of freshness.</li>
+<li><code>stale-while-revalidate</code>: on CDNs that support it, an expired entry is served immediately while one background request refreshes it. Readers do not queue behind the origin, and it prevents a stampede when a hot entry expires.</li>
+<li><code>stale-if-error</code>: if the origin is down, readers keep the last good copy instead of an error.</li>
+<li><code>ETag</code>: built from the blog ID and <code>last_seq</code>. When nothing changed, revalidation returns a <code>304</code> with no body, and the origin can answer from the blog row alone.</li>
+</ul>
+
+<p>Worst-case delay is the sum of the layers: client poll interval, plus edge TTL, plus any stale window, plus the browser TTL. With a 10-second poll and the headers above, a new post appears within roughly 30 to 45 seconds at worst and usually much sooner. Tune the numbers to your target; shorter TTLs cost origin requests, not correctness.</p>
+
+<p>The arithmetic shows why this works. 300,000 readers polling every 15 seconds is 20,000 requests per second at the edge. The origin sees roughly one request per distinct URL per edge cache node per TTL, which depends on your CDN's topology but is typically tens of requests per second, not thousands. An origin shield or tiered caching reduces it further.</p>
+
+<p>Readers who are behind use an older <code>after</code> value and miss the shared cache entry, but they converge on the current one after a single response. Purging the CDN on publish is an optional improvement where the provider has a fast purge API. Do not make correctness depend on it; the TTL is the guarantee.</p>
+
+<p>EditionTV, the news product whose Node.js backend and CMS I built, runs its live blogs on a 30-second timeline, which is the same staleness budget this section works from.</p>
+
+<h2>Ordering, edits and deletions</h2>
+
+<p>Two different orders are in play, and mixing them causes most live blog bugs:</p>
+
+<ul>
+<li><strong>Display order</strong> is <code>published_at</code>, newest first, with the post ID as a tiebreaker. Editing a post does not move it.</li>
+<li><strong>Sync order</strong> is <code>change_seq</code>. An edit bumps it, so the post is sent again in the next changes response.</li>
+</ul>
+
+<p>The client keeps posts in a map keyed by ID and applies each change as an upsert: a new ID is inserted in its <code>published_at</code> position, a known ID is replaced in place (optionally marked "updated"), and a tombstone removes the post. Applying the same response twice has no effect, so retries and overlapping polls are harmless.</p>
+
+<p>If the reader has scrolled down, do not push new posts into the page and move what they are reading. Show a "3 new updates" control and insert on tap.</p>
+
+<h2>Pinned posts</h2>
+
+<p>Store the pinned post as a pointer on the blog (<code>pinned_post_id</code>), not as a flag that distorts the timeline's sort order. Pinning or unpinning bumps <code>last_seq</code> and the changes response carries the current pinned ID, so open pages update on the next poll. The post still appears once in the timeline at its real time, and the client renders the pinned copy above it.</p>
+
+<h2>Operations</h2>
+
+<ul>
+<li>Alert on origin request rate for the changes endpoint. A sudden rise means something broke caching, usually a new query parameter or a <code>Set-Cookie</code> or <code>Vary</code> header added by middleware.</li>
+<li>Slow the poll down when the tab is hidden, and stop when the blog's status is <code>ended</code>. Ended blogs can be cached for hours.</li>
+<li>Index for the two read queries: <code>(blog_id, change_seq)</code> and <code>(blog_id, published_at DESC)</code>. More on choosing these in <a href="/guides/postgresql-indexing-for-api-developers">PostgreSQL indexing for API developers</a>.</li>
+<li>Breaking-news push alerts that link to the blog go through a queue, as in <a href="/guides/design-notification-system">designing a notification system</a>, and they are the moment your cache settings get tested.</li>
+</ul>
+
+<p>If you are building a publishing backend or need an existing one to survive traffic spikes, that is work I do as a <a href="/hire/backend-developer">backend developer</a>.</p>

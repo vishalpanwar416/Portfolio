@@ -3,12 +3,13 @@
 // page. This writes plain HTML that needs no JavaScript:
 //   build/hire/index.html, build/hire/<service>/index.html  (services.json)
 //   build/work/index.html, build/work/<case-study>/index.html
+//   build/guides/index.html, build/guides/<guide>/index.html  (content/guides/*.html)
 //   build/index.html: a static summary inside #root (React replaces it on load)
 //   build/sitemap.xml: every crawlable page
 // Each page has its own title, description, canonical, Open Graph tags,
 // JSON-LD and an enquiry form that posts to /api/admin/lead, the same flow
 // as the portfolio's contact form. vercel.json rewrites the clean URLs here.
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs'
 import { execSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -101,6 +102,12 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:rgba(255,255,2
 .hp{position:absolute;left:-9999px}.note{font-size:13px;color:var(--dim)}.ok{color:#86efac}.err{color:#fca5a5}
 footer.bottom{border-top:1px solid var(--line);padding:28px 0 40px;color:var(--dim);font-size:14px}footer.bottom .wrap{display:flex;flex-wrap:wrap;gap:12px 24px;justify-content:space-between}
 footer.bottom a{color:var(--muted);text-decoration:none;margin-right:16px}
+.article{max-width:780px}.article h2{margin:40px 0 12px}.article h3{margin:26px 0 8px}.article p,.article li{color:#c9c9d1}.article ul,.article ol{padding-left:22px}.article li{margin:6px 0}.article strong{color:#fff}
+pre{background:#0b0b0b;border:1px solid var(--line);border-radius:12px;padding:16px;overflow-x:auto;font-size:13.5px;line-height:1.55;color:#d4d4d8}code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}p code,li code,td code{background:#161616;padding:2px 6px;border-radius:6px}
+.tablewrap{overflow-x:auto;margin:16px 0}table{width:100%;border-collapse:collapse;font-size:15px}th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top;color:#c9c9d1}th{color:#fff}
+.byline{font-size:14px;color:var(--dim);margin-top:16px}.byline a{color:var(--muted)}
+.cta-box{border:1px solid rgba(249,115,22,.35);background:rgba(249,115,22,.06);border-radius:16px;padding:22px;margin-top:8px}.cta-box p{margin:0 0 14px;color:var(--text)}
+h2.cat{font-size:1.15rem;margin:34px 0 14px;color:var(--muted);letter-spacing:.02em}
 @media (max-width:640px){nav.links a.hide-sm{display:none}.hero{padding:48px 0 28px}}
 `
 
@@ -114,18 +121,19 @@ function idle(){window.requestIdleCallback?requestIdleCallback(go,{timeout:4000}
 // Enquiry form behaviour, shared by every page. Same lead endpoint and payload
 // shape as src/Sections/Contacts.jsx; events match the SPA's hire funnel.
 const FORM_JS = `<script>(function(){
+var SURFACE=document.body.dataset.surface||'hire-page';
 var ph=function(e,p){try{window.posthog&&window.posthog.capture&&window.posthog.capture(e,p)}catch(_){}};
 document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('[data-cta]');if(a)ph('hire_cta_clicked',{source:a.getAttribute('data-cta'),service:document.body.dataset.service||'',page:location.pathname})});
 var f=document.getElementById('enquiry-form');if(!f)return;var started=false,st=document.getElementById('enquiry-status');
-f.addEventListener('input',function(){if(!started){started=true;ph('enquiry_form_started',{surface:'hire-page',service:document.body.dataset.service||''})}});
+f.addEventListener('input',function(){if(!started){started=true;ph('enquiry_form_started',{surface:SURFACE,service:document.body.dataset.service||''})}});
 f.addEventListener('submit',function(e){e.preventDefault();var d=new FormData(f),q=new URLSearchParams(location.search),b=f.querySelector('button');
 var project=d.get('project')||'',budget=d.get('budget')||'';
 var msg=['Project: '+project,budget?'Budget: '+budget:'','',d.get('message')||''].filter(function(x,i){return x||i===2}).join('\\n').trim();
 b.disabled=true;st.className='note';st.textContent='Sending…';
-fetch('/api/admin/lead',{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({name:d.get('name'),email:d.get('email'),message:msg,website:d.get('website'),site:location.hostname,page:location.pathname,referrer:document.referrer,utm:{source:q.get('utm_source')||'portfolio',medium:q.get('utm_medium')||'hire-page',campaign:q.get('utm_campaign')||''}})})
+fetch('/api/admin/lead',{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({name:d.get('name'),email:d.get('email'),message:msg,website:d.get('website'),site:location.hostname,page:location.pathname,referrer:document.referrer,utm:{source:q.get('utm_source')||'portfolio',medium:q.get('utm_medium')||SURFACE,campaign:q.get('utm_campaign')||''}})})
 .then(function(r){return r.json().catch(function(){return{}}).then(function(j){if(!r.ok)throw new Error(j.error||'Could not send');return j})})
-.then(function(){ph('enquiry_submitted',{channel:'form',surface:'hire-page',project_type:project,budget:budget,service:document.body.dataset.service||''});f.reset();st.className='ok';st.textContent='Thanks! Your message reached me. I\\'ll reply ${data.responseTime}.'})
-.catch(function(err){ph('enquiry_failed',{surface:'hire-page',reason:String(err.message).slice(0,80)});st.className='err';st.textContent=err.message+'. You can also email vishalpanwar416@gmail.com.'})
+.then(function(){ph('enquiry_submitted',{channel:'form',surface:SURFACE,project_type:project,budget:budget,service:document.body.dataset.service||''});f.reset();st.className='ok';st.textContent='Thanks! Your message reached me. I\\'ll reply ${data.responseTime}.'})
+.catch(function(err){ph('enquiry_failed',{surface:SURFACE,reason:String(err.message).slice(0,80)});st.className='err';st.textContent=err.message+'. You can also email vishalpanwar416@gmail.com.'})
 .finally(function(){b.disabled=false})});
 })();</script>`
 
@@ -146,7 +154,7 @@ function enquiryForm(defaultService) {
 </form></div></section>`
 }
 
-function page({ path, title, description, body, jsonld = [], service = '', type = 'website' }) {
+function page({ path, title, description, body, jsonld = [], service = '', type = 'website', surface = 'hire-page', head = '' }) {
   const url = `${SITE}${path}`
   return `<!DOCTYPE html>
 <html lang="en">
@@ -176,18 +184,18 @@ function page({ path, title, description, body, jsonld = [], service = '', type 
 <meta name="twitter:site" content="@vishalpanwar416">
 <style>${CSS.replace(/\n/g, '')}</style>
 ${jsonld.map(ld).join('\n')}
-${posthogSnippet('hire-page')}
+${head}${posthogSnippet(surface)}
 </head>
-<body data-service="${esc(service)}">
+<body data-service="${esc(service)}" data-surface="${esc(surface)}">
 <header class="top"><div class="wrap">
 <a class="brand" href="/">Vishal <span>Panwar</span></a>
-<nav class="links" aria-label="Main"><a href="/hire" class="hide-sm">Services</a><a href="/work" class="hide-sm">Case studies</a><a href="/" class="hide-sm">Portfolio</a><a class="btn sm" href="#enquire" data-cta="header">Start a project</a></nav>
+<nav class="links" aria-label="Main"><a href="/hire" class="hide-sm">Services</a><a href="/work" class="hide-sm">Case studies</a><a href="/guides" class="hide-sm">Guides</a><a href="/" class="hide-sm">Portfolio</a><a class="btn sm" href="#enquire" data-cta="header">Start a project</a></nav>
 </div></header>
 <main>
 ${body}
 </main>
 <footer class="bottom"><div class="wrap">
-<div><a href="/hire">Hire me</a>${data.services.map((s) => `<a href="/hire/${s.slug}">${esc(s.name)}</a>`).join('')}</div>
+<div><a href="/hire">Hire me</a>${data.services.map((s) => `<a href="/hire/${s.slug}">${esc(s.name)}</a>`).join('')}<a href="/work">Case studies</a><a href="/guides">Guides</a></div>
 <div>© ${new Date().getFullYear()} Vishal Panwar · Hyderabad, India · <a href="mailto:vishalpanwar416@gmail.com">vishalpanwar416@gmail.com</a></div>
 </div></footer>
 ${FORM_JS}
@@ -225,6 +233,91 @@ function write(path, html) {
   const file = join(BUILD, path, 'index.html')
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, html)
+}
+
+// Guides: content/guides/<slug>.html. Each file starts with a
+// <!--meta { ...json } --> comment, then the article body as plain HTML
+// (h2, h3, p, ul, ol, pre><code>, table). See content/guides/README.md.
+const GUIDES_DIR = join(ROOT, 'content/guides')
+const CATEGORIES = ['System design', 'Backend', 'DevOps & cloud', 'Gen AI', 'Next.js & SEO']
+const words = (html) => html.replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length
+const niceDate = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+const guides = (existsSync(GUIDES_DIR) ? readdirSync(GUIDES_DIR) : []).filter((f) => f.endsWith('.html')).sort().map((f) => {
+  const slug = f.replace(/\.html$/, '')
+  const raw = readFileSync(join(GUIDES_DIR, f), 'utf8')
+  const m = raw.match(/^\s*<!--meta\s*([\s\S]*?)-->/)
+  if (!m) throw new Error(`content/guides/${f}: missing <!--meta {...} --> header`)
+  let meta
+  try { meta = JSON.parse(m[1]) } catch (e) { throw new Error(`content/guides/${f}: meta is not valid JSON (${e.message})`) }
+  const body = raw.slice(m[0].length).trim().replace(/<table>/g, '<div class="tablewrap"><table>').replace(/<\/table>/g, '</table></div>')
+  const bad = (why) => { throw new Error(`content/guides/${f}: ${why}`) }
+  for (const k of ['title', 'description', 'h1', 'summary', 'category', 'date', 'services']) if (!meta[k] || !meta[k].length) bad(`meta.${k} is required`)
+  if (!/^[a-z0-9-]+$/.test(slug)) bad('file name must be lowercase-kebab-case')
+  if (meta.title.length > 65) bad(`title is ${meta.title.length} characters (max 65)`)
+  if (meta.description.length > 160) bad(`description is ${meta.description.length} characters (max 160)`)
+  if (!CATEGORIES.includes(meta.category)) bad(`category must be one of: ${CATEGORIES.join(', ')}`)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(meta.date)) bad('date must be YYYY-MM-DD')
+  for (const s of meta.services) if (!svcBy[s]) bad(`unknown service "${s}"`)
+  for (const c of meta.caseStudies || []) if (!csBy[c]) bad(`unknown case study "${c}"`)
+  if (/<h1[\s>]|<script|<style/i.test(body)) bad('body must not contain h1, script or style')
+  const wc = words(body)
+  if (wc < 500) bad(`body is ${wc} words; a guide needs at least 500`)
+  return { slug, ...meta, faq: meta.faq || [], caseStudies: meta.caseStudies || [], body, minutes: Math.max(2, Math.round(wc / 220)), mod: lastmod(`content/guides/${f}`) }
+})
+for (const k of ['title', 'h1']) {
+  const seen = new Map()
+  for (const g of guides) { if (seen.has(g[k])) throw new Error(`guides ${seen.get(g[k])} and ${g.slug} share the same ${k}`); seen.set(g[k], g.slug) }
+}
+const guideCard = (g) => `<a class="card" href="/guides/${g.slug}"><p class="eyebrow" style="margin-bottom:8px">${esc(g.category)} · ${g.minutes} min</p><h3>${esc(g.h1)}</h3><p>${esc(g.summary)}</p><span class="more">Read the guide →</span></a>`
+const guidesByCat = CATEGORIES.map((c) => [c, guides.filter((g) => g.category === c)]).filter(([, list]) => list.length)
+
+// /guides
+if (guides.length) write('guides', page({
+  path: '/guides', surface: 'guide', title: 'Engineering Guides: System Design, Backend & DevOps',
+  description: 'Practical guides on system design, Go and Node.js backends, Kubernetes, Terraform, Gen AI and SEO, from an engineer who runs them in production.',
+  jsonld: [{
+    '@context': 'https://schema.org', '@type': 'CollectionPage', name: 'Engineering guides', url: `${SITE}/guides`, author: personLd,
+    mainEntity: { '@type': 'ItemList', itemListElement: guides.map((g, i) => ({ '@type': 'ListItem', position: i + 1, url: `${SITE}/guides/${g.slug}`, name: g.h1 })) },
+  }, breadcrumb([['Home', '/'], ['Guides', '/guides']])],
+  body: `<section class="hero"><div class="wrap"><p class="eyebrow">Guides</p><h1>Engineering guides: system design, backend and DevOps</h1>
+<p class="lead">How I design and run backends, infrastructure and AI features: the trade-offs, the numbers and the code. Written from production work, for founders and engineers making the same decisions.</p>
+<div class="ctas"><a class="btn" href="#enquire" data-cta="guides-hero">Start a project</a><a class="btn ghost" href="/hire">Services</a></div></div></section>
+<section class="block"><div class="wrap">${guidesByCat.map(([c, list]) => `<h2 class="cat">${esc(c)}</h2><div class="grid">${list.map(guideCard).join('')}</div>`).join('')}</div></section>
+${enquiryForm('')}`,
+}))
+
+// /guides/<guide>
+for (const g of guides) {
+  const services = g.services.map((slug) => svcBy[slug])
+  const cases = g.caseStudies.map((slug) => csBy[slug])
+  const related = [...guides.filter((x) => x.slug !== g.slug && x.category === g.category), ...guides.filter((x) => x.slug !== g.slug && x.category !== g.category && x.services.some((s) => g.services.includes(s)))].slice(0, 3)
+  const url = `${SITE}/guides/${g.slug}`
+  const modified = g.mod > g.date ? g.mod : g.date
+  write(`guides/${g.slug}`, page({
+    path: `/guides/${g.slug}`, title: g.title, description: g.description, type: 'article', surface: 'guide', service: services[0].slug,
+    head: `<meta property="article:published_time" content="${g.date}">\n<meta property="article:modified_time" content="${modified}">\n<meta property="article:author" content="${SITE}/">\n<meta name="author" content="Vishal Panwar">\n`,
+    jsonld: [
+      {
+        '@context': 'https://schema.org', '@type': 'TechArticle', '@id': `${url}#article`, headline: g.h1, description: g.description,
+        url, mainEntityOfPage: url, image: OG_IMAGE, inLanguage: 'en', articleSection: g.category,
+        datePublished: g.date, dateModified: modified, author: personLd, publisher: personLd,
+      },
+      ...(g.faq.length ? [faqLd(g.faq)] : []),
+      breadcrumb([['Home', '/'], ['Guides', '/guides'], [g.h1, `/guides/${g.slug}`]]),
+    ],
+    body: `<article><section class="hero"><div class="wrap article"><p class="eyebrow"><a href="/guides" style="text-decoration:none">Guides</a> / ${esc(g.category)}</p>
+<h1>${esc(g.h1)}</h1><p class="lead">${esc(g.summary)}</p>
+<p class="byline">By <a href="/">Vishal Panwar</a>, backend and DevOps engineer · Updated <time datetime="${modified}">${niceDate(modified)}</time> · ${g.minutes} min read</p></div></section>
+<section class="block"><div class="wrap article">${g.body}
+<div class="cta-box" style="margin-top:40px"><p><strong>Need this built or fixed?</strong> I do this as freelance work (${esc(services.map((x) => x.name).join(', '))}), remote from India. The first 30-minute call is free.</p>
+<a class="btn" href="#enquire" data-cta="guide-cta">Start a project</a> <a class="btn ghost" href="/hire/${services[0].slug}" data-cta="guide-service">${esc(services[0].name)} →</a></div>
+</div></section></article>
+${g.faq.length ? faqBlock(g.faq) : ''}
+${cases.length ? `<section class="block"><div class="wrap"><h2>Where I've done this</h2><div class="grid">${cases.map(caseCard).join('')}</div></div></section>` : ''}
+${related.length ? `<section class="block"><div class="wrap"><h2>Related guides</h2><div class="grid">${related.map(guideCard).join('')}</div></div></section>` : ''}
+<section class="block"><div class="wrap"><h2>Services</h2><div class="grid">${services.map(serviceCard).join('')}</div></div></section>
+${enquiryForm(services[0].name)}`,
+  }))
 }
 
 // /hire
@@ -268,6 +361,7 @@ ${cases.length ? `<section class="block"><div class="wrap"><h2>Proof: work I've 
 ${engagementsBlock()}
 ${processBlock()}
 ${faqBlock(faq)}
+${guides.some((g) => g.services.includes(s.slug)) ? `<section class="block"><div class="wrap"><h2>Guides</h2><div class="grid">${guides.filter((g) => g.services.includes(s.slug)).slice(0, 6).map(guideCard).join('')}</div><p class="note" style="margin-top:16px"><a href="/guides">All guides →</a></p></div></section>` : ''}
 <section class="block"><div class="wrap"><h2>Other services</h2><div class="grid">${data.services.filter((x) => x.slug !== s.slug).map(serviceCard).join('')}</div></div></section>
 ${enquiryForm(s.name)}`,
   }))
@@ -323,6 +417,7 @@ const homeStatic = `<div class="seo-static"><style>.seo-static{max-width:1080px;
 <p><a href="/hire">Hire me / start a project</a> · <a href="/work">Case studies</a> · <a href="mailto:vishalpanwar416@gmail.com">vishalpanwar416@gmail.com</a></p>
 <h2>Services</h2><ul>${data.services.map((s) => `<li><a href="/hire/${s.slug}">${esc(s.name)}</a>: ${esc(s.short)}</li>`).join('')}</ul>
 <h2>Case studies</h2><ul>${data.caseStudies.map((c) => `<li><a href="/work/${c.slug}">${esc(c.name)}</a>: ${esc(c.tagline)}</li>`).join('')}</ul>
+${guides.length ? `<h2><a href="/guides">Engineering guides</a></h2><ul>${guides.map((g) => `<li><a href="/guides/${g.slug}">${esc(g.h1)}</a></li>`).join('')}</ul>` : ''}
 </div>`
 if (!index.includes('<div id="root"></div>')) throw new Error('build/index.html: empty #root not found')
 index = index.replace('<div id="root"></div>', `<div id="root">${homeStatic}</div>`)
@@ -337,6 +432,8 @@ const urls = [
   ...data.services.map((s) => [`/hire/${s.slug}`, PAGES_MOD, '0.9']),
   ['/work', PAGES_MOD, '0.7'],
   ...data.caseStudies.map((c) => [`/work/${c.slug}`, PAGES_MOD, '0.7']),
+  ...(guides.length ? [['/guides', guides.map((g) => g.mod).sort().pop(), '0.8']] : []),
+  ...guides.map((g) => [`/guides/${g.slug}`, g.mod, '0.6']),
 ]
 writeFileSync(join(BUILD, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -364,6 +461,10 @@ ${data.engagements.map((e) => `- ${e.name}: ${e.body}`).join('\n')}
 
 ${data.caseStudies.map((c) => `- [${c.name}](${SITE}/work/${c.slug}): ${c.tagline}`).join('\n')}
 
+## Guides
+
+${guides.map((g) => `- [${g.h1}](${SITE}/guides/${g.slug}): ${g.summary}`).join('\n')}
+
 ## FAQ
 
 ${data.faq.map((f) => `- ${f.q} ${f.a}`).join('\n')}
@@ -375,4 +476,4 @@ ${data.faq.map((f) => `- ${f.q} ${f.a}`).join('\n')}
 - [Portfolio](${SITE}/)
 `)
 
-console.log(`SEO pages: ${urls.length} URLs in sitemap.xml (${data.services.length} services, ${data.caseStudies.length} case studies)${PH_KEY ? ', PostHog on' : ', PostHog off'}`)
+console.log(`SEO pages: ${urls.length} URLs in sitemap.xml (${data.services.length} services, ${data.caseStudies.length} case studies, ${guides.length} guides)${PH_KEY ? ', PostHog on' : ', PostHog off'}`)

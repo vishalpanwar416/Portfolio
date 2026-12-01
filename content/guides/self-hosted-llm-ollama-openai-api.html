@@ -1,0 +1,177 @@
+<!--meta
+{
+  "title": "Self-Hosted LLM With Ollama and an OpenAI-Compatible API",
+  "description": "Run a self-hosted LLM with Ollama behind an OpenAI-compatible API: when it makes sense, safe exposure with Cloudflare Tunnel, concurrency and fallback.",
+  "h1": "Running a self-hosted LLM behind an OpenAI-compatible API with Ollama",
+  "summary": "Ollama serves open models on your own hardware through the same /v1 API shape as OpenAI, so existing code needs only a new base URL. Here is when that is worth doing, how to expose it without opening a port, and how to handle load and failure.",
+  "category": "Gen AI",
+  "date": "2026-12-01",
+  "services": ["ai-developer", "devops-engineer"],
+  "caseStudies": ["table-tap"],
+  "faq": [
+    { "q": "Can I use the OpenAI SDK with Ollama?", "a": "Yes. Ollama exposes an OpenAI-compatible API under /v1, so you set the SDK's base URL to http://localhost:11434/v1 and pass any non-empty API key. Chat completions, streaming and embeddings work; some newer OpenAI features may not." },
+    { "q": "Is it safe to expose Ollama to the internet?", "a": "Not directly. Ollama has no built-in authentication, and its native API can pull and delete models. Keep it bound to localhost and publish only the /v1 path through a tunnel or reverse proxy that checks a key." },
+    { "q": "Is self-hosting an LLM cheaper than using an API?", "a": "Only with steady, high utilisation. A GPU costs the same whether it is busy or idle, so low or bursty traffic is usually cheaper on a hosted API. Self-hosting is more often justified by data privacy and predictable spend than by price." }
+  ]
+}
+-->
+<p>Short answer: install Ollama, pull a model, and point the official OpenAI SDK at <code>http://localhost:11434/v1</code>. Your application code stays the same apart from the base URL and model name. The real work is everything around that: deciding whether self-hosting is the right call, exposing the endpoint without leaving an unauthenticated port on the internet, and handling the fact that one machine serves far fewer concurrent requests than a hosted API.</p>
+
+<h2>When self-hosting makes sense</h2>
+
+<table>
+<thead><tr><th>Self-host when</th><th>Use a hosted API when</th></tr></thead>
+<tbody>
+<tr><td>Data must not leave infrastructure you control (contracts, regulation, customer promises)</td><td>The task needs the strongest available reasoning, long context or reliable tool calling</td></tr>
+<tr><td>You want a fixed monthly cost instead of a bill that grows with usage</td><td>Traffic is low or bursty, so a GPU would sit idle most of the day</td></tr>
+<tr><td>Load is steady and the task is narrow: classification, extraction, summarising, embeddings</td><td>Nobody on the team will own drivers, model updates and uptime</td></tr>
+<tr><td>You need to work offline or inside a private network</td><td>You need to scale to many concurrent users at short notice</td></tr>
+</tbody>
+</table>
+
+<p>Self-hosting is not automatically cheaper. A GPU costs the same idle or busy, so the comparison depends entirely on utilisation. Measure your real token volume first; <a href="/guides/control-llm-api-costs">controlling LLM API costs</a> covers how.</p>
+
+<h2>Hardware and model size</h2>
+
+<p>The constraint is memory. The model's weights plus its context have to fit in GPU memory (or unified memory on Apple silicon) to run at a useful speed; when a model spills over into system RAM, generation slows down sharply. As a rough rule, a 4-bit quantised model needs a little over half a gigabyte per billion parameters, plus extra for the context window. So small models fit on a consumer GPU, mid-sized ones need a workstation-class card, and the largest open models need multiple GPUs.</p>
+
+<p>CPU-only inference works for small models and background jobs where nobody is waiting. For anything interactive, test the actual model on the actual hardware with your actual prompts: tokens per second depends on the model, quantisation, context length and card, and published numbers rarely match your case.</p>
+
+<h2>Install Ollama and call it from the OpenAI SDK</h2>
+
+<pre><code># Linux; installs a systemd service listening on 127.0.0.1:11434
+curl -fsSL https://ollama.com/install.sh | sh
+
+ollama pull llama3.2
+ollama run llama3.2 "Reply with one word: ready?"
+
+# The OpenAI-compatible endpoint
+curl http://localhost:11434/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"llama3.2","messages":[{"role":"user","content":"Hello"}]}'
+</code></pre>
+
+<p><code>llama3.2</code> is only an example; any model from the Ollama library is used the same way. From Node.js, the official <code>openai</code> package needs two options changed:</p>
+
+<pre><code>import OpenAI from 'openai'
+
+const llm = new OpenAI({
+  baseURL: process.env.LLM_BASE_URL ?? 'http://localhost:11434/v1',
+  apiKey: process.env.LLM_API_KEY ?? 'ollama', // required by the SDK, ignored by Ollama
+})
+
+const res = await llm.chat.completions.create({
+  model: 'llama3.2',
+  messages: [{ role: 'user', content: 'Summarise this order note: ...' }],
+})
+console.log(res.choices[0].message.content)
+</code></pre>
+
+<p>Two things to check early. Compatibility covers the common surface (chat completions, streaming, embeddings, JSON output and tool calling on models that support it), not every OpenAI feature, so test the ones you rely on. And Ollama's default context window is often smaller than the model's maximum, with longer prompts truncated silently. Set it yourself, either server-wide with the <code>OLLAMA_CONTEXT_LENGTH</code> environment variable or per model with <code>PARAMETER num_ctx</code> in a Modelfile.</p>
+
+<h2>Expose it safely: tunnel plus an auth layer</h2>
+
+<p>Ollama has no authentication, and its native <code>/api</code> routes can pull and delete models. Never set <code>OLLAMA_HOST=0.0.0.0</code> on a machine with a public IP, and never forward port 11434 on a router. Leave Ollama on localhost and put two layers in front of it: an outbound-only tunnel, and something that checks a credential.</p>
+
+<p>A small nginx server block handles the credential and publishes only the OpenAI-compatible path:</p>
+
+<pre><code>server {
+  listen 127.0.0.1:8080;
+
+  location /v1/ {
+    if ($http_authorization != "Bearer REPLACE_WITH_LONG_RANDOM_KEY") {
+      return 401;
+    }
+    proxy_pass http://127.0.0.1:11434;
+    proxy_set_header Host localhost:11434;
+    proxy_buffering off;        # needed for streamed responses
+    proxy_read_timeout 300s;
+  }
+
+  location / { return 404; }
+}
+</code></pre>
+
+<p>Cloudflare Tunnel then connects that local port to a hostname. The connection is made outbound from your machine, so no inbound port is open and the server's IP address is never published:</p>
+
+<pre><code>cloudflared tunnel login
+cloudflared tunnel create llm
+cloudflared tunnel route dns llm llm.example.com
+</code></pre>
+
+<pre><code># /etc/cloudflared/config.yml
+tunnel: &lt;TUNNEL-UUID&gt;
+credentials-file: /etc/cloudflared/&lt;TUNNEL-UUID&gt;.json
+ingress:
+  - hostname: llm.example.com
+    service: http://localhost:8080
+  - service: http_status:404
+</code></pre>
+
+<pre><code>cloudflared tunnel run llm     # or: sudo cloudflared service install
+</code></pre>
+
+<p>Clients now use <code>https://llm.example.com/v1</code> as the base URL and the key as <code>apiKey</code>, which the SDK sends as a Bearer token. If you would rather not run nginx, a Cloudflare Access policy with a service token does the same job at the edge; the SDK's <code>defaultHeaders</code> option can send the two Access headers. Table Tap's private AI stack follows this pattern: Ollama models behind an OpenAI-compatible <code>/v1</code> API, reached through Cloudflare Tunnel.</p>
+
+<p>Use streaming for long generations. Cloudflare's proxy gives up on a request that has sent no response bytes for around 100 seconds, and a streamed response starts sending tokens almost immediately.</p>
+
+<h2>Concurrency and queueing</h2>
+
+<p>A hosted API hides capacity from you. Here you own it. Ollama has three settings that decide how load is handled:</p>
+
+<table>
+<thead><tr><th>Variable</th><th>What it controls</th></tr></thead>
+<tbody>
+<tr><td><code>OLLAMA_NUM_PARALLEL</code></td><td>Requests each loaded model processes at once. Each parallel slot needs its own context memory.</td></tr>
+<tr><td><code>OLLAMA_MAX_LOADED_MODELS</code></td><td>How many models stay in memory together. Swapping models in and out is slow.</td></tr>
+<tr><td><code>OLLAMA_MAX_QUEUE</code></td><td>Requests allowed to wait when all slots are busy. Beyond it, Ollama answers 503.</td></tr>
+</tbody>
+</table>
+
+<pre><code>sudo systemctl edit ollama.service
+# add:
+#   [Service]
+#   Environment="OLLAMA_NUM_PARALLEL=2"
+#   Environment="OLLAMA_MAX_QUEUE=64"
+sudo systemctl restart ollama
+</code></pre>
+
+<p>Parallel requests share the same GPU, so total throughput rises somewhat while each request gets slower. The right values depend on the model and card, and the only way to find them is a load test with realistic prompts. A deep queue is rarely what you want for interactive use: a user is better served by a quick fallback than by waiting behind 50 other requests. Keep the queue short for user-facing traffic, send offline work through your own job queue with a fixed number of workers, and add per-client limits at the proxy (see <a href="/guides/design-rate-limiter">designing a rate limiter</a>).</p>
+
+<h2>Fall back to a hosted model</h2>
+
+<p>One machine is a single point of failure: it reboots, the GPU driver breaks after an update, the queue fills. Because both sides speak the same API, a fallback is a second client and a <code>try</code>/<code>catch</code>:</p>
+
+<pre><code>const local = new OpenAI({
+  baseURL: process.env.LLM_BASE_URL,
+  apiKey: process.env.LLM_API_KEY,
+  timeout: 20_000,
+  maxRetries: 0,
+})
+const hosted = new OpenAI() // reads OPENAI_API_KEY
+
+export async function complete(messages) {
+  try {
+    return await local.chat.completions.create({ model: 'llama3.2', messages })
+  } catch (err) {
+    console.warn('local model failed, using hosted fallback:', err.message)
+    return hosted.chat.completions.create({ model: process.env.FALLBACK_MODEL, messages })
+  }
+}
+</code></pre>
+
+<p>Decide first whether falling back is allowed at all. If the reason for self-hosting is that data must stay on your infrastructure, the fallback for those requests is a clear error or a queued retry, not a hosted model. Route by data class: sensitive requests stay local only, the rest may fall back.</p>
+
+<p>Count fallbacks as a metric and alert on the rate. A local model that has been failing quietly for a week looks exactly like a healthy system from the outside, apart from the bill.</p>
+
+<h2>Before you rely on it</h2>
+
+<ul>
+<li>Ollama listens on localhost only; the public path is tunnel, then auth, then <code>/v1</code>.</li>
+<li>Context length is set explicitly and tested with your longest real prompt.</li>
+<li>Parallelism and queue size come from a load test, not from defaults.</li>
+<li>Model names and versions are pinned, and a model update is tested against a fixed question set before it replaces the old one.</li>
+<li>GPU memory, queue rejections, latency and fallback rate are on a dashboard.</li>
+</ul>
+
+<p>If you want this set up next to an existing product, it sits between my <a href="/hire/ai-developer">Gen AI development</a> and DevOps work.</p>

@@ -1,0 +1,144 @@
+<!--meta
+{
+  "title": "How to Reduce a GCP Bill: A Practical Checklist",
+  "description": "A step-by-step checklist to cut Google Cloud costs: find the spend with BigQuery export, then fix compute, Cloud Run, GKE, Cloud SQL, storage and logs.",
+  "h1": "How to reduce a GCP bill: a practical checklist",
+  "summary": "Find where the money goes before changing anything, then work through compute, Cloud Run, GKE, Cloud SQL, storage, network and logging in order of effort. Mechanisms, not guesses.",
+  "category": "DevOps & cloud",
+  "date": "2026-12-01",
+  "services": ["devops-engineer"],
+  "faq": [
+    { "q": "How do I find out what is costing the most on Google Cloud?", "a": "Enable Cloud Billing export to BigQuery and group cost by service, SKU, project and label. The billing console reports show the same data at a coarser level, but the export lets you attribute spend to a team, environment or single resource." },
+    { "q": "Are committed use discounts worth it for a startup?", "a": "Only for the baseline you are confident will still be running at the end of the term. Right-size first, then commit to part of the steady usage and leave the variable part on demand, because a commitment is billed whether or not you use it." },
+    { "q": "Why is my Cloud Logging bill so high?", "a": "Logging charges for the volume ingested into log buckets. Verbose application logs, load balancer request logs and GKE system logs add up quickly. Use exclusion filters on the sink to drop logs you never read, and lower log levels in production." }
+  ]
+}
+-->
+<p>Short answer: do not start by resizing things. Start by finding out which SKUs the money goes to, because the largest line is rarely the one people expect. Then work down the list below in order. The first items are cheap to check and safe to change. Commitments come last, after usage has been right-sized, so you do not lock in waste.</p>
+
+<p>I give no prices or expected savings here. Both depend on region, usage and your contract, and anyone quoting a percentage without seeing your billing data is guessing.</p>
+
+<h2>1. Find the spend first</h2>
+
+<p>Enable <strong>Cloud Billing export to BigQuery</strong> (standard usage cost, plus detailed usage cost if you want resource-level rows). The export back-fills only a short period before the day you enable it, so turn it on today even if you analyse later. Then ask which SKUs cost the most over the last 30 days:</p>
+
+<pre><code>SELECT
+  service.description AS service,
+  sku.description AS sku,
+  ROUND(SUM(cost), 2) AS cost,
+  ROUND(SUM(cost) + SUM(IFNULL(
+    (SELECT SUM(c.amount) FROM UNNEST(credits) AS c), 0)), 2) AS net_cost
+FROM `my-project.billing.gcp_billing_export_v1_XXXXXX_XXXXXX_XXXXXX`
+WHERE usage_start_time &gt;= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY)
+GROUP BY service, sku
+ORDER BY net_cost DESC
+LIMIT 25;
+</code></pre>
+
+<p>Credits are stored as negative amounts, so adding them gives the cost after discounts. SKU-level rows separate things the service-level report merges: under Compute Engine you will see cores, RAM, persistent disk, NAT and egress as different lines.</p>
+
+<p>Next, make spend attributable. Put <strong>labels</strong> such as <code>env</code>, <code>team</code> and <code>service</code> on every resource, ideally as default labels in Terraform, and group by them in the export. Separate projects per environment give the same split without relying on labelling discipline. Finally, set budgets with alert thresholds per project. A budget does not cap spend, but it tells you when something changes.</p>
+
+<h2>2. Remove idle resources</h2>
+
+<p>These cost money for doing nothing and are safe to clean up once confirmed:</p>
+<ul>
+<li>Persistent disks not attached to any VM, and old snapshots with no retention policy.</li>
+<li>Reserved static IP addresses that are not attached to anything.</li>
+<li>Load balancer forwarding rules left behind by deleted services, including ones created by Kubernetes Services of type LoadBalancer.</li>
+<li>Development and staging environments that run all night and all weekend.</li>
+<li>Artifact Registry repositories that keep every image ever built. Add cleanup policies.</li>
+</ul>
+<p>The Recommender (Active Assist) lists idle VMs, disks and IP addresses, and you can script it:</p>
+
+<pre><code>gcloud recommender recommendations list \
+  --project=my-project --location=asia-south1-a \
+  --recommender=google.compute.instance.IdleResourceRecommender
+</code></pre>
+
+<h2>3. Right-size compute</h2>
+
+<p>Compare what you provisioned with what is used over at least a few weeks, so weekly peaks are included. Compute Engine publishes machine type recommendations based on observed CPU and memory. Check memory as well as CPU: many workloads are memory-bound, and a custom or high-memory shape can be cheaper than the next standard size. Newer machine families often give more performance per unit of cost than older ones, so an old N1 fleet is worth re-evaluating.</p>
+
+<h2>4. Cloud Run: min instances, concurrency and billing mode</h2>
+
+<ul>
+<li><strong>Minimum instances</strong> are billed while idle. Keep them on user-facing services where cold starts matter, and set them to zero for internal tools, staging and anything asynchronous.</li>
+<li><strong>Concurrency</strong> decides how many instances a given traffic level needs. A service left at a concurrency of 1 runs one instance per request in flight. If the code is safe for concurrent requests, raising it reduces instance count directly. The right value depends on memory and CPU per request, so load test.</li>
+<li><strong>Billing mode:</strong> request-based billing charges CPU only while requests are in flight. Instance-based billing charges for the whole instance lifetime with no per-request fee. Spiky services suit the first, constantly busy ones often suit the second.</li>
+<li><strong>CPU and memory limits</strong> are billed as allocated, not as used. An instance sized far above what it needs costs the full allocation.</li>
+</ul>
+<p>If you are still choosing a platform, the cost models are compared in <a href="/guides/cloud-run-vs-kubernetes">Cloud Run vs Kubernetes</a>.</p>
+
+<h2>5. GKE: requests, node pools, Autopilot and Spot</h2>
+
+<p>On GKE Standard you pay for nodes, and nodes are sized by what pods <strong>request</strong>, not what they use. Inflated requests are the most common source of waste.</p>
+<ul>
+<li>Compare requests with actual usage in the GKE cost optimisation views or with the Vertical Pod Autoscaler in recommendation mode, and lower requests that are far above usage.</li>
+<li>Make sure the cluster autoscaler can scale down. Pods without a controller, restrictive PodDisruptionBudgets and local storage can pin a node that is nearly empty.</li>
+<li>Put stateless, restart-tolerant workloads on <strong>Spot</strong> node pools. Spot VMs can be reclaimed at any time, so keep enough replicas across nodes and keep databases and singletons on regular nodes.</li>
+<li><strong>Autopilot</strong> bills for pod requests and not for nodes, which removes bin-packing waste but makes accurate requests even more important.</li>
+<li>Each cluster carries a management fee and its own system pods. Several small clusters cost more than one cluster with namespaces.</li>
+</ul>
+
+<h2>6. Cloud SQL: sizing and high availability</h2>
+
+<ul>
+<li><strong>High availability</strong> runs a standby in a second zone, so you pay for roughly twice the compute and storage. Production usually needs it. Development and staging usually do not.</li>
+<li>Size the instance on observed CPU and memory. A database with consistently low CPU and a healthy cache hit rate is a candidate for a smaller tier. Resizing restarts the instance, so plan a window.</li>
+<li>Storage with automatic increase grows but never shrinks. Reducing it means migrating to a new instance, so clean up large tables before it grows.</li>
+<li>Read replicas are full instances. Remove ones added for a past load test or report.</li>
+<li>Stop non-production instances outside working hours. Storage is still billed while compute is not.</li>
+</ul>
+
+<h2>7. Storage classes and lifecycle rules</h2>
+
+<p>Cloud Storage has Standard, Nearline, Coldline and Archive classes. Colder classes cost less to store and more to read, and they have minimum storage durations, so moving frequently read data to them increases the bill. Use lifecycle rules for data with a known access pattern, and Autoclass when you do not know the pattern.</p>
+
+<pre><code>{
+  "rule": [
+    {
+      "action": { "type": "SetStorageClass", "storageClass": "NEARLINE" },
+      "condition": { "age": 30, "matchesStorageClass": ["STANDARD"] }
+    },
+    {
+      "action": { "type": "Delete" },
+      "condition": { "age": 365 }
+    },
+    {
+      "action": { "type": "Delete" },
+      "condition": { "daysSinceNoncurrentTime": 30 }
+    }
+  ]
+}
+</code></pre>
+
+<pre><code>gcloud storage buckets update gs://my-bucket --lifecycle-file=lifecycle.json
+</code></pre>
+
+<p>The third rule matters on versioned buckets, where every overwrite keeps the old object until something deletes it.</p>
+
+<h2>8. Egress and Cloud NAT</h2>
+
+<ul>
+<li>Traffic between zones and between regions is charged. Keep services that talk a lot in the same region, and be deliberate about multi-zone replication of high-volume data.</li>
+<li>Cloud NAT charges for the gateway and for data processed through it. Enable <strong>Private Google Access</strong> on subnets so calls to Google APIs, such as image pulls from Artifact Registry and Cloud Storage reads, do not go through NAT.</li>
+<li>Serve public static assets and media through Cloud CDN, where cache hits are served from the edge and not from your origin.</li>
+</ul>
+
+<h2>9. Logging ingestion volume</h2>
+
+<p>Cloud Logging charges for volume ingested beyond a free allotment, and longer retention costs extra. Find the noisy sources in the Logs Storage page, then:</p>
+<ul>
+<li>Add exclusion filters to the <code>_Default</code> sink for logs you never read: health check requests, debug lines, chatty sidecars.</li>
+<li>Run production at info level or above, and sample high-volume request logs.</li>
+</ul>
+<p>Excluded logs are gone, so keep everything you would need during an incident. Alerting should rest on metrics, which are cheaper to keep: see <a href="/guides/prometheus-alerts-that-matter">alerts that matter</a>.</p>
+
+<h2>10. Committed use discounts, last</h2>
+
+<p>Commitments trade flexibility for a lower rate over a one-year or three-year term. Resource-based commitments cover specific vCPU and memory in a region. Spend-based commitments cover an hourly spend on services such as Cloud Run, GKE Autopilot and Cloud SQL. Commit only to the baseline that remains after the steps above, and only to what you expect to run for the full term. The commitment is billed whether you use it or not.</p>
+
+<h2>Keep it from growing back</h2>
+
+<p>Review the top SKUs monthly, keep budgets and labels in Terraform, and treat an unexplained jump in the export like any other regression. My client projects on GCP and AWS are all in Terraform, which makes labels and sizes easy to review in one place. If you want a second pair of eyes on your bill, see my <a href="/hire/devops-engineer">DevOps services</a>.</p>

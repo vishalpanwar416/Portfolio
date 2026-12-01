@@ -1,0 +1,142 @@
+<!--meta
+{
+  "title": "Designing a Subscription Billing Backend",
+  "description": "How to design subscription billing: a state machine, provider as source of truth for money, webhook-driven state, dunning, proration, comp plans and audit.",
+  "h1": "Designing a subscription billing backend",
+  "summary": "A provider-neutral design for subscriptions: what your database owns and what the payment provider owns, the states a subscription moves through, and how webhooks, grace periods, plan changes and admin grants fit together.",
+  "category": "Backend",
+  "date": "2026-12-01",
+  "services": ["backend-developer"],
+  "caseStudies": ["aarambh"],
+  "faq": [
+    { "q": "Should subscription status live in my database or in the payment provider?", "a": "Both, with different roles. The provider is the source of truth for charges, invoices and renewal dates. Your database holds a copy of the subscription state plus the entitlements derived from it, so that access checks never depend on a provider API call." },
+    { "q": "What happens when a subscription payment fails?", "a": "The subscription moves to past_due, the provider retries the charge on a schedule (dunning), and the user keeps access for a defined grace period while being asked to update their payment method. If retries are exhausted, the subscription expires and access ends." },
+    { "q": "How do I give a user a free subscription without charging them?", "a": "Store an admin grant as its own record with a plan, an expiry, the admin who granted it and a reason, and have the entitlement check accept either a paid subscription or an active grant. Do not fake a payment in the provider." }
+  ]
+}
+-->
+<p>Short answer: let the payment provider own the money and let your database own access. The provider decides when to charge, how much, and whether it succeeded. Your backend keeps a local copy of each subscription's state, updated by verified webhooks, and answers one question quickly and offline: <strong>what is this user entitled to right now?</strong> Everything else in the design follows from keeping those two responsibilities apart.</p>
+
+<h2>Who owns what</h2>
+
+<table>
+<thead><tr><th>Concern</th><th>Source of truth</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td>Charges, invoices, refunds, tax, payment methods</td><td>Payment provider</td><td>It talks to the banks and card networks, and it is what your accountant reconciles against</td></tr>
+<tr><td>Renewal dates, retry schedule, proration amounts</td><td>Payment provider</td><td>Recomputing them yourself produces numbers that disagree with the invoice</td></tr>
+<tr><td>Plans and what each plan unlocks</td><td>Your database</td><td>Product logic, changes with your features</td></tr>
+<tr><td>Current access for a user</td><td>Your database</td><td>Checked on every request, so it must not depend on a third-party API being up</td></tr>
+<tr><td>Admin grants, internal notes, audit trail</td><td>Your database</td><td>The provider knows nothing about them</td></tr>
+</tbody>
+</table>
+
+<p>Never store card numbers. Store the provider's customer and subscription IDs and use its hosted checkout or tokenised fields.</p>
+
+<h2>The subscription state machine</h2>
+
+<p>Provider status names differ, so map them to your own small set and keep the mapping in one function. Five states cover most products:</p>
+
+<table>
+<thead><tr><th>State</th><th>Meaning</th><th>Access</th><th>Leaves when</th></tr></thead>
+<tbody>
+<tr><td><code>trialing</code></td><td>Free period before the first charge</td><td>Yes</td><td>First payment succeeds (<code>active</code>), fails (<code>past_due</code>), or trial ends with no payment method (<code>expired</code>)</td></tr>
+<tr><td><code>active</code></td><td>Paid up to <code>current_period_end</code></td><td>Yes</td><td>Renewal fails (<code>past_due</code>), or user cancels (<code>canceled</code>)</td></tr>
+<tr><td><code>past_due</code></td><td>A renewal charge failed and is being retried</td><td>Until <code>grace_until</code></td><td>Retry succeeds (<code>active</code>), or retries are exhausted (<code>expired</code>)</td></tr>
+<tr><td><code>canceled</code></td><td>Will not renew, but the paid period has not ended</td><td>Until <code>current_period_end</code></td><td>Period ends (<code>expired</code>), or user resumes (<code>active</code>)</td></tr>
+<tr><td><code>expired</code></td><td>Over. Terminal</td><td>No</td><td>Never. A returning user gets a new subscription row</td></tr>
+</tbody>
+</table>
+
+<p>Write the allowed transitions down as data and reject anything else. A webhook that would move <code>expired</code> back to <code>active</code> is a bug or an out-of-order delivery, and you want it logged, not applied.</p>
+
+<pre><code>CREATE TABLE subscriptions (
+  id                       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id                  bigint      NOT NULL,
+  plan_id                  text        NOT NULL,
+  status                   text        NOT NULL CHECK (status IN
+                             ('trialing', 'active', 'past_due', 'canceled', 'expired')),
+  provider                 text        NOT NULL,
+  provider_subscription_id text        NOT NULL,
+  current_period_end       timestamptz NOT NULL,
+  grace_until              timestamptz,
+  pending_plan_id          text,
+  provider_updated_at      timestamptz NOT NULL,
+  created_at               timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (provider, provider_subscription_id)
+);
+
+-- At most one live subscription per user.
+CREATE UNIQUE INDEX subscriptions_one_live_per_user
+  ON subscriptions (user_id) WHERE status &lt;&gt; 'expired';</code></pre>
+
+<h2>Entitlements: one function decides access</h2>
+
+<p>Do not scatter <code>status = 'active'</code> checks through the codebase. Put the rule in one place, and make it depend on time as well as status, so access ends correctly even if a webhook is late:</p>
+
+<pre><code>SELECT EXISTS (
+  SELECT 1 FROM subscriptions
+  WHERE user_id = $1
+    AND (
+      (status IN ('trialing', 'active', 'canceled') AND current_period_end &gt; now())
+      OR (status = 'past_due' AND grace_until &gt; now())
+    )
+) AS has_access;</code></pre>
+
+<p>In practice, add a short buffer to <code>current_period_end</code> for <code>active</code> subscriptions, since a successful renewal webhook can arrive minutes after the period boundary. The API returns the plan and its feature flags from this function. The client never decides access on its own.</p>
+
+<h2>Webhooks drive state</h2>
+
+<p>The redirect back from checkout is not proof of payment: users close tabs, and renewals happen with no user present at all. State changes when the provider tells your server, so the webhook handler is the core of the system:</p>
+
+<ol>
+<li>Verify the signature against the raw request body. Reject anything that fails.</li>
+<li>Insert the provider's event ID into a table with a unique constraint. If it already exists, return 200 and stop: providers deliver at least once.</li>
+<li>Do not trust event order. Either compare the event's timestamp with <code>provider_updated_at</code> and ignore older ones, or treat the event as a hint and fetch the current subscription from the provider's API.</li>
+<li>Apply the transition, the new period end and the audit entry in one transaction.</li>
+<li>Respond quickly. Push slow follow-ups such as emails onto a job queue, for example <a href="/guides/background-jobs-postgres-queue">background jobs on PostgreSQL</a>.</li>
+</ol>
+
+<p>The handler itself is covered in detail in <a href="/guides/design-payment-webhook-handler">how to design a payment webhook handler</a>. Webhooks do get lost, so also run a daily reconciliation job that lists subscriptions changed at the provider and corrects any local row that disagrees. It also expires <code>canceled</code> and <code>past_due</code> rows whose dates have passed.</p>
+
+<h2>Grace periods and dunning</h2>
+
+<p>Many failed renewals are involuntary: an expired card, a bank decline, insufficient funds on the day. Cutting access at the first failure turns a recoverable payment into a lost customer. On the first failed charge, move to <code>past_due</code> and set <code>grace_until</code>. The provider retries on its schedule (dunning) while you notify the user by email and in the app, with a direct link to update the payment method.</p>
+
+<p>The grace length is a product decision. Tie it to the provider's retry window so access does not end while retries are still pending, and keep it short for anything with a real marginal cost per user. If a retry succeeds, return to <code>active</code> and clear <code>grace_until</code>. If retries are exhausted, expire.</p>
+
+<h2>Plan changes and proration</h2>
+
+<ul>
+<li><strong>Upgrade:</strong> apply immediately. The provider charges the prorated difference for the rest of the period, and you switch <code>plan_id</code> when the webhook confirms payment, not when the user clicks.</li>
+<li><strong>Downgrade:</strong> apply at the end of the period. Store it in <code>pending_plan_id</code>, keep the current entitlements until renewal, and avoid refunds entirely.</li>
+<li><strong>Billing interval change</strong> (monthly to yearly): treat as an upgrade that starts a new period.</li>
+</ul>
+
+<p>Use the provider's proration preview to show the amount before the user confirms, and never calculate it yourself. Rounding, tax and time zone differences guarantee your number will be a few paise or cents off the invoice, and that becomes a support ticket.</p>
+
+<h2>Cancellations</h2>
+
+<p>The default is cancel at period end: tell the provider not to renew, set <code>canceled</code>, and keep access until <code>current_period_end</code>. The user can resume with one click until then. Immediate cancellation, usually paired with a refund, should be an admin action that goes straight to <code>expired</code>. Record who cancelled (user, admin, or the system after failed payments) and the reason if one was given. That field is the churn report later.</p>
+
+<h2>Comp and free plans granted by admins</h2>
+
+<p>Support staff will need to give someone a free month, and founders will want free accounts for partners. Do not create fake payments or 100% coupons you will forget about. Model a grant as its own record:</p>
+
+<pre><code>CREATE TABLE entitlement_grants (
+  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id    bigint      NOT NULL,
+  plan_id    text        NOT NULL,
+  starts_at  timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz,            -- NULL means until revoked
+  granted_by bigint      NOT NULL,   -- admin user id
+  reason     text        NOT NULL,
+  revoked_at timestamptz
+);</code></pre>
+
+<p>The entitlement function then returns access if there is a qualifying subscription <strong>or</strong> an unrevoked grant inside its dates. Revenue reports stay clean because comps never touch the provider, and a grant ending cannot trigger a charge.</p>
+
+<h2>Audit log</h2>
+
+<p>Every state change writes an append-only row: subscription, old and new status, the actor (<code>webhook</code>, <code>user</code>, <code>admin:42</code>, <code>system</code>), the provider event ID if any, and a timestamp. Write it in the same transaction as the change. When a user says "I was charged but lost access", this table plus the provider's event log answers the question in minutes. Keep it out of reach of ordinary update and delete paths.</p>
+
+<p>This is the shape I used for Aarambh, a fitness app whose TypeScript backend handles payments, subscriptions and webhooks on PostgreSQL, with an admin panel for comp plans, cancellations and the audit log. If you are building billing into a product, see my <a href="/hire/backend-developer">backend development</a> work.</p>

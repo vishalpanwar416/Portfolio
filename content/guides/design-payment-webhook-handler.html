@@ -1,0 +1,149 @@
+<!--meta
+{
+  "title": "Payment Webhook Handler Design: No Double Processing",
+  "description": "A payment webhook handler that never double-processes: signature checks, fast acknowledgement, event-ID idempotency, out-of-order events, reconciliation.",
+  "h1": "Designing a payment webhook handler that never double-processes",
+  "summary": "Payment providers deliver webhooks at least once, in no guaranteed order, and sometimes not at all. A correct handler verifies, stores and acknowledges fast, processes asynchronously behind a unique event ID, and is backed by a reconciliation job.",
+  "category": "System design",
+  "date": "2026-12-01",
+  "services": ["backend-developer"],
+  "caseStudies": ["aarambh"],
+  "faq": [
+    { "q": "Why do I receive the same payment webhook twice?", "a": "Providers deliver at least once. If your endpoint is slow, times out or returns a non-2xx status, the provider retries, and it may also resend after its own internal failures. Your handler has to treat duplicates as normal by recording each event ID under a unique constraint." },
+    { "q": "Should I process a webhook before returning 200?", "a": "No. Verify the signature, store the event durably and return 2xx straight away. Do the business work in a background worker, so slow processing never causes a provider timeout and a retry storm." },
+    { "q": "What happens if a payment webhook never arrives?", "a": "It happens, through outages, misconfigured endpoints or deploys. Run a reconciliation job that asks the provider's API for the status of payments that have been pending too long, and for recent payments in general, and pushes them through the same processing code." }
+  ]
+}
+-->
+<p>Short answer: a webhook handler that never double-processes does four things. It <strong>verifies the signature</strong> against the raw request body, <strong>stores the event</strong> under a unique provider event ID, <strong>returns 2xx immediately</strong>, and <strong>processes asynchronously</strong> with state transitions that are safe to repeat and safe to receive out of order. A reconciliation job covers the events that never arrive.</p>
+
+<p>The assumptions to design against are the same for every provider: delivery is at least once, order is not guaranteed, and delivery can fail silently. Stripe documents both duplicate deliveries and unordered events; Razorpay documents duplicates as well. Treat any provider this way unless its documentation promises more, and even then be sceptical.</p>
+
+<h2>Step 1: verify the signature on the raw body</h2>
+
+<p>Anyone can POST to your webhook URL, so an unsigned request claiming "payment succeeded" must be rejected. Providers sign each request with a shared secret, typically an HMAC-SHA256. Razorpay sends a hex HMAC of the raw body in <code>X-Razorpay-Signature</code>. Stripe sends a <code>Stripe-Signature</code> header containing a timestamp and a signature computed over the timestamp and the body, which also lets you reject replays of old requests.</p>
+
+<p>The common bug is verifying after a JSON parser has consumed the body. Re-serialising parsed JSON does not reproduce the same bytes, so the signature fails. Capture the raw bytes for this route:</p>
+
+<pre><code>import crypto from 'node:crypto';
+import express from 'express';
+
+function verifySignature(rawBody: Buffer, signatureHex: string, secret: string): boolean {
+  const expected = crypto.createHmac('sha256', secret).update(rawBody).digest();
+  const received = Buffer.from(signatureHex, 'hex');
+  return received.length === expected.length &amp;&amp; crypto.timingSafeEqual(received, expected);
+}
+
+app.post('/webhooks/payments', express.raw({ type: 'application/json' }), async (req, res) =&gt; {
+  const signature = req.header('x-provider-signature') ?? '';
+  if (!verifySignature(req.body, signature, process.env.WEBHOOK_SECRET!)) {
+    return res.status(400).send('invalid signature');
+  }
+
+  const event = JSON.parse(req.body.toString('utf8'));
+
+  await pool.query(
+    `INSERT INTO webhook_events (provider, event_id, event_type, payload)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (provider, event_id) DO NOTHING`,
+    ['provider-name', event.id, event.type, event],
+  );
+
+  res.status(200).end();
+});
+</code></pre>
+
+<p>This is the generic HMAC shape. Where the provider ships an SDK verification function, use that instead, since it also handles timestamp tolerance and secret rotation. The comparison must be constant-time, and <code>timingSafeEqual</code> throws on buffers of different lengths, hence the length check first.</p>
+
+<h2>Step 2: store, acknowledge, then process</h2>
+
+<p>The route above does no business logic. It writes one row and answers. Providers expect a response within seconds and treat a timeout as a failure, so doing fulfilment, emails and third-party calls inline turns a slow day into a flood of retries on top of the load that caused the slowness.</p>
+
+<pre><code>CREATE TABLE webhook_events (
+  id           bigserial PRIMARY KEY,
+  provider     text NOT NULL,
+  event_id     text NOT NULL,
+  event_type   text NOT NULL,
+  payload      jsonb NOT NULL,
+  received_at  timestamptz NOT NULL DEFAULT now(),
+  processed_at timestamptz,
+  attempts     int NOT NULL DEFAULT 0,
+  last_error   text,
+  UNIQUE (provider, event_id)
+);
+
+CREATE INDEX webhook_events_pending_idx
+  ON webhook_events (received_at)
+  WHERE processed_at IS NULL;
+</code></pre>
+
+<p>Return 2xx only after the insert has committed. If the insert fails, return 5xx and let the provider retry: that is the retry mechanism working for you. A duplicate delivery hits the unique constraint, inserts nothing and still gets a 200, which is exactly right.</p>
+
+<p>The table doubles as a queue. A worker claims unprocessed rows with <code>FOR UPDATE SKIP LOCKED</code>, which I cover in <a href="/guides/background-jobs-postgres-queue">background jobs with a PostgreSQL queue</a>. It also gives you an audit log and the ability to replay an event after fixing a bug.</p>
+
+<h2>Step 3: make processing idempotent</h2>
+
+<p>The unique event ID stops the same event being stored twice. It does not stop two different events, or a webhook and a client-side callback, from both trying to fulfil the same payment. So the business effect needs its own guard, in the same transaction as the processing marker:</p>
+
+<pre><code>BEGIN;
+
+UPDATE payments
+   SET status = 'captured', captured_at = now()
+ WHERE provider_payment_id = $1
+   AND status IN ('created', 'authorized');
+
+-- only if the UPDATE changed a row:
+--   activate the subscription, write the ledger entry,
+--   insert outbox rows for the receipt email
+
+UPDATE webhook_events SET processed_at = now() WHERE id = $2;
+
+COMMIT;
+</code></pre>
+
+<p>The conditional update is the idempotency check. If it affects zero rows, the payment was already captured and the handler skips the side effects but still marks the event processed. Side effects that leave the database, such as emails or calls to another service, should be written as outbox rows inside the transaction and sent afterwards, so a crash cannot produce "charged but not activated" or two receipts.</p>
+
+<h2>Step 4: handle out-of-order events</h2>
+
+<p>A <code>payment.captured</code> event can arrive before <code>payment.authorized</code>, and a refund event can arrive before your own API call that created the payment has committed. Three techniques cover this:</p>
+
+<ul>
+<li><strong>Only move forward.</strong> Give statuses a rank and ignore events that would move a payment backwards. A late <code>authorized</code> after <code>captured</code> is a no-op.</li>
+<li><strong>Treat the event as a notification, not the truth.</strong> For anything important, fetch the current object from the provider's API when processing and act on that state. It costs one API call and removes ordering from the problem.</li>
+<li><strong>Retry "not found".</strong> If the event refers to a payment you do not know yet, fail the job and retry with backoff instead of discarding it. It is usually a race with your own write.</li>
+</ul>
+
+<table>
+<thead><tr><th>Failure</th><th>What protects you</th></tr></thead>
+<tbody>
+<tr><td>Forged request</td><td>Signature verification on the raw body</td></tr>
+<tr><td>Same event delivered twice</td><td>Unique constraint on provider and event ID</td></tr>
+<tr><td>Two events for the same payment</td><td>Conditional state transition</td></tr>
+<tr><td>Events out of order</td><td>Forward-only transitions, or fetching current state</td></tr>
+<tr><td>Crash mid-processing</td><td>One transaction for state and processed marker, outbox for side effects</td></tr>
+<tr><td>Event never delivered</td><td>Reconciliation job</td></tr>
+</tbody>
+</table>
+
+<h2>Step 5: retries and poison events</h2>
+
+<p>There are two retry loops. The provider retries delivery when you do not return 2xx, for a limited period (Stripe retries for up to three days in live mode, with exponential backoff). Your worker retries processing when its transaction fails. Cap the worker's attempts, back off between them, and after the cap leave the row unprocessed with <code>last_error</code> set and raise an alert. An event that fails ten times needs a person, not an eleventh attempt.</p>
+
+<p>Ignore event types you do not handle by marking them processed, and return 200 for them. Returning errors for unknown types makes the provider retry events you will never want, and some providers disable an endpoint that keeps failing.</p>
+
+<h2>Step 6: reconciliation</h2>
+
+<p>Webhooks are the fast path, not the only path. An endpoint misconfigured during a deploy, an expired certificate or a provider incident can lose events past the retry window. A scheduled job closes the gap:</p>
+
+<ol>
+<li>Find local payments stuck in a non-final state for longer than a threshold you pick from your normal payment times.</li>
+<li>Fetch each one from the provider's API.</li>
+<li>Run the result through the same transition code the webhook worker uses.</li>
+<li>Separately, list the provider's recent payments and flag any that have no local record.</li>
+</ol>
+
+<p>Because the transition code is idempotent, the reconciler and the webhook worker can race without harm. A reconciler that regularly finds differences is telling you the webhook path has a fault worth investigating.</p>
+
+<h2>Where this sits in the system</h2>
+
+<p>Aarambh, the fitness app whose backend I built, handles payments, subscriptions and webhooks in a strict-TypeScript Express 5 service on PostgreSQL, and this structure is what I would use again. Webhooks are one half of billing; the other half is the subscription model they update, covered in <a href="/guides/subscription-billing-backend-design">subscription billing backend design</a>. If you want a payment integration built or audited, see my <a href="/hire/backend-developer">backend development</a> page.</p>

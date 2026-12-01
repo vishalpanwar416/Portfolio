@@ -1,0 +1,110 @@
+<!--meta
+{
+  "title": "Cloud Run vs Kubernetes (GKE): Which One for a Startup",
+  "description": "Cloud Run or GKE for a startup: a decision by workload, how each one bills, cold starts, networking, and the signals that it is time to move.",
+  "h1": "Cloud Run vs Kubernetes (GKE): which one should a startup run on?",
+  "summary": "Most startups should begin on Cloud Run and move specific workloads to GKE only when they hit a limit they can name. Here is the decision by workload, the cost model of each, and the same choice on AWS.",
+  "category": "DevOps & cloud",
+  "date": "2026-12-01",
+  "services": ["devops-engineer"],
+  "faq": [
+    { "q": "Is Cloud Run cheaper than GKE?", "a": "At low or spiky traffic, usually yes, because Cloud Run can scale to zero and bills for the time instances are serving. At steady high traffic a well-packed GKE cluster with committed use discounts is often cheaper per unit of CPU. The crossover depends on your traffic shape, so measure it from your own billing data." },
+    { "q": "Can Cloud Run handle websockets and background jobs?", "a": "Yes. Cloud Run services support websockets and streaming within the request timeout, and Cloud Run jobs run tasks to completion. Clients must reconnect when the timeout is reached, and long-lived connections keep instances billed." },
+    { "q": "When should I move from Cloud Run to Kubernetes?", "a": "When you need something Cloud Run does not offer, such as stateful workloads, DaemonSets, operators or custom networking, or when a large steady workload makes reserved nodes clearly cheaper. Platform preference alone is not a reason." }
+  ]
+}
+-->
+<p>Short answer: if you are a small team running stateless HTTP services and a few background jobs, use <strong>Cloud Run</strong>. Move to <strong>GKE</strong> when you need something Cloud Run does not do (stateful workloads, operators, DaemonSets, fine control over networking and scheduling) or when your traffic is large and steady enough that paying for nodes is cheaper than paying per instance. Both run the same container image, so the choice is reversible if you keep the application portable.</p>
+
+<p>The real difference is not features. It is who operates the platform. On Cloud Run, Google does. On GKE, someone on your team does, even with Autopilot.</p>
+
+<h2>Side by side</h2>
+
+<table>
+<thead><tr><th></th><th>Cloud Run</th><th>GKE</th></tr></thead>
+<tbody>
+<tr><td>Unit you deploy</td><td>A container image as a service, job or worker pool</td><td>Pods, through Deployments, StatefulSets, Jobs and the rest of the Kubernetes API</td></tr>
+<tr><td>What you operate</td><td>Service configuration and IAM</td><td>Cluster upgrades, node pools, ingress, autoscalers, add-ons, RBAC</td></tr>
+<tr><td>Scale to zero</td><td>Built in for services</td><td>Not by default. Needs KEDA or Knative, and the cluster itself still costs money</td></tr>
+<tr><td>Billing unit</td><td>CPU and memory of running instances, plus requests</td><td>Nodes (Standard) or pod resource requests (Autopilot), plus a cluster fee</td></tr>
+<tr><td>Stateful workloads</td><td>No persistent disks. Use managed databases and buckets</td><td>StatefulSets with persistent volumes</td></tr>
+<tr><td>Networking</td><td>HTTPS endpoint out of the box, VPC egress when configured</td><td>Full control: internal services, network policies, service mesh, any protocol</td></tr>
+<tr><td>Rollouts</td><td>Revisions with percentage traffic splitting</td><td>Rolling updates built in, canary through Argo Rollouts, a mesh or the Gateway API</td></tr>
+</tbody>
+</table>
+
+<h2>Decide by workload</h2>
+
+<h3>Stateless HTTP APIs and web apps</h3>
+<p>This is what Cloud Run was built for. You get TLS, autoscaling on concurrent requests, revisions and rollback without writing a single manifest.</p>
+
+<h3>Background workers and scheduled jobs</h3>
+<p>Cloud Run jobs run a container to completion and can be triggered by Cloud Scheduler or from a workflow. For queue consumers, push delivery from Pub/Sub or Cloud Tasks to a Cloud Run service works well, because each message becomes a request and autoscaling follows the queue. Workers that pull from a broker with no inbound request (Kafka consumers, for example) are a weaker fit for a request-driven service. Cloud Run worker pools exist for that case, but if you have many such consumers with custom scaling rules, Kubernetes with KEDA is the more mature option.</p>
+
+<h3>Websockets and streaming</h3>
+<p>Cloud Run supports websockets, server-sent events and gRPC streaming. Two things to know: a connection is a request, so it ends at the request timeout (configurable up to 60 minutes) and clients must reconnect, and an open connection keeps its instance active and billed. With more than one instance you also need a shared backplane such as Redis pub/sub, which is true on Kubernetes too. For a very large number of mostly idle connections, nodes you pay for by the hour usually cost less.</p>
+
+<h3>GPUs</h3>
+<p>Cloud Run can attach a GPU to a service in supported regions, which suits bursty inference where scale to zero matters. The choice of GPU types and regions is narrower than on Compute Engine. For training, multi-GPU pods, or sharing GPUs between workloads, GKE node pools give you the range and the control.</p>
+
+<h3>Many services</h3>
+<p>Ten Cloud Run services are easy to manage with Terraform. With dozens of services that call each other, teams start wanting things Kubernetes gives for free: internal service discovery, network policies, one place for shared config, sidecars and a single deployment model through GitOps. That is the point where a cluster starts paying for its own overhead. Before you get there, check whether you need that many services at all: see <a href="/guides/modular-monolith-vs-microservices">modular monolith vs microservices</a>.</p>
+
+<h2>Scale to zero and cold starts</h2>
+
+<p>When a Cloud Run service has no traffic it scales to zero instances, and the next request waits for a new instance to start. How long that takes depends on your image and runtime. A small static Go binary starts quickly. A JVM or a Python app that loads a model at import time does not.</p>
+
+<p>Ways to reduce it, in order of cost:</p>
+<ul>
+<li>Make startup cheap: small image, lazy initialisation of anything not needed for the first request.</li>
+<li>Enable startup CPU boost, which gives extra CPU during instance start.</li>
+<li>Set a minimum instance count for user-facing services. You pay for the idle instance, so do it only where latency matters.</li>
+</ul>
+
+<p>On GKE, pods are already running, so there is no per-request cold start. The equivalent delay appears when the cluster has to add a node to schedule new pods, which is slower than starting a Cloud Run instance.</p>
+
+<h2>How the pricing models differ</h2>
+
+<p>I will not quote prices, because they change and vary by region. The models are what matter.</p>
+
+<ul>
+<li><strong>Cloud Run, request-based billing:</strong> you pay for CPU and memory while an instance is handling at least one request, plus a per-request charge. Idle minimum instances are billed at a lower rate. One instance serves many concurrent requests, so the bill follows traffic.</li>
+<li><strong>Cloud Run, instance-based billing:</strong> you pay for the full lifetime of each instance, with no per-request charge. This suits services that do work outside requests, or that are busy most of the time.</li>
+<li><strong>GKE Standard:</strong> you pay for the node VMs whether pods use them or not, plus a per-cluster management fee. Your cost depends on how well you pack pods onto nodes.</li>
+<li><strong>GKE Autopilot:</strong> you pay for the CPU, memory and storage your pods request, plus the cluster fee. Google manages the nodes.</li>
+</ul>
+
+<p>The consequence: Cloud Run is cheap when traffic is low or uneven, and a cluster has a fixed floor even when it is doing nothing. At steady load, reserved and well-packed nodes with committed use discounts usually win. More on reading that from your own data in <a href="/guides/reduce-gcp-cloud-bill">how to reduce a GCP bill</a>.</p>
+
+<h2>Networking</h2>
+
+<p>Cloud Run gives each service an HTTPS URL. To reach private resources such as a Cloud SQL private IP or Memorystore, configure Direct VPC egress or a Serverless VPC Access connector. To put several services behind one domain with Cloud Armor or a CDN, add an external Application Load Balancer with serverless network endpoint groups. Service-to-service calls are authenticated with IAM identity tokens.</p>
+
+<p>GKE puts every pod on the VPC with its own IP, and you control ingress, internal load balancers, network policies and non-HTTP protocols.</p>
+
+<h2>When to move from Cloud Run to GKE</h2>
+
+<ul>
+<li>You need to run something stateful or cluster-shaped yourself: Kafka, Temporal, a vector database, an operator-managed system.</li>
+<li>You need per-node agents (DaemonSets) or init and sidecar patterns that go beyond what Cloud Run's multi-container support covers.</li>
+<li>Your compute is large and steady, and the billing export shows reserved nodes would be clearly cheaper.</li>
+<li>You have enough services that a shared platform (GitOps, policies, a mesh) saves more time than it costs. If you get there, <a href="/guides/gitops-kubernetes-argocd-helm">GitOps with ArgoCD and Helm</a> is how I would run it.</li>
+<li>You need tight control of scheduling: specific machine types, GPU sharing, spot and on-demand mixes.</li>
+</ul>
+
+<h2>The same decision on AWS</h2>
+
+<p>ECS on Fargate is the closest match to Cloud Run's operating model: you define a task, AWS runs it, and there are no nodes to manage. The main differences are that an ECS service does not scale to zero on request traffic, and you bring your own load balancer. EKS is the GKE equivalent, with more of the cluster add-ons left to you. The reasoning carries over: Fargate until you need the Kubernetes API, then EKS.</p>
+
+<h2>Decision checklist</h2>
+
+<ul>
+<li>Stateless HTTP, fewer than about ten services, no platform engineer? Cloud Run.</li>
+<li>Traffic that is spiky or near zero at night? Cloud Run.</li>
+<li>Need to self-host stateful infrastructure or run operators? GKE.</li>
+<li>Many services with internal traffic, shared policies and a team to own the cluster? GKE.</li>
+<li>Large steady compute where nodes stay full? GKE, with committed use discounts.</li>
+<li>Not sure? Cloud Run, with the image kept portable: config from environment variables, listen on <code>PORT</code>, no dependency on local disk.</li>
+</ul>
+
+<p>I work on both sides of this line: production Kubernetes on GCP in my day job, and client projects on Cloud Run and ECS Fargate where a cluster would have been overhead. If you want help choosing or migrating, that is part of my <a href="/hire/devops-engineer">DevOps work</a>.</p>
