@@ -247,13 +247,19 @@ async function recordDirect(b, source) {
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
-/** `vpk_<id>_<secret>` → { id, source } when valid. */
+/**
+ * `vpk_<id>_<secret>` → { id, source } when valid, null when the key is
+ * unknown or revoked. A failed lookup (Firestore hiccup) is tried once more and
+ * then throws, so the caller answers 503 and the sender retries, instead of a
+ * 401 that the senders treat as final.
+ */
 async function senderFromKey(bearer) {
   const m = /^vpk_([a-z0-9]{8})_([A-Za-z0-9_-]{24,})$/.exec(bearer || '');
   if (!m) return null;
-  const k = await getSecret(`alertkey-${m[1]}`).catch(() => null);
+  const id = `alertkey-${m[1]}`;
+  const k = await getSecret(id).catch(() => new Promise((r) => setTimeout(r, 400)).then(() => getSecret(id)));
   if (!k || k.revoked || k.hash !== sha(m[2])) return null;
-  putSecret(`alertkey-${m[1]}`, { ...k, lastUsedAt: Date.now() }).catch(() => {});
+  putSecret(id, { ...k, lastUsedAt: Date.now() }).catch(() => {});
   return { id: m[1], source: k.source };
 }
 
@@ -292,7 +298,11 @@ module.exports = async (req, res) => {
   // A sender key can only send.
   if (bearer.startsWith('vpk_')) {
     if (req.method !== 'POST') return res.status(405).json({ error: 'sender keys can only POST alerts' });
-    const sender = await senderFromKey(bearer);
+    let sender;
+    try { sender = await senderFromKey(bearer); } catch (e) {
+      console.error('[notify] sender key lookup failed:', e.message);
+      return res.status(503).json({ error: 'could not check the sender key right now, retry' });
+    }
     if (!sender) return res.status(401).json({ error: 'unknown or revoked sender key' });
     const b = req.body || {};
     // A key may narrow its source (media-man → media-man:sanero) but never change it.
