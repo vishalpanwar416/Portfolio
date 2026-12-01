@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="description" content="Device test of Aarambh build 2.5.4+56: 2027 Lock-in prices and the Lifetime plan.">
+<title>Aarambh Build 56 Test</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+/* Layout: a compact test log, verdict strip then checks then phone screenshots in a wrapping row */
+:root{
+  --bg:#f7f6fb; --surface:#ffffff; --fg:#1b1530; --muted:#625b78; --line:#e3dfee;
+  --brand:#3a0c8a; --brand-soft:#ece6fa; --ok:#1d7a46; --ok-soft:#e2f4ea; --warn:#9a5a00; --warn-soft:#fdf0db;
+  --display:"Space Grotesk",system-ui,sans-serif; --body:"Inter",system-ui,sans-serif; --mono:"JetBrains Mono",ui-monospace,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#120e1f; --surface:#1c1730; --fg:#eeeaf8; --muted:#a69fbd; --line:#2f2846;
+  --brand:#b9a2f5; --brand-soft:#2a2050; --ok:#6fd49b; --ok-soft:#173326; --warn:#f2b45a; --warn-soft:#3a2a12; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#120e1f; --surface:#1c1730; --fg:#eeeaf8; --muted:#a69fbd; --line:#2f2846;
+  --brand:#b9a2f5; --brand-soft:#2a2050; --ok:#6fd49b; --ok-soft:#173326; --warn:#f2b45a; --warn-soft:#3a2a12; color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:15px/1.6 var(--body)}
+.wrap{max-width:1080px;margin:0 auto;padding-block:40px 64px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:40px}
+header{display:grid;gap:10px}
+.eyebrow{font:500 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--brand)}
+h1{font:700 clamp(28px,5vw,40px)/1.1 var(--display);margin:0;text-wrap:balance}
+h2{font:700 20px var(--display);margin:0 0 14px}
+.lede{color:var(--muted);max-width:65ch;margin:0}
+.meta{display:flex;flex-wrap:wrap;gap:8px}
+.chip{font:500 12px var(--mono);padding:4px 10px;border-radius:999px;background:var(--brand-soft);color:var(--brand)}
+table{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.tbl{overflow-x:auto}
+th,td{text-align:left;padding:12px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:600 12px var(--body);letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+tr:last-child td{border-bottom:0}
+td:first-child{font-weight:600;white-space:nowrap}
+.pill{display:inline-block;font:600 12px var(--body);padding:2px 10px;border-radius:999px;white-space:nowrap}
+.pass{background:var(--ok-soft);color:var(--ok)} .note{background:var(--warn-soft);color:var(--warn)}
+.shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:20px}
+figure{margin:0;display:grid;gap:8px;min-width:0}
+figure a{display:block;border-radius:18px;overflow:hidden;border:1px solid var(--line);background:var(--surface)}
+figure a:focus-visible{outline:3px solid var(--brand);outline-offset:3px}
+figure img{display:block;width:100%;height:auto;aspect-ratio:9/20;object-fit:cover}
+figcaption{font-size:13px;color:var(--muted)} figcaption b{color:var(--fg);font-weight:600;display:block}
+.review{display:grid;grid-template-columns:minmax(0,180px) minmax(0,1fr);gap:20px;align-items:start;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:20px}
+.review img{border-radius:12px;border:1px solid var(--line)}
+.review p{margin:0 0 8px} .review code{font:500 13px var(--mono);color:var(--brand)}
+ul.open{margin:0;padding-left:20px;display:grid;gap:6px}
+@media (max-width:560px){.review{grid-template-columns:1fr}.review img{max-width:200px}}
+*,*::before,*::after{box-sizing:border-box}body{margin:0}img{max-width:100%}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">Device test · 1 Dec 2026</div>
+    <h1>Lifetime plan and 2027 Lock-in paywall</h1>
+    <p class="lede">Build 2.5.4+56 (debug) on an Android phone, pointed at the staging backend, signed in as the test account. Lifetime was bought up to the Razorpay sheet and then cancelled, so no money moved.</p>
+    <div class="meta"><span class="chip">api-staging.aarambh.app</span><span class="chip">app main 8c6a022</span><span class="chip">backend prod c20f7db</span></div>
+  </header>
+
+  <section>
+    <h2>Checks</h2>
+    <div class="tbl"><table>
+      <thead><tr><th>Check</th><th>Seen on device</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td>Lock-in banner</td><td>"Aarambh Pro 2027 Lock-in prices" with a "Limited period only" tag above the plans</td><td><span class="pill pass">Pass</span></td></tr>
+        <tr><td>1 Month</td><td><s>₹999</s> ₹249 · 75% OFF</td><td><span class="pill pass">Pass</span></td></tr>
+        <tr><td>3 Months</td><td><s>₹2,395</s> ₹499 · 79% OFF · ₹166.33/month</td><td><span class="pill pass">Pass</span></td></tr>
+        <tr><td>12 Months</td><td><s>₹7,193</s> ₹1,199 · 83% OFF · BEST VALUE badge</td><td><span class="pill pass">Pass</span></td></tr>
+        <tr><td>Popular badge</td><td>Device showed "MOST POPULAR". Aman's sheet says "Popular plan". Backend fix (PR #98) re-seeds the stored text as "POPULAR PLAN"; no app build needed.</td><td><span class="pill note">Fix in review</span></td></tr>
+        <tr><td>Lifetime card</td><td>₹2,999 · "One-time payment · Pro forever" · button "Get Lifetime"</td><td><span class="pill pass">Pass</span></td></tr>
+        <tr><td>Lifetime checkout</td><td>Staging created the Razorpay order; sheet opened at Pay ₹2,999</td><td><span class="pill pass">Pass</span></td></tr>
+        <tr><td>Cancel</td><td>Sheet closed, app shows "Payment cancelled. You were not charged."</td><td><span class="pill pass">Pass</span></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section>
+    <h2>Screenshots</h2>
+    <div class="shots">
+      <figure><a href="/docs/aarambh-build-56/shots/1-banner.jpg" target="_blank" rel="noopener"><img src="/docs/aarambh-build-56/shots/1-banner.jpg" alt="Subscription screen with the Lock-in prices banner" loading="lazy"></a><figcaption><b>Lock-in banner</b>Subscription screen, current plan card above</figcaption></figure>
+      <figure><a href="/docs/aarambh-build-56/shots/2-plans.jpg" target="_blank" rel="noopener"><img src="/docs/aarambh-build-56/shots/2-plans.jpg" alt="Plan cards with struck-through old prices" loading="lazy"></a><figcaption><b>Plans</b>Old prices struck through, % off chips</figcaption></figure>
+      <figure><a href="/docs/aarambh-build-56/shots/3-lifetime.jpg" target="_blank" rel="noopener"><img src="/docs/aarambh-build-56/shots/3-lifetime.jpg" alt="Lifetime card selected with Get Lifetime button" loading="lazy"></a><figcaption><b>Lifetime selected</b>One-time ₹2,999, Get Lifetime</figcaption></figure>
+      <figure><a href="/docs/aarambh-build-56/shots/4-razorpay.jpg" target="_blank" rel="noopener"><img src="/docs/aarambh-build-56/shots/4-razorpay.jpg" alt="Razorpay sheet asking to pay 2,999 rupees" loading="lazy"></a><figcaption><b>Razorpay</b>Pay ₹2,999 sheet from the staging order</figcaption></figure>
+      <figure><a href="/docs/aarambh-build-56/shots/5-cancelled.jpg" target="_blank" rel="noopener"><img src="/docs/aarambh-build-56/shots/5-cancelled.jpg" alt="Payment cancelled message" loading="lazy"></a><figcaption><b>Cancelled</b>Not charged</figcaption></figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>App Store review screenshot</h2>
+    <div class="review">
+      <a href="/docs/aarambh-build-56/shots/lifetime-review-1242x2688.png" target="_blank" rel="noopener"><img src="/docs/aarambh-build-56/shots/lifetime-review-1242x2688.png" alt="Lifetime card resized to 1242 by 2688 for App Store review" loading="lazy"></a>
+      <div>
+        <p>Uploaded to the in-app purchase <code>aarambh_pro_lifetime</code> (Non-Consumable, India only, ₹2,999) in App Store Connect. Apple accepted it at 1242 × 2688.</p>
+        <p>Status: Prepare for Submission. It goes to review together with build 56.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Still open</h2>
+    <ul class="open">
+      <li>iOS build 56: TestFlight CI fails at signing (cloud signing permission on the App Store Connect API key). Fix the key's role or upload from Xcode.</li>
+      <li>Razorpay webhook: tick the <code>order.paid</code> event so a Lifetime payment is granted even if the app closes mid-payment.</li>
+      <li>iOS subscription prices are still the old ones in App Store Connect.</li>
+      <li>Merge PR #98 (Lifetime refund/switch fix and the POPULAR PLAN ribbon) to staging, then promote to production.</li>
+    </ul>
+  </section>
+</div>
+
+</body>
+</html>

@@ -49,7 +49,8 @@
     { "source": "/hire", "destination": "/hire/index.html" },
     { "source": "/hire/:slug", "destination": "/hire/:slug/index.html" },
     { "source": "/work", "destination": "/work/index.html" },
-    { "source": "/work/:slug", "destination": "/work/:slug/index.html" }
+    { "source": "/work/:slug", "destination": "/work/:slug/index.html" },
+    { "source": "/docs/:slug", "destination": "/docs/:slug/index.html" }
   ],
   "headers": [
     {
