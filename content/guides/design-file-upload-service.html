@@ -1,0 +1,115 @@
+<!--meta
+{
+  "title": "File Upload Service Design: Presigned URLs to CDN",
+  "description": "How to design file uploads with S3 or GCS presigned URLs: direct uploads, multipart and resumable, virus scanning, access control and CDN delivery.",
+  "h1": "Designing a file upload service with presigned URLs",
+  "summary": "Let clients upload straight to a private bucket with a short-lived presigned URL, scan and process the file from a storage event, and serve it through a CDN only once it is clean. The API never touches the bytes.",
+  "category": "System design",
+  "date": "2026-12-02",
+  "services": ["backend-developer", "devops-engineer"],
+  "faq": [
+    { "q": "Should file uploads go through my API server?", "a": "Usually not. Streaming files through the API ties up connections and memory and makes request timeouts your upload limit. Have the API authorise the upload and return a presigned URL, and let the client send the bytes straight to S3 or Cloud Storage." },
+    { "q": "How do I limit file size with a presigned URL?", "a": "On S3, sign the exact Content-Length into a presigned PUT, or use a presigned POST with a content-length-range condition. On Cloud Storage, sign the x-goog-content-length-range header. Then check the real size again when the upload-complete event arrives." },
+    { "q": "Do I need to virus-scan user uploads?", "a": "If files uploaded by one user can be downloaded by another, yes. Scan in the processing pipeline before the file is marked ready, with ClamAV in a worker or a managed option such as GuardDuty Malware Protection for S3." }
+  ]
+}
+-->
+<p>Short answer: the API never handles file bytes. It checks that the user may upload, records a pending upload, picks the object key itself and returns a <strong>presigned URL</strong> that lets the client PUT one specific object into a <strong>private incoming bucket</strong> for a few minutes. Large files use <strong>S3 multipart</strong> or <strong>GCS resumable</strong> uploads instead. A storage event starts a worker that verifies, <strong>scans</strong> and processes the file, then promotes it to a clean location. Downloads go through a <strong>CDN</strong> with signed URLs, or public caching for files that really are public.</p>
+
+<p>This keeps your API servers small and fast, makes upload size independent of request timeouts, and gives you one place where every file is checked before anyone else can download it.</p>
+
+<h2>The flow, step by step</h2>
+
+<ol>
+<li>The client asks the API to upload: file name, declared type, declared size.</li>
+<li>The API checks permissions and limits (allowed types, maximum size, the user's quota), inserts an <code>uploads</code> row with status <code>pending</code>, generates the object key, and returns a presigned URL.</li>
+<li>The client uploads directly to the bucket. Your servers see none of the traffic.</li>
+<li>The bucket emits an object-created event (S3 to SQS or EventBridge; Cloud Storage to Pub/Sub). A worker picks it up.</li>
+<li>The worker checks the real size and content, scans, processes (thumbnails, metadata stripping, transcoding), writes the results to the clean bucket and marks the upload <code>ready</code>, or <code>rejected</code> with a reason.</li>
+<li>The client, polling or notified, gets a download URL only once the file is ready.</li>
+</ol>
+
+<pre><code>CREATE TABLE uploads (
+  id            uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id      bigint      NOT NULL,
+  object_key    text        NOT NULL UNIQUE,
+  declared_type text        NOT NULL,
+  declared_size bigint      NOT NULL CHECK (declared_size &gt; 0),
+  status        text        NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'uploaded', 'ready', 'rejected')),
+  sha256        text,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX uploads_pending_idx ON uploads (created_at) WHERE status = 'pending';</code></pre>
+
+<p>The server generates the key, for example <code>incoming/{owner_id}/{upload_id}</code>. Never use the client's file name as the key: it invites path tricks and overwrites, and it leaks names into URLs. Keep the original name in the table for display and for the <code>Content-Disposition</code> header on download.</p>
+
+<h2>Presigning an upload</h2>
+
+<p>With the AWS SDK for Go v2, a presigned PUT that binds the key, content type and exact size looks like this:</p>
+
+<pre><code>type Uploader struct {
+    presign *s3.PresignClient // s3.NewPresignClient(s3.NewFromConfig(cfg))
+    bucket  string
+}
+
+// PresignPut returns a URL the client can PUT the file to for the next 10 minutes.
+func (u *Uploader) PresignPut(ctx context.Context, key, contentType string, size int64) (string, error) {
+    req, err := u.presign.PresignPutObject(ctx, &amp;s3.PutObjectInput{
+        Bucket:        aws.String(u.bucket),
+        Key:           aws.String(key),
+        ContentType:   aws.String(contentType),
+        ContentLength: aws.Int64(size),
+    }, s3.WithPresignExpires(10*time.Minute))
+    if err != nil {
+        return "", err
+    }
+    return req.URL, nil
+}</code></pre>
+
+<p>Content type and length become signed headers, so the upload fails unless the client sends exactly what the API approved. If you want to allow a range rather than an exact size, use a presigned POST with a <code>content-length-range</code> condition; on Cloud Storage, sign the <code>x-goog-content-length-range</code> header with a V4 signed URL. Keep expiry short (minutes, not the seven-day maximum), and remember that a URL signed with temporary role credentials stops working when those credentials expire. Browsers also need a CORS rule on the bucket allowing <code>PUT</code> from your origin.</p>
+
+<h2>Large files: multipart and resumable uploads</h2>
+
+<table>
+<thead><tr><th></th><th>Single presigned PUT</th><th>S3 multipart</th><th>GCS resumable</th></tr></thead>
+<tbody>
+<tr><td>Size limit</td><td>5 GB on S3</td><td>Up to 10,000 parts of 5 MiB to 5 GiB each (the last part may be smaller)</td><td>Up to Cloud Storage's 5 TiB object limit</td></tr>
+<tr><td>Survives a dropped connection</td><td>No, start again</td><td>Yes, retry only the failed part</td><td>Yes, ask for the committed offset and continue</td></tr>
+<tr><td>Parallel upload</td><td>No</td><td>Yes, parts in parallel</td><td>Sequential chunks</td></tr>
+<tr><td>Server work</td><td>One presign</td><td>Create the upload, presign each part, complete it</td><td>Create the session; the client does the rest</td></tr>
+</tbody>
+</table>
+
+<p>For S3 multipart, the API calls <code>CreateMultipartUpload</code>, presigns an <code>UploadPart</code> URL per part, and calls <code>CompleteMultipartUpload</code> with the part numbers and ETags the client reports. Add a lifecycle rule with <code>AbortIncompleteMultipartUpload</code>, or abandoned parts sit in the bucket and are billed forever while being invisible in normal listings.</p>
+
+<p>For Cloud Storage, the API starts a resumable session and gives the client the session URI. The client sends chunks in multiples of 256 KiB; after a failure it asks for the committed offset and resumes from there. Session URIs are valid for about a week and act as bearer tokens, so treat them like presigned URLs. On phones and flaky networks, resumable uploads are the difference between "uploads sometimes fail" and "uploads finish eventually".</p>
+
+<h2>Scanning and processing</h2>
+
+<p>The object-created event is where you stop trusting the client. Storage events are delivered at least once, so the worker must be idempotent: move the row from <code>pending</code> to <code>uploaded</code> with a conditional update (<code>... WHERE object_key = $1 AND status = 'pending'</code>) and skip the work if no row changed.</p>
+
+<ul>
+<li><strong>Verify:</strong> compare the real size with the declared size, and detect the type from the file's magic bytes, not from the extension or the declared Content-Type.</li>
+<li><strong>Scan:</strong> run ClamAV in the worker, or use a managed scanner such as GuardDuty Malware Protection for S3. Anything flagged is marked <code>rejected</code> and never leaves the incoming bucket.</li>
+<li><strong>Process:</strong> generate thumbnails, strip EXIF data (it often contains GPS coordinates), transcode video, extract text for search. Heavy steps get their own queue so a video backlog doesn't delay profile pictures.</li>
+<li><strong>Promote:</strong> copy clean outputs to the serving bucket or prefix, then mark the upload <code>ready</code>.</li>
+</ul>
+
+<p>If you already run jobs out of PostgreSQL, the event handler can just enqueue a job; see <a href="/guides/background-jobs-postgres-queue">background jobs on PostgreSQL</a>.</p>
+
+<h2>Access control and delivery</h2>
+
+<ul>
+<li><strong>Every bucket private.</strong> Turn on S3 Block Public Access or Cloud Storage public access prevention. Clients only ever hold short-lived signed URLs.</li>
+<li><strong>Private files:</strong> the client asks the API, which checks permissions and redirects to a signed GET URL valid for a few minutes. Behind a CDN, use CloudFront signed URLs or cookies with Origin Access Control, or Cloud CDN signed URLs, so the bucket only accepts requests from the CDN.</li>
+<li><strong>Public files</strong> (avatars, product images): serve through the CDN with long cache lifetimes and content-hashed keys, so a new version gets a new URL instead of needing a purge.</li>
+<li><strong>User content on its own domain.</strong> Serve uploads from a separate domain, with <code>Content-Disposition: attachment</code> for anything that isn't an image or video and <code>X-Content-Type-Options: nosniff</code>, so an uploaded HTML or SVG file can't run script on your main site.</li>
+</ul>
+
+<h2>Cleaning up</h2>
+
+<p>Uploads that are requested and never finished leave <code>pending</code> rows and stray objects. Expire pending rows after a day with a scheduled job, add a lifecycle rule that deletes everything under <code>incoming/</code> after a few days, and delete the stored objects when the owning record is deleted. Bucket lifecycle rules and CDN settings belong in Terraform next to the rest of the infrastructure, so they are reviewed like code.</p>
+
+<p>I build backends and their infrastructure on AWS and GCP with Terraform. If you need an upload pipeline built or reviewed, see <a href="/hire/devops-engineer">DevOps &amp; cloud work</a>.</p>

@@ -1,0 +1,334 @@
+<!--meta
+{
+  "title": "Deploy an API to ECS Fargate with Terraform",
+  "description": "A working Terraform setup for a containerised API on ECS Fargate: VPC, ALB, task definition, secrets, logs and autoscaling, on AWS provider v6.",
+  "h1": "Deploying a containerised API to ECS Fargate with Terraform",
+  "summary": "Every resource a production API needs on ECS Fargate, in one Terraform configuration that passes terraform validate on AWS provider v6: network, load balancer, IAM, secrets, logs, the service and autoscaling.",
+  "category": "DevOps & cloud",
+  "date": "2026-12-02",
+  "services": ["devops-engineer", "go-developer"],
+  "caseStudies": ["splink-pro"],
+  "faq": [
+    { "q": "What is the difference between the ECS task role and the execution role?", "a": "The execution role is used by the ECS agent to pull the image, write logs and fetch secrets before your container starts. The task role is what your code uses when it calls AWS APIs such as S3 or SQS. Keep them separate so the application never holds permission to read every secret." },
+    { "q": "Do ECS Fargate tasks need a NAT gateway?", "a": "Tasks in private subnets need a route to ECR, CloudWatch Logs and Secrets Manager. A NAT gateway is the simplest route; VPC interface endpoints for those services are the alternative when NAT data charges grow or outbound internet access is not allowed." },
+    { "q": "How do I deploy a new image version to ECS with Terraform?", "a": "Change the image tag variable and apply: Terraform registers a new task definition revision and the service rolls to it. With the deployment circuit breaker enabled, a revision whose tasks fail to start is rolled back automatically." }
+  ]
+}
+-->
+<p>Short answer: a production API on ECS Fargate needs a VPC with private subnets, an Application Load Balancer in the public subnets, two IAM roles (execution and task), a log group, a task definition that pulls secrets from Secrets Manager or SSM Parameter Store, an ECS service with a deployment circuit breaker, and an Application Auto Scaling policy. The configuration below has all of it. I ran <code>terraform fmt</code> and <code>terraform validate</code> on it against AWS provider 6.x and the community VPC module 6.x.</p>
+
+<p>The example is an API listening on port 8080 with a <code>/healthz</code> endpoint. It could be Go, Node.js or anything else in a container that reads its config from environment variables. If you have not yet decided between ECS and Kubernetes, read <a href="/guides/ecs-fargate-vs-eks">ECS on Fargate vs EKS</a> first.</p>
+
+<h2>State and provider</h2>
+
+<p>Since Terraform 1.10 the S3 backend can lock state with a lock file in the bucket itself, so you no longer need a DynamoDB table. Create the bucket once, outside this configuration, with versioning and encryption on.</p>
+
+<pre><code>terraform {
+  required_version = "&gt;= 1.10"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~&gt; 6.0"
+    }
+  }
+
+  backend "s3" {
+    bucket       = "acme-tfstate"
+    key          = "api/prod/terraform.tfstate"
+    region       = "ap-south-1"
+    use_lockfile = true
+  }
+}
+
+provider "aws" {
+  region = var.region
+}
+</code></pre>
+
+<p>The snippets use four variables: <code>region</code>, <code>name</code> (default <code>"api"</code>), <code>image</code> (a full ECR URI with an immutable tag) and <code>certificate_arn</code> (an ACM certificate for your domain).</p>
+
+<h2>Network: VPC and security groups</h2>
+
+<p>The community VPC module saves about a hundred lines of route tables. Tasks run in private subnets; only the load balancer is public. One NAT gateway is a deliberate cost choice for a small service: it is a single-AZ dependency, so use one per AZ when an AZ outage must not take you down.</p>
+
+<pre><code>module "vpc" {
+  source  = "terraform-aws-modules/vpc/aws"
+  version = "~&gt; 6.0"
+
+  name               = var.name
+  cidr               = "10.0.0.0/16"
+  azs                = ["${var.region}a", "${var.region}b"]
+  public_subnets     = ["10.0.0.0/24", "10.0.1.0/24"]
+  private_subnets    = ["10.0.10.0/24", "10.0.11.0/24"]
+  enable_nat_gateway = true
+  single_nat_gateway = true
+}
+
+resource "aws_security_group" "alb" {
+  name   = "${var.name}-alb"
+  vpc_id = module.vpc.vpc_id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "alb_https" {
+  security_group_id = aws_security_group.alb.id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+}
+
+resource "aws_vpc_security_group_egress_rule" "alb_all" {
+  security_group_id = aws_security_group.alb.id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "-1"
+}
+
+resource "aws_security_group" "task" {
+  name   = "${var.name}-task"
+  vpc_id = module.vpc.vpc_id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "task_from_alb" {
+  security_group_id            = aws_security_group.task.id
+  referenced_security_group_id = aws_security_group.alb.id
+  ip_protocol                  = "tcp"
+  from_port                    = 8080
+  to_port                      = 8080
+}
+
+resource "aws_vpc_security_group_egress_rule" "task_all" {
+  security_group_id = aws_security_group.task.id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "-1"
+}
+</code></pre>
+
+<p>Use the standalone <code>aws_vpc_security_group_*_rule</code> resources rather than inline rules: each rule gets its own ID and changing one does not rewrite the others. Note that a security group created by Terraform has no egress at all until you add a rule.</p>
+
+<h2>Load balancer</h2>
+
+<p>Fargate tasks register by IP, so the target group needs <code>target_type = "ip"</code>. A 30-second deregistration delay is plenty for an API and makes deploys faster than the 300-second default.</p>
+
+<pre><code>resource "aws_lb" "api" {
+  name               = var.name
+  load_balancer_type = "application"
+  subnets            = module.vpc.public_subnets
+  security_groups    = [aws_security_group.alb.id]
+}
+
+resource "aws_lb_target_group" "api" {
+  name                 = var.name
+  port                 = 8080
+  protocol             = "HTTP"
+  target_type          = "ip"
+  vpc_id               = module.vpc.vpc_id
+  deregistration_delay = 30
+
+  health_check {
+    path    = "/healthz"
+    matcher = "200"
+  }
+}
+
+resource "aws_lb_listener" "https" {
+  load_balancer_arn = aws_lb.api.arn
+  port              = 443
+  protocol          = "HTTPS"
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+  certificate_arn   = var.certificate_arn
+
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.api.arn
+  }
+}
+</code></pre>
+
+<h2>Secrets and the two IAM roles</h2>
+
+<p>The secrets themselves are created outside Terraform (or in a separate stack), so their values never land in this state file. Here we only look up their ARNs. For the SSM parameter, <code>with_decryption = false</code> keeps the plaintext out of state.</p>
+
+<pre><code>data "aws_secretsmanager_secret" "db" {
+  name = "${var.name}/prod/database-url"
+}
+
+data "aws_ssm_parameter" "stripe" {
+  name            = "/${var.name}/prod/stripe-key"
+  with_decryption = false
+}
+
+data "aws_iam_policy_document" "ecs_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["ecs-tasks.amazonaws.com"]
+    }
+  }
+}
+
+# Used by the ECS agent: pull the image, write logs, read secrets.
+resource "aws_iam_role" "execution" {
+  name               = "${var.name}-execution"
+  assume_role_policy = data.aws_iam_policy_document.ecs_assume.json
+}
+
+resource "aws_iam_role_policy_attachment" "execution" {
+  role       = aws_iam_role.execution.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
+resource "aws_iam_role_policy" "execution_secrets" {
+  role = aws_iam_role.execution.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = [data.aws_secretsmanager_secret.db.arn]
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["ssm:GetParameters"]
+        Resource = [data.aws_ssm_parameter.stripe.arn]
+      }
+    ]
+  })
+}
+
+# Used by your code when it calls AWS. Starts with no permissions.
+resource "aws_iam_role" "task" {
+  name               = "${var.name}-task"
+  assume_role_policy = data.aws_iam_policy_document.ecs_assume.json
+}
+</code></pre>
+
+<p>If a secret is encrypted with a customer-managed KMS key rather than the AWS-managed one, add <code>kms:Decrypt</code> on that key to the execution role, or the task will fail to start with a secrets error.</p>
+
+<h2>Cluster, logs and task definition</h2>
+
+<pre><code>resource "aws_cloudwatch_log_group" "api" {
+  name              = "/ecs/${var.name}"
+  retention_in_days = 30
+}
+
+resource "aws_ecs_cluster" "main" {
+  name = var.name
+
+  setting {
+    name  = "containerInsights"
+    value = "enabled"
+  }
+}
+
+resource "aws_ecs_task_definition" "api" {
+  family                   = var.name
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = 512
+  memory                   = 1024
+  execution_role_arn       = aws_iam_role.execution.arn
+  task_role_arn            = aws_iam_role.task.arn
+
+  runtime_platform {
+    operating_system_family = "LINUX"
+    cpu_architecture        = "ARM64"
+  }
+
+  container_definitions = jsonencode([{
+    name         = var.name
+    image        = var.image
+    essential    = true
+    portMappings = [{ containerPort = 8080, protocol = "tcp" }]
+    environment  = [{ name = "PORT", value = "8080" }]
+    secrets = [
+      { name = "DATABASE_URL", valueFrom = data.aws_secretsmanager_secret.db.arn },
+      { name = "STRIPE_KEY", valueFrom = data.aws_ssm_parameter.stripe.arn }
+    ]
+    logConfiguration = {
+      logDriver = "awslogs"
+      options = {
+        "awslogs-group"         = aws_cloudwatch_log_group.api.name
+        "awslogs-region"        = var.region
+        "awslogs-stream-prefix" = "api"
+      }
+    }
+  }])
+}
+</code></pre>
+
+<p>Three choices worth noting. Secrets arrive as environment variables when the task starts, so rotating a secret needs a new deployment to take effect. Graviton (<code>ARM64</code>) is cheaper per vCPU-hour than x86 on Fargate, but the image must be built for arm64. And Container Insights costs extra in CloudWatch, so turn it off if you already ship metrics elsewhere.</p>
+
+<h2>The service</h2>
+
+<pre><code>resource "aws_ecs_service" "api" {
+  name                              = var.name
+  cluster                           = aws_ecs_cluster.main.id
+  task_definition                   = aws_ecs_task_definition.api.arn
+  desired_count                     = 2
+  launch_type                       = "FARGATE"
+  health_check_grace_period_seconds = 30
+
+  network_configuration {
+    subnets          = module.vpc.private_subnets
+    security_groups  = [aws_security_group.task.id]
+    assign_public_ip = false
+  }
+
+  load_balancer {
+    target_group_arn = aws_lb_target_group.api.arn
+    container_name   = var.name
+    container_port   = 8080
+  }
+
+  deployment_circuit_breaker {
+    enable   = true
+    rollback = true
+  }
+
+  lifecycle {
+    ignore_changes = [desired_count]
+  }
+
+  depends_on = [aws_lb_listener.https]
+}
+</code></pre>
+
+<p><code>ignore_changes = [desired_count]</code> matters: without it, every <code>terraform apply</code> resets the task count that autoscaling chose. The circuit breaker rolls back a deployment whose tasks keep failing health checks, instead of leaving the service stuck.</p>
+
+<h2>Autoscaling</h2>
+
+<pre><code>resource "aws_appautoscaling_target" "api" {
+  service_namespace  = "ecs"
+  resource_id        = "service/${aws_ecs_cluster.main.name}/${aws_ecs_service.api.name}"
+  scalable_dimension = "ecs:service:DesiredCount"
+  min_capacity       = 2
+  max_capacity       = 10
+}
+
+resource "aws_appautoscaling_policy" "cpu" {
+  name               = "${var.name}-cpu"
+  policy_type        = "TargetTrackingScaling"
+  service_namespace  = aws_appautoscaling_target.api.service_namespace
+  resource_id        = aws_appautoscaling_target.api.resource_id
+  scalable_dimension = aws_appautoscaling_target.api.scalable_dimension
+
+  target_tracking_scaling_policy_configuration {
+    target_value       = 60
+    scale_in_cooldown  = 300
+    scale_out_cooldown = 60
+
+    predefined_metric_specification {
+      predefined_metric_type = "ECSServiceAverageCPUUtilization"
+    }
+  }
+}
+</code></pre>
+
+<p>CPU works for most APIs. If yours is I/O-bound and CPU stays low under load, track <code>ALBRequestCountPerTarget</code> instead.</p>
+
+<h2>Deploying new versions</h2>
+
+<p>CI builds the image, pushes it to ECR with the git SHA as the tag, and runs <code>terraform apply -var image=...</code>. Never deploy <code>:latest</code>: a task definition that points at a moving tag makes rollbacks guesswork. Splink Pro's AWS infrastructure is ECS Fargate and Aurora in Terraform; if you want the same set up for your product, see <a href="/hire/devops-engineer">DevOps engineering</a>.</p>

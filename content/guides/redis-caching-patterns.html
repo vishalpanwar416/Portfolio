@@ -1,0 +1,146 @@
+<!--meta
+{
+  "title": "Redis Caching Patterns for an API: A Practical Guide",
+  "description": "Cache an API with Redis: cache-aside vs write-through, TTLs, invalidation, stampede protection (singleflight, locks, early refresh), what not to cache.",
+  "h1": "Caching an API with Redis: patterns, invalidation and stampedes",
+  "summary": "Cache-aside with a TTL and delete-on-write covers most APIs. Here is how to do it in Go, how stale data sneaks in, how to stop a cache stampede, and what should never be cached.",
+  "category": "Backend",
+  "date": "2026-12-02",
+  "services": ["backend-developer", "go-developer"],
+  "faq": [
+    { "q": "What is the difference between cache-aside and write-through?", "a": "With cache-aside the application reads the cache, loads from the database on a miss and fills the cache; writes go to the database and delete the cache key. With write-through every write updates the database and the cache together, so reads after a write hit a warm cache, at the cost of caching data nobody may read." },
+    { "q": "What TTL should I use for a Redis cache?", "a": "The longest staleness the feature can tolerate, since a TTL is the upper bound on serving stale data when invalidation misses. Seconds for fast-changing listings, minutes for most entity reads, hours for reference data. Add random jitter so keys written together do not expire together." },
+    { "q": "Should I use Redis or an in-memory cache?", "a": "In-process memory is faster and simpler for small, rarely changing data on a few instances. Redis is better when many instances must share the cache, when invalidation must reach all of them at once, or when the data is too large to keep in every process." }
+  ]
+}
+-->
+<p>Short answer: use <strong>cache-aside</strong> for most API reads. Read Redis first; on a miss, load from the database and write the value back with a <strong>TTL plus jitter</strong>. On writes, update the database and then <strong>delete</strong> the key. Collapse concurrent misses with <strong>singleflight</strong>, add a lock or early refresh for the few keys that are hot and expensive, and only cache data that is read far more often than it changes and can be a little stale.</p>
+
+<p>Caching is not a substitute for fixing slow queries. When I cut an API's latency by 45% at Cognizant, it took query optimisation and caching together. Check the queries first, as in <a href="/guides/reduce-go-api-p95-latency">reducing p95 latency in a Go API</a>, then cache what is still expensive.</p>
+
+<h2>The patterns</h2>
+
+<table>
+<thead><tr><th>Pattern</th><th>Read path</th><th>Write path</th><th>Use when</th></tr></thead>
+<tbody>
+<tr><td>Cache-aside</td><td>App reads cache, loads DB on miss, fills cache</td><td>Write DB, delete key</td><td>The default for API reads</td></tr>
+<tr><td>Read-through</td><td>A library or proxy loads on miss for you</td><td>As cache-aside</td><td>Same idea, hidden behind a client</td></tr>
+<tr><td>Write-through</td><td>Read cache</td><td>Write DB and cache together</td><td>Data read right after it is written</td></tr>
+<tr><td>Write-behind</td><td>Read cache</td><td>Write cache, flush to DB later</td><td>Counters and metrics where losing a few writes is acceptable</td></tr>
+</tbody>
+</table>
+
+<p>Write-behind makes Redis the source of truth for a while, so a Redis failure loses data. Avoid it for anything a customer paid for.</p>
+
+<h2>Cache-aside in Go</h2>
+
+<p>This version is generic over the cached type, gives Redis a short timeout, falls back to the database when Redis fails, and uses <code>singleflight</code> so 100 concurrent misses on one key cause one database query in this process:</p>
+
+<pre><code>// Store wraps the Redis calls we need. A go-redis adapter maps redis.Nil to ErrMiss.
+type Store interface {
+	Get(ctx context.Context, key string) ([]byte, error)
+	Set(ctx context.Context, key string, val []byte, ttl time.Duration) error
+	Del(ctx context.Context, keys ...string) error
+}
+
+var ErrMiss = errors.New("cache miss")
+
+type Cache struct {
+	store Store
+	group singleflight.Group
+}
+
+// jitter spreads expiry by up to ±10% so keys written together don't expire together.
+func jitter(ttl time.Duration) time.Duration {
+	return ttl + time.Duration((rand.Float64()*0.2-0.1)*float64(ttl))
+}
+
+func GetOrLoad[T any](ctx context.Context, c *Cache, key string, ttl time.Duration,
+	load func(context.Context) (T, error)) (T, error) {
+
+	var zero T
+	rctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	b, err := c.store.Get(rctx, key)
+	cancel()
+	if err == nil {
+		var v T
+		if json.Unmarshal(b, &amp;v) == nil {
+			return v, nil
+		}
+	} else if !errors.Is(err, ErrMiss) {
+		slog.WarnContext(ctx, "cache read failed, using source", "key", key, "err", err)
+	}
+
+	v, err, _ := c.group.Do(key, func() (any, error) {
+		// Detach from this caller's cancellation: other callers share the result.
+		lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		v, err := load(lctx)
+		if err != nil {
+			return nil, err
+		}
+		if b, err := json.Marshal(v); err == nil {
+			_ = c.store.Set(lctx, key, b, jitter(ttl))
+		}
+		return v, nil
+	})
+	if err != nil {
+		return zero, err
+	}
+	return v.(T), nil
+}</code></pre>
+
+<p>Calling it looks like this, with a version prefix in the key so a change to the cached struct never meets old JSON:</p>
+
+<pre><code>p, err := GetOrLoad(ctx, cache, "v2:product:"+id, 10*time.Minute,
+	func(ctx context.Context) (Product, error) { return repo.Product(ctx, id) })</code></pre>
+
+<h2>Invalidation: delete after commit</h2>
+
+<p>On a write, update the database, commit, then <code>DEL</code> the key. Deleting is safer than writing the new value into the cache: two concurrent writers can set their values in the opposite order from their commits and leave the older one cached, while a delete just forces the next read to load fresh data.</p>
+
+<p>Even delete-on-write has one race. A reader misses, loads the old row, and stalls; a writer commits and deletes; the reader then writes the old value back. It stays stale until the TTL. That is why every key needs a TTL even with perfect invalidation, and why the TTL should be the staleness you can live with. If you need tighter guarantees, delete again a second or so after the write, or put a row version in the cached value and refuse to overwrite a newer one.</p>
+
+<p>Lists and search results are harder, because one write can change many cached queries. Use short TTLs for them, or a generation number per collection: <code>INCR gen:products:{tenant}</code> on every product write, and include the current generation in list keys (<code>v2:products:{tenant}:g{n}:page:1</code>). Old generations are never read again and expire on their own.</p>
+
+<p>Running Redis only as a cache? Set <code>maxmemory</code> with <code>allkeys-lru</code> or <code>allkeys-lfu</code> so it evicts instead of refusing writes. Keep queues, sessions or rate limits on a separate instance or database, so eviction never touches them.</p>
+
+<h2>Stampede protection</h2>
+
+<p>When a hot key expires, every request that misses at that moment goes to the database at once. Three tools, from cheapest:</p>
+
+<ol>
+<li><strong>Singleflight</strong> (above) collapses misses within one process. With 20 instances you still get up to 20 loads, which is usually fine.</li>
+<li><strong>A short Redis lock</strong> for expensive loads across instances. The winner takes <code>SET lock:{key} {token} NX PX 5000</code>, loads and fills the cache; the others wait briefly and re-read the cache, or serve a stale copy. Release the lock only if you still own it:
+<pre><code>-- KEYS[1] = lock key, ARGV[1] = token this process set
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  return redis.call("DEL", KEYS[1])
+end
+return 0</code></pre></li>
+<li><strong>Early refresh</strong>, so the key is rebuilt before it expires and nobody ever sees a miss. Store a logical expiry and how long the last load took next to the value, keep the Redis TTL longer, and let a request refresh early with a probability that rises as expiry nears (the "XFetch" approach):
+<pre><code>// delta: how long the last load took; beta = 1 is the usual default.
+func refreshEarly(delta time.Duration, expiresAt time.Time, beta float64) bool {
+	gap := -float64(delta) * beta * math.Log(1-rand.Float64()) // 1-rand is in (0,1]
+	return time.Now().Add(time.Duration(gap)).After(expiresAt)
+}</code></pre></li>
+</ol>
+
+<p>For keys with a known refresh rhythm, such as a homepage feed, a background job that rebuilds the value on a schedule is simpler than any of these.</p>
+
+<h2>What not to cache</h2>
+
+<ul>
+<li><strong>Values you make decisions on</strong>: account balances, stock levels during checkout, permissions with long TTLs. A stale read here is a wrong charge or an access bug. Read the database.</li>
+<li><strong>Cheap queries</strong>: a primary-key lookup on an indexed table often takes about as long as the Redis round trip that replaces it, and adds invalidation work for nothing.</li>
+<li><strong>Data that changes about as often as it is read</strong>: the hit rate will be low and every write pays for a delete.</li>
+<li><strong>Very large values</strong>: Redis runs commands on a single thread, so multi-megabyte values slow every other client. Cache the fields the response needs.</li>
+<li><strong>Anything you cannot invalidate</strong> and cannot tolerate stale for a full TTL.</li>
+</ul>
+
+<p>Do cache "not found" briefly (a few seconds), so lookups of missing IDs do not all reach the database.</p>
+
+<h2>When Redis is slow or down</h2>
+
+<p>Treat the cache as optional: tight timeouts on every call, fall back to the database on errors, and alert on the error rate rather than failing requests. Then check the real capacity question: can the database serve your traffic with a cold cache? If not, the cache has become part of your availability, and it needs replication and failover like any other critical store. Measure hit rate per key prefix, not just overall; a 95% overall hit rate can hide a 10% one on your most expensive query.</p>
+
+<p>Redis is also a good place for <a href="/guides/design-rate-limiter">an API rate limiter</a>. If you want caching added to an API without stale-data bugs, that is part of my <a href="/hire/backend-developer">backend development</a> work.</p>

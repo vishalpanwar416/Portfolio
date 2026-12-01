@@ -1,0 +1,144 @@
+<!--meta
+{
+  "title": "Self-Hosting Next.js with Docker vs Vercel",
+  "description": "Run Next.js in Docker with standalone output: a working Dockerfile, ISR and caching across instances, images, CDN setup, and when it beats Vercel.",
+  "h1": "Self-hosting Next.js with Docker: what changes when you leave Vercel",
+  "summary": "Next.js runs fine in a container with output set to standalone. A single instance needs almost nothing else; several instances need a shared cache, one build reused everywhere and a fixed Server Actions key. Here is the Dockerfile, the multi-instance checklist and when self-hosting is worth it.",
+  "category": "Next.js & SEO",
+  "date": "2026-12-02",
+  "services": ["nextjs-developer", "devops-engineer"],
+  "faq": [
+    { "q": "Does ISR work when self-hosting Next.js?", "a": "Yes. With next start or the standalone server, ISR and revalidation work out of the box, with the cache on each instance's local disk. With more than one instance you need a shared cache handler, such as Redis, or each instance keeps its own copy and revalidation only reaches one of them." },
+    { "q": "Does next/image work in Docker?", "a": "Yes, with no configuration. Current Next.js versions use sharp for optimisation automatically. Put a CDN in front so each size is generated once, and watch memory on glibc-based images under heavy image traffic." },
+    { "q": "Is self-hosting Next.js cheaper than Vercel?", "a": "Often at steady, high traffic or when you already run containers, because you pay for compute you control. For a small marketing site Vercel's free or Pro plan is usually cheaper once you count the time spent running servers yourself." }
+  ]
+}
+-->
+<p>Short answer: set <code>output: 'standalone'</code>, build a small multi-stage Docker image that runs <code>node server.js</code>, and put a CDN or reverse proxy in front. One container is close to zero extra work. Several containers need four more things: build the image once and run the same one everywhere, use a shared cache handler for ISR and revalidation, set a fixed <code>NEXT_SERVER_ACTIONS_ENCRYPTION_KEY</code>, and set a <code>deploymentId</code> so rolling deploys do not break open tabs. Self-hosting is worth it when you already run containers, need data to stay in a specific cloud or region, or have traffic where per-request pricing hurts.</p>
+
+<p>Everything below is for Next.js 15 and 16 with the App Router. Check the self-hosting page of the Next.js docs for your exact version; the caching APIs in particular have moved between releases.</p>
+
+<h2>Vercel or your own containers</h2>
+
+<table>
+<thead><tr><th></th><th>Vercel</th><th>Self-hosted Docker</th></tr></thead>
+<tbody>
+<tr><td>Setup</td><td>Connect the repository</td><td>Dockerfile, registry, CI, a place to run it, a CDN</td></tr>
+<tr><td>ISR and revalidation</td><td>Shared across regions, managed</td><td>Per instance unless you add a shared cache handler</td></tr>
+<tr><td>Image optimisation</td><td>Managed, billed by usage</td><td>Runs in your container with sharp, uses your CPU</td></tr>
+<tr><td>Preview deployments</td><td>Every pull request</td><td>You build it, or go without</td></tr>
+<tr><td>Cost shape</td><td>Plan plus usage; cheap at low traffic</td><td>Fixed compute; better at steady high traffic</td></tr>
+<tr><td>Data location and network</td><td>Vercel's regions and network</td><td>Your VPC, next to your database, your compliance scope</td></tr>
+</tbody>
+</table>
+
+<p>For a marketing site or a small product, I deploy to Vercel and spend the time on the product. Self-hosting pays off when the app sits next to a backend you already run on Cloud Run, ECS or Kubernetes, when the client's security team wants everything inside their own cloud account, or when the bill has grown enough to be worth an engineer's time.</p>
+
+<h2>Standalone output</h2>
+
+<pre><code>// next.config.mjs
+/** @type {import('next').NextConfig} */
+const nextConfig = {
+  output: 'standalone',
+}
+export default nextConfig
+</code></pre>
+
+<p><code>next build</code> then writes <code>.next/standalone</code>: a minimal <code>server.js</code> plus only the <code>node_modules</code> files the app actually imports. It does not copy <code>public</code> or <code>.next/static</code>, so the Dockerfile has to.</p>
+
+<h2>The Dockerfile</h2>
+
+<pre><code># syntax=docker/dockerfile:1
+ARG NODE_VERSION=24-slim
+
+FROM node:${NODE_VERSION} AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+
+FROM node:${NODE_VERSION} AS builder
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+ENV NEXT_TELEMETRY_DISABLED=1
+RUN npm run build
+
+FROM node:${NODE_VERSION} AS runner
+WORKDIR /app
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0
+COPY --from=builder --chown=node:node /app/public ./public
+COPY --from=builder --chown=node:node /app/.next/standalone ./
+COPY --from=builder --chown=node:node /app/.next/static ./.next/static
+USER node
+EXPOSE 3000
+CMD ["node", "server.js"]
+</code></pre>
+
+<p>And a <code>.dockerignore</code>, so local builds and secrets never reach the image:</p>
+
+<pre><code>node_modules
+.next
+.git
+.env*
+npm-debug.log
+</code></pre>
+
+<p>Three details matter. <code>HOSTNAME=0.0.0.0</code> makes the server listen on all interfaces, otherwise it is unreachable from outside the container. The final image runs as the unprivileged <code>node</code> user. And the runner stage has no build tools or full <code>node_modules</code>, which keeps it small; the exact size depends on your dependencies.</p>
+
+<h2>Environment variables: build time vs run time</h2>
+
+<p>Anything prefixed <code>NEXT_PUBLIC_</code> is inlined into the JavaScript bundle during <code>next build</code>. Changing it on the running container does nothing. Either pass those values as build arguments and build one image per environment, or keep browser-visible config out of <code>NEXT_PUBLIC_</code> and read it on the server at request time. Server-only variables such as database URLs and API keys are read at run time, so one image can be promoted from staging to production with different secrets.</p>
+
+<h2>Running more than one instance</h2>
+
+<p>This is where self-hosting stops being free. Each item fixes a specific failure:</p>
+
+<table>
+<thead><tr><th>Setting</th><th>Without it</th></tr></thead>
+<tbody>
+<tr><td>One image, built once, deployed to every instance and environment</td><td>Different build IDs per instance; clients get mismatched assets</td></tr>
+<tr><td><code>cacheHandler</code> backed by Redis (or similar), with <code>cacheMaxMemorySize: 0</code></td><td>Each instance has its own ISR cache; users see different versions of a page</td></tr>
+<tr><td>Tag coordination in that handler</td><td><code>revalidateTag</code> and <code>revalidatePath</code> only clear the instance that handled the call</td></tr>
+<tr><td><code>NEXT_SERVER_ACTIONS_ENCRYPTION_KEY</code> set at build</td><td>"Failed to find Server Action" when a request lands on another instance's build</td></tr>
+<tr><td><code>deploymentId</code></td><td>During a rolling deploy, an open tab requests chunks that no longer exist</td></tr>
+</tbody>
+</table>
+
+<pre><code>// next.config.mjs, multi-instance
+import { fileURLToPath } from 'node:url'
+
+const nextConfig = {
+  output: 'standalone',
+  cacheHandler: fileURLToPath(new URL('./cache-handler.mjs', import.meta.url)),
+  cacheMaxMemorySize: 0,            // no per-instance memory cache
+  deploymentId: process.env.DEPLOYMENT_VERSION,   // e.g. the git SHA
+}
+export default nextConfig
+</code></pre>
+
+<p>Writing a correct cache handler is more work than it looks: it has to serialise <code>Buffer</code> and <code>Map</code> values, index entries by tag and survive Redis timeouts. Start from the Redis example in the Next.js repository or a maintained community handler rather than a <code>Map</code> in a file. If you use the newer <code>'use cache'</code> directive, that is configured separately through <code>cacheHandlers</code>.</p>
+
+<p>A simpler option, if your pages allow it: make the marketing pages fully static at build time and let a CDN cache them, and keep only genuinely dynamic routes on the servers. Then most of the table above stops mattering.</p>
+
+<h2>Images</h2>
+
+<p><code>next/image</code> works in the container with no configuration; current versions use sharp automatically. Optimisation runs on the first request for each size and format and is cached on local disk, so it costs CPU and memory on your instances. Put a CDN in front so each variant is generated once, set <code>images.minimumCacheTTL</code> deliberately, and if memory climbs under image load on a glibc-based image, follow sharp's guidance on the memory allocator. For image-heavy sites, a custom <code>loader</code> pointing at an image CDN takes the work off your servers entirely.</p>
+
+<h2>CDN and reverse proxy</h2>
+
+<ul>
+<li><strong>Static assets</strong> under <code>/_next/static</code> are served with <code>public, max-age=31536000, immutable</code>. Cache them at the edge forever.</li>
+<li><strong>ISR pages</strong> get <code>s-maxage</code> with <code>stale-while-revalidate</code>. Make sure your CDN honours both, and keys on the headers Next.js uses for client-side navigation, or prefetch responses and HTML can get mixed up.</li>
+<li><strong>Dynamic pages</strong> are sent <code>private, no-store</code> and will not be cached, which is what you want.</li>
+<li><strong>Streaming</strong> needs buffering turned off end to end. With nginx, send <code>X-Accel-Buffering: no</code>; check your load balancer too, or <code>loading.tsx</code> and Suspense arrive all at once.</li>
+<li><strong>Shutdown</strong>: send <code>SIGTERM</code> and allow 10 to 30 seconds so in-flight requests and <code>after()</code> callbacks finish.</li>
+</ul>
+
+<h2>Where to run the container</h2>
+
+<p>Any container platform works. Cloud Run and ECS Fargate are the low-effort choices: scale to traffic, managed TLS, a CDN in front. Kubernetes makes sense if the rest of your stack is already there; the <a href="/guides/cloud-run-vs-kubernetes">Cloud Run vs Kubernetes</a> guide covers that choice, and <a href="/guides/github-actions-deploy-cloud-run">deploying from GitHub Actions to Cloud Run</a> works the same for a Next.js image as for a Go API.</p>
+
+<p>If you want a Next.js app moved off Vercel, or onto it, I do both as part of my <a href="/hire/nextjs-developer">Next.js development</a> work, including the CI/CD and monitoring around it.</p>

@@ -1,0 +1,99 @@
+<!--meta
+{
+  "title": "AWS vs GCP for Startups: Choosing Your First Cloud",
+  "description": "AWS or GCP for a startup's first production stack: equivalent services, where each is simpler or cheaper, startup credits and how to limit lock-in.",
+  "h1": "AWS vs GCP for a startup's first production stack",
+  "summary": "Both clouds run a typical startup stack well, and the service you use matters more than the logo. GCP is usually simpler to start on; AWS has more breadth and is what many enterprise customers expect. Here is how to choose, service by service.",
+  "category": "DevOps & cloud",
+  "date": "2026-12-02",
+  "services": ["devops-engineer", "backend-developer"],
+  "caseStudies": ["splink-pro", "editiontv"],
+  "faq": [
+    { "q": "Is GCP cheaper than AWS for startups?", "a": "Not across the board. For the same compute and database sizes, list prices are in the same range. GCP is often cheaper for small, bursty web services because Cloud Run scales to zero and needs no NAT gateway or load balancer to start; AWS can be cheaper at scale with Savings Plans and Graviton. Credits usually outweigh both in year one." },
+    { "q": "How hard is it to move from GCP to AWS or back?", "a": "If you run containers, PostgreSQL and Terraform, a move is weeks of work: rewrite the infrastructure code and migrate the data. Proprietary services such as Firestore, DynamoDB, BigQuery or Pub/Sub are what make it slow, because the code that uses them has to change." },
+    { "q": "Which cloud has better startup credits?", "a": "Both run large programs, AWS Activate and Google for Startups Cloud Program, with amounts that depend on your funding stage and whether you come through an accelerator or investor. The terms change often, so compare the current offers you actually qualify for." }
+  ]
+}
+-->
+<p>Short answer: for a startup's first production stack, either cloud is a sound choice, and the decision matters less than people think. <strong>GCP is usually simpler to start on</strong>: Cloud Run gives you a container with an HTTPS URL, autoscaling and scale-to-zero in one command, and projects make environments easy to separate. <strong>AWS has more breadth</strong>, a larger hiring pool, and is what many enterprise customers and their security questionnaires expect. If your team already knows one of them well, use that one.</p>
+
+<p>I run production on both: Kubernetes on GCP in my day job, and client stacks on GCP (EditionTV) and AWS (Splink Pro), all in Terraform. Here is how they compare for the stack most startups actually build.</p>
+
+<h2>The equivalent services</h2>
+
+<table>
+<thead><tr><th>Need</th><th>GCP</th><th>AWS</th></tr></thead>
+<tbody>
+<tr><td>Run a container behind HTTPS</td><td>Cloud Run</td><td>ECS on Fargate plus an Application Load Balancer</td></tr>
+<tr><td>Managed Kubernetes</td><td>GKE (Standard or Autopilot)</td><td>EKS (with Auto Mode, Karpenter or Fargate)</td></tr>
+<tr><td>Functions</td><td>Cloud Run functions</td><td>Lambda</td></tr>
+<tr><td>Managed PostgreSQL</td><td>Cloud SQL, AlloyDB</td><td>RDS, Aurora</td></tr>
+<tr><td>Document / key-value database</td><td>Firestore</td><td>DynamoDB</td></tr>
+<tr><td>Object storage</td><td>Cloud Storage</td><td>S3</td></tr>
+<tr><td>Queues and events</td><td>Pub/Sub, Cloud Tasks</td><td>SQS, SNS, EventBridge</td></tr>
+<tr><td>Scheduled jobs</td><td>Cloud Scheduler, Cloud Run jobs</td><td>EventBridge Scheduler, ECS scheduled tasks</td></tr>
+<tr><td>Secrets</td><td>Secret Manager</td><td>Secrets Manager, SSM Parameter Store</td></tr>
+<tr><td>Container registry</td><td>Artifact Registry</td><td>ECR</td></tr>
+<tr><td>User sign-in</td><td>Identity Platform / Firebase Auth</td><td>Cognito</td></tr>
+<tr><td>Hosted LLMs</td><td>Vertex AI</td><td>Bedrock</td></tr>
+<tr><td>Data warehouse</td><td>BigQuery</td><td>Redshift, Athena</td></tr>
+<tr><td>Logs and metrics</td><td>Cloud Logging and Monitoring</td><td>CloudWatch</td></tr>
+<tr><td>Infrastructure as code</td><td>Terraform (Infrastructure Manager)</td><td>Terraform, CloudFormation, CDK</td></tr>
+</tbody>
+</table>
+
+<p>Most rows are a fair match. The ones that differ in practice are the first two and the data warehouse.</p>
+
+<h2>Where GCP is simpler</h2>
+
+<ul>
+<li><strong>Running a web service.</strong> Cloud Run includes the HTTPS endpoint, TLS, request-based autoscaling and scale-to-zero. The AWS equivalent is ECS on Fargate, which needs a VPC, a load balancer and usually a NAT gateway before the first request is served, and always keeps at least one task running. Those fixed pieces cost real money on a product with no users yet. (I compare the AWS options in <a href="/guides/ecs-fargate-vs-eks">ECS on Fargate vs EKS</a>.)</li>
+<li><strong>Organising environments.</strong> A GCP project is a lightweight container for resources, billing and IAM; one per environment is normal and quick. AWS recommends one account per environment too, but accounts are heavier to create and connect, which is why AWS Organizations and Control Tower exist.</li>
+<li><strong>Networking.</strong> A GCP VPC is global, with subnets in any region. On AWS a VPC lives in one region and you design subnets per availability zone.</li>
+<li><strong>Analytics.</strong> BigQuery is serverless and billed per query or by reserved capacity, with nothing to size. For a startup that wants SQL over its events, it is hard to beat.</li>
+</ul>
+
+<h2>Where AWS is stronger</h2>
+
+<ul>
+<li><strong>Breadth and maturity.</strong> More services, more instance types, more regions and local zones, and usually more third-party documentation and answers for any problem you hit.</li>
+<li><strong>Customers and compliance.</strong> If you sell to enterprises, many already run on AWS, want your service in the same region or on AWS Marketplace, and their security reviews are written with AWS in mind.</li>
+<li><strong>Hiring.</strong> More engineers have AWS on their CV, which matters once you grow past the founding team.</li>
+<li><strong>Serverless and events.</strong> Lambda, SQS, EventBridge and Step Functions form a deep, well-integrated toolkit for event-driven backends.</li>
+<li><strong>Price at scale.</strong> Graviton instances, Savings Plans and Spot give a lot of levers once your usage is steady and large.</li>
+</ul>
+
+<h2>Cost: what actually decides it</h2>
+
+<p>List prices for comparable compute, PostgreSQL and storage are in the same range on both clouds, and they change, so compare on the pricing calculators with your own sizes. What differs is the <strong>fixed cost before traffic</strong>. A small API on Cloud Run with a small Cloud SQL instance can cost very little at low traffic. The same API on ECS Fargate with an ALB and a NAT gateway has a higher floor, because those pieces bill by the hour whether or not anyone calls you. As traffic grows, that floor becomes noise and the two converge.</p>
+
+<p>The usual budget surprises are the same on both: NAT and egress data charges, log ingestion, idle databases in non-production environments and oversized instances. The <a href="/guides/reduce-gcp-cloud-bill">GCP cost checklist</a> applies almost line by line to AWS.</p>
+
+<h2>Credits</h2>
+
+<p>Both run startup programs, AWS Activate and the Google for Startups Cloud Program, from a few thousand dollars for self-funded founders up to six figures for funded startups that come through a partner accelerator or investor. AI-focused startups are sometimes offered more. The amounts and rules change often, so check the current pages and ask your investors which partnerships they have. Two practical notes: credits expire, so do not build a cost structure that only works while they last; and the larger offers depend on your funding stage, so the cloud with better credits for you today may not be the same one for the next company.</p>
+
+<h2>Lock-in, and how to keep it small</h2>
+
+<p>Both clouds now waive data-transfer-out fees when you migrate away, on request. The real lock-in is code, not data transfer. Keep it small with these defaults:</p>
+
+<ul>
+<li><strong>Containers</strong> for every service. A container image runs on Cloud Run, ECS, GKE or EKS unchanged.</li>
+<li><strong>PostgreSQL</strong> as the main database. Cloud SQL, RDS and Aurora are all standard PostgreSQL to your application.</li>
+<li><strong>Terraform</strong> for all infrastructure, so the setup is written down and reviewable, even if a move means rewriting the resources.</li>
+<li><strong>A thin interface</strong> around proprietary services you do adopt (queues, object storage, the LLM API), so changing provider touches one package.</li>
+</ul>
+
+<p>Firestore, DynamoDB and BigQuery are excellent, but code written against them stays on that cloud. Use them where they are clearly the best tool, not by default.</p>
+
+<h2>A quick way to decide</h2>
+
+<ul>
+<li>Team already fluent in one cloud? Use it.</li>
+<li>Small team, web app or API, want the least infrastructure to run? GCP with Cloud Run and Cloud SQL.</li>
+<li>Selling to enterprises that run on AWS, or need AWS-specific services? AWS with ECS Fargate and RDS or Aurora.</li>
+<li>Heavy analytics from day one? BigQuery is a strong reason to pick GCP.</li>
+<li>One cloud offering much larger credits you qualify for? A fair tie-breaker, not a reason on its own.</li>
+</ul>
+
+<p>Whichever you choose, I can set it up in Terraform with CI/CD and monitoring, so your team owns all of it; see <a href="/hire/devops-engineer">DevOps engineering</a>.</p>

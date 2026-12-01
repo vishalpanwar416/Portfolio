@@ -1,0 +1,91 @@
+<!--meta
+{
+  "title": "ECS Fargate vs EKS: Which Should a Small Team Use?",
+  "description": "ECS on Fargate or EKS for a small team on AWS: the cost floor, the ops work each one needs, and the signals that EKS is worth it.",
+  "h1": "ECS on Fargate vs EKS: choosing a container platform on AWS",
+  "summary": "For a small team running a handful of services, ECS on Fargate is cheaper to start and far less to operate. EKS pays off when you need the Kubernetes API itself: its ecosystem, portability, or many teams on one platform.",
+  "category": "DevOps & cloud",
+  "date": "2026-12-02",
+  "services": ["devops-engineer", "backend-developer"],
+  "caseStudies": ["splink-pro"],
+  "faq": [
+    { "q": "Is ECS cheaper than EKS?", "a": "At small scale, yes. ECS has no control-plane fee, while every EKS cluster is billed per hour for its control plane, and EKS usually needs add-ons and nodes you size yourself. At large scale the difference is the operating effort, not the fee." },
+    { "q": "Can I move from ECS to EKS later?", "a": "Yes. The container images, load balancers, IAM roles and databases carry over. What you rewrite is the deployment layer: task definitions and services become Kubernetes manifests or Helm charts. For a few services that is days of work, not months." },
+    { "q": "What about EKS on Fargate?", "a": "It removes node management but keeps the Kubernetes control plane fee and adds limits, such as no DaemonSets, no GPUs and each pod running in its own Fargate micro-VM. If you want no nodes and do not need Kubernetes, ECS on Fargate is simpler." }
+  ]
+}
+-->
+<p>Short answer: for a team of one to ten engineers running a handful of services, <strong>start with ECS on Fargate</strong>. There is no cluster to pay for, no nodes to patch and no Kubernetes version to upgrade, and it covers what most products need: containers behind a load balancer, autoscaling, secrets, logs and rolling deploys. Choose <strong>EKS</strong> when you need the Kubernetes API itself: Helm charts and operators you depend on, a platform shared by several teams, or the same manifests running on more than one cloud.</p>
+
+<p>Both run the same container images, so this is a decision about the operating model, not about your code.</p>
+
+<h2>Side by side</h2>
+
+<table>
+<thead><tr><th></th><th>ECS on Fargate</th><th>EKS</th></tr></thead>
+<tbody>
+<tr><td>Control plane</td><td>Free, fully managed</td><td>Billed per cluster per hour; more again on extended version support</td></tr>
+<tr><td>Compute</td><td>Per task: vCPU and memory, billed per second</td><td>EC2 nodes you size, Auto Mode, Karpenter or Fargate</td></tr>
+<tr><td>Upgrades</td><td>None you schedule</td><td>Kubernetes minor version upgrades, several a year, plus add-ons</td></tr>
+<tr><td>Deploys</td><td>Rolling or blue/green, circuit breaker rollback</td><td>Anything: rolling, Argo Rollouts, GitOps with ArgoCD or Flux</td></tr>
+<tr><td>Config format</td><td>Task definitions (JSON), usually via Terraform</td><td>Kubernetes manifests and Helm</td></tr>
+<tr><td>Ecosystem</td><td>AWS services</td><td>The whole CNCF ecosystem: operators, service meshes, controllers</td></tr>
+<tr><td>Portability</td><td>AWS only</td><td>Manifests mostly portable to GKE, AKS or self-hosted</td></tr>
+<tr><td>Skills needed</td><td>AWS basics: IAM, VPC, ALB</td><td>All of that, plus Kubernetes</td></tr>
+</tbody>
+</table>
+
+<h2>The cost floor</h2>
+
+<p>Exact prices vary by region and change over time, so check the AWS pricing pages for your numbers. The shape of the bill is what matters.</p>
+
+<p><strong>ECS on Fargate</strong> costs what your tasks use. Two small tasks (0.5 vCPU, 1 GB each) for one API is a modest monthly bill, and Graviton (arm64) tasks are cheaper than x86 for the same size. Fargate Spot takes a large discount on top for work that tolerates interruption, such as queue workers.</p>
+
+<p><strong>EKS</strong> starts with the control-plane fee, roughly seventy-odd dollars a month per cluster on standard support, before any workload runs. Then come nodes: for high availability, at least two across two availability zones, sized for your pods plus the system add-ons (CoreDNS, the VPC CNI, kube-proxy, the load balancer controller, a metrics agent). Many teams also run separate clusters for staging and production, which doubles the fixed part.</p>
+
+<p>Both options share the same surrounding costs: an Application Load Balancer, NAT gateways or VPC endpoints for private subnets, CloudWatch logs, and data transfer. On a small service these often cost more than the compute, and they are the same on either platform, so do not let them decide the question.</p>
+
+<p>Where EKS wins on cost is at scale: bin-packing many pods onto right-sized EC2 nodes, with Savings Plans or Spot through Karpenter, can be cheaper than paying Fargate's per-task price for dozens of services running all day. That crossover is real but it sits well beyond "a few services and a worker".</p>
+
+<h2>The ops load</h2>
+
+<p>This is the bigger difference. With ECS on Fargate, the recurring work is updating your own images and occasionally a task size. AWS patches the hosts.</p>
+
+<p>With EKS, someone owns:</p>
+
+<ul>
+<li><strong>Version upgrades.</strong> Each Kubernetes version gets about 14 months of standard support. After that the cluster moves to extended support at a higher hourly price, so upgrades are effectively mandatory. Each one means checking deprecated APIs, then upgrading the control plane, add-ons and nodes.</li>
+<li><strong>Nodes.</strong> AMI updates, instance types and scaling, unless you hand them to EKS Auto Mode (which manages nodes for an extra fee on top of the instances) or Karpenter.</li>
+<li><strong>Add-ons.</strong> The AWS Load Balancer Controller, ExternalDNS, a secrets operator, cert-manager, metrics and log shippers. Each has its own version and IAM role.</li>
+<li><strong>Two permission systems.</strong> AWS IAM for the cluster and pod identities, and Kubernetes RBAC inside it.</li>
+</ul>
+
+<p>For a team without someone who already knows Kubernetes, budget a few days a month for this, in your most senior engineer's time. That is usually worth more than any infrastructure saving.</p>
+
+<h2>When EKS pays off</h2>
+
+<ul>
+<li><strong>You depend on Kubernetes-native tools.</strong> Operators for databases or Kafka, Argo Workflows, KEDA, a service mesh, or vendor software that ships only as a Helm chart.</li>
+<li><strong>Several teams share one platform.</strong> Namespaces, quotas, RBAC and GitOps give a platform team a standard way to host many services. See <a href="/guides/gitops-kubernetes-argocd-helm">GitOps on Kubernetes with ArgoCD and Helm</a> for what that looks like.</li>
+<li><strong>Multi-cloud or on-premises is a real requirement.</strong> Customers who need your product in their own cluster, or a second cloud for contractual reasons.</li>
+<li><strong>Dozens of always-on services.</strong> Bin-packing on reserved or Spot nodes starts to beat per-task pricing.</li>
+<li><strong>Workloads Fargate does not fit.</strong> GPUs, DaemonSets, privileged containers or very large tasks. ECS can also run on EC2 for these, so this alone is not a reason to move to Kubernetes.</li>
+</ul>
+
+<p>If none of these is true today, EKS is a cost you pay for options you might use later. Moving is not a rewrite: images, the load balancer, IAM, databases and networking stay; only the deployment layer changes.</p>
+
+<h2>What ECS on Fargate does not do well</h2>
+
+<p>Being fair to EKS: ECS has rough edges. Task definitions are verbose JSON, and you will want Terraform or CDK around them from day one. There is no equivalent of the Helm and operator ecosystem. Service-to-service networking (Service Connect or Cloud Map) is less flexible than Kubernetes services. And an ECS service does not scale to zero on HTTP traffic the way Cloud Run does; a minimum of one or two tasks always runs. If you are comparing clouds too, <a href="/guides/cloud-run-vs-kubernetes">Cloud Run vs Kubernetes</a> covers the GCP side of the same choice.</p>
+
+<h2>A decision checklist</h2>
+
+<ul>
+<li>Fewer than about ten services and no Kubernetes expertise on the team? ECS on Fargate.</li>
+<li>An existing Helm chart or operator you cannot live without? EKS.</li>
+<li>Customers who need to run your product in their own Kubernetes? EKS.</li>
+<li>Steady, high-volume compute where cost per vCPU matters most? EKS with Karpenter, or ECS on EC2 capacity providers.</li>
+<li>Unsure? ECS on Fargate, with everything in Terraform so the move is cheap if it ever comes.</li>
+</ul>
+
+<p>Splink Pro's AWS infrastructure is ECS Fargate and Aurora, all in Terraform: the right fit for a small team that wants AWS without running a cluster. For the setup itself, see <a href="/guides/deploy-api-ecs-fargate-terraform">deploying an API to ECS Fargate with Terraform</a>, or <a href="/hire/devops-engineer">hire me to set it up</a>.</p>

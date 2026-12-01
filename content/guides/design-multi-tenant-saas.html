@@ -1,0 +1,119 @@
+<!--meta
+{
+  "title": "Multi-Tenant SaaS Database Design: RLS vs Schemas",
+  "description": "Shared tables with tenant_id and Postgres row-level security vs schema or database per tenant: isolation, noisy neighbours, migrations and auth.",
+  "h1": "Multi-tenant SaaS data design: shared tables, schemas or databases",
+  "summary": "For most B2B SaaS, put every tenant in shared tables with a tenant_id column and let PostgreSQL row-level security enforce it. Give a database of its own only to the tenants who need, and pay for, that isolation.",
+  "category": "System design",
+  "date": "2026-12-02",
+  "services": ["backend-developer", "go-developer"],
+  "faq": [
+    { "q": "Does PostgreSQL row-level security slow queries down?", "a": "Usually very little, if tenant_id leads your indexes: the policy becomes one more indexed condition that the planner applies like a normal WHERE clause. Check with EXPLAIN that the tenant filter appears as an index condition on your hot queries." },
+    { "q": "Is schema per tenant a good idea in PostgreSQL?", "a": "Rarely as the default. It multiplies every migration by the number of tenants and bloats the system catalogue, while giving little more isolation than row-level security because tenants still share one server's CPU, memory and connections." },
+    { "q": "How do I move a large tenant to its own database later?", "a": "If every table carries tenant_id, it is a filtered copy: replicate or dump that tenant's rows into a new database, switch the tenant's routing entry, and delete the old rows. Without tenant_id on every table, it is a project." }
+  ]
+}
+-->
+<p>Short answer: for most B2B SaaS, use <strong>shared tables with a <code>tenant_id</code> on every row</strong>, and let <strong>PostgreSQL row-level security (RLS)</strong> enforce it so a missing <code>WHERE</code> clause can't leak data. Use a <strong>database per tenant</strong> only for tenants with a contractual or regulatory reason to be isolated, and price that in. <strong>Schema per tenant</strong> sits in the middle and is usually the worst of both: most of the operational cost of separate databases, little of the isolation.</p>
+
+<p>Whichever you choose, the decision is mostly about three things: how bad a cross-tenant leak would be, how many tenants you will have, and how much work every migration and support task becomes as that number grows.</p>
+
+<h2>The three models side by side</h2>
+
+<table>
+<thead><tr><th></th><th>Shared tables + RLS</th><th>Schema per tenant</th><th>Database per tenant</th></tr></thead>
+<tbody>
+<tr><td>Isolation</td><td>Logical, enforced by the database</td><td>Logical, by <code>search_path</code></td><td>Physical (separate server or cluster if you want it)</td></tr>
+<tr><td>Migrations</td><td>Once</td><td>Once per tenant</td><td>Once per tenant, per database</td></tr>
+<tr><td>Thousands of tenants</td><td>Fine</td><td>Catalogue bloat, slow backups and migrations</td><td>Expensive and hard to operate</td></tr>
+<tr><td>Cross-tenant reporting</td><td>A query</td><td>A <code>UNION</code> over schemas</td><td>An ETL job</td></tr>
+<tr><td>Noisy neighbours</td><td>Shared everything</td><td>Shared everything</td><td>Contained</td></tr>
+<tr><td>Per-tenant backup and restore</td><td>Hard (filtered export)</td><td>Possible per schema</td><td>Easy</td></tr>
+<tr><td>Data residency per tenant</td><td>Needs a separate deployment</td><td>Needs a separate deployment</td><td>Natural</td></tr>
+</tbody>
+</table>
+
+<p>A common end state is a hybrid: everyone shares a pooled database, and a few enterprise tenants get their own database running the same schema. That works only if the application was written against shared tables with <code>tenant_id</code> from the start, because the shared model is the one that moves easily in either direction.</p>
+
+<h2>Shared tables, done properly</h2>
+
+<p>Put <code>tenant_id</code> on every tenant-owned table, including child tables where it looks redundant, and lead with it in primary keys and indexes. Composite foreign keys then make cross-tenant references impossible rather than merely unlikely:</p>
+
+<pre><code>CREATE TABLE projects (
+  tenant_id  uuid NOT NULL REFERENCES tenants(id),
+  id         uuid NOT NULL DEFAULT gen_random_uuid(),
+  name       text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, id)
+);
+
+CREATE TABLE tasks (
+  tenant_id  uuid NOT NULL,
+  id         uuid NOT NULL DEFAULT gen_random_uuid(),
+  project_id uuid NOT NULL,
+  title      text NOT NULL,
+  PRIMARY KEY (tenant_id, id),
+  -- a task can only point at a project in the same tenant
+  FOREIGN KEY (tenant_id, project_id) REFERENCES projects (tenant_id, id)
+);</code></pre>
+
+<p>Unique constraints need the same treatment: <code>UNIQUE (tenant_id, email)</code>, not <code>UNIQUE (email)</code>. Uniqueness checks see every row regardless of RLS, so a global constraint both blocks two tenants from using the same value and tells one tenant that the other exists.</p>
+
+<h2>Row-level security</h2>
+
+<p>RLS adds a filter that PostgreSQL applies to every query on the table, so forgetting <code>WHERE tenant_id = ...</code> in one handler returns nothing instead of everyone's data. The application sets the current tenant per transaction, and the policy reads it:</p>
+
+<pre><code>ALTER TABLE projects ENABLE ROW LEVEL SECURITY;
+ALTER TABLE projects FORCE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON projects
+  USING      (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+
+-- The application connects as a role that does not own the tables.
+CREATE ROLE app_user LOGIN NOSUPERUSER NOBYPASSRLS;
+GRANT SELECT, INSERT, UPDATE, DELETE ON projects, tasks TO app_user;</code></pre>
+
+<p>Details that matter:</p>
+
+<ul>
+<li><strong>Superusers and roles with <code>BYPASSRLS</code> ignore policies</strong>, and table owners do too unless you <code>FORCE</code> it. Run migrations as an owner role and the application as a separate, unprivileged one.</li>
+<li><strong>The <code>NULLIF</code> is not decoration.</strong> Once a connection has set <code>app.tenant_id</code> in any transaction, later reads of the unset value return an empty string, not <code>NULL</code>, and <code>''::uuid</code> raises an error. With <code>NULLIF</code>, "no tenant set" simply matches no rows.</li>
+<li><strong><code>WITH CHECK</code> covers writes</strong>: inserting a row for another tenant fails with a policy violation instead of succeeding silently.</li>
+<li><strong>Set the tenant per transaction, not per session.</strong> With a connection pool (or PgBouncer in transaction mode), a session-level setting outlives the request and leaks into the next one that borrows the connection.</li>
+</ul>
+
+<p>In Go with pgx, a small helper makes the transaction-scoped setting the only way to reach tenant data:</p>
+
+<pre><code>// WithTenant runs fn in a transaction where RLS policies see tenantID.
+// set_config(..., true) is transaction-local, so the value never leaks
+// to the next request that borrows this pooled connection.
+func WithTenant(ctx context.Context, pool *pgxpool.Pool, tenantID string,
+    fn func(pgx.Tx) error) error {
+    return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+        if _, err := tx.Exec(ctx,
+            "SELECT set_config('app.tenant_id', $1, true)", tenantID); err != nil {
+            return err
+        }
+        return fn(tx)
+    })
+}</code></pre>
+
+<p><code>current_setting</code> is stable within a statement, so the planner treats the policy like a parameter and uses the <code>(tenant_id, ...)</code> index; <code>EXPLAIN</code> shows it as an index condition. RLS is a safety net, not a replacement for scoping queries in code: keep writing <code>WHERE tenant_id = $1</code> where it helps readability, and let the policy catch the place you forgot.</p>
+
+<h2>Tenant-aware authentication</h2>
+
+<ul>
+<li><strong>Take the tenant from something you verified</strong>: a claim in the signed session token, or a membership lookup. A subdomain or <code>X-Tenant-ID</code> header tells you which tenant the user wants, not which one they may access.</li>
+<li><strong>Users can belong to several tenants.</strong> Model it with a <code>memberships (tenant_id, user_id, role)</code> table and check it when the user switches tenant, then issue a token scoped to that tenant.</li>
+<li><strong>Carry the tenant everywhere a request goes</strong>: background job payloads, cache keys (<code>t:{tenant}:...</code>), object storage prefixes, search indexes and log fields. Leaks through a shared cache key are more common than leaks through SQL.</li>
+<li><strong>Support access is a feature</strong>: if staff need to see a tenant's data, give them an audited, time-limited way to assume that tenant, not a <code>BYPASSRLS</code> login.</li>
+</ul>
+
+<h2>Noisy neighbours</h2>
+
+<p>In a shared database, one tenant's bulk import or giant report slows everyone. Contain it in layers: per-tenant rate limits at the API (the <a href="/guides/design-rate-limiter">rate limiter guide</a> shows a Redis token bucket keyed by any ID), a <code>statement_timeout</code> on the application role, separate or fair-scheduled job queues so one tenant's backlog can't starve the rest, and read replicas for exports and analytics. Tag work with the tenant in logs and metrics so you can tell which tenant is hot; database statistics alone won't. When one tenant is consistently a large share of the load, that is the moment to move it to its own database, and with <code>tenant_id</code> on every row, that move is a filtered copy and a routing change.</p>
+
+<h2>Migrations</h2>
+
+<p>With shared tables, a migration runs once and the usual zero-downtime rules apply; see <a href="/guides/zero-downtime-database-migrations">zero-downtime migrations on PostgreSQL</a>. With schema or database per tenant, every migration becomes a fleet rollout: record the schema version per tenant, run tenants in batches, make the application tolerate both versions while the rollout is in progress, and expect some tenants to fail and need a retry. That ongoing cost, more than anything at launch, is why I'd start with shared tables and RLS and add dedicated databases only when a customer's contract asks for one. If you want a second opinion on a tenancy model before it sets in, that is part of my <a href="/hire/backend-developer">backend development</a> work.</p>

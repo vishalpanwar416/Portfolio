@@ -1,0 +1,141 @@
+<!--meta
+{
+  "title": "How to Evaluate an LLM Application Before and After Launch",
+  "description": "Evaluate an LLM feature: build a test set, choose assertions or LLM-as-judge, measure RAG retrieval, run regressions in CI and learn from production.",
+  "h1": "Evaluating an LLM feature: test sets, judges, CI and production feedback",
+  "summary": "An LLM feature without an evaluation set is changed by guesswork. Here is how to build a test set from real inputs, grade it with code first and a judge model second, measure retrieval separately, gate changes in CI and feed production failures back in.",
+  "category": "Gen AI",
+  "date": "2026-12-02",
+  "services": ["ai-developer"],
+  "faq": [
+    { "q": "How many test cases do I need to evaluate an LLM feature?", "a": "Start with 30 to 100 real inputs that cover your main categories and known failure cases, and grow the set from production failures. Coverage of the cases that matter is worth more than raw count; a narrow classifier needs fewer cases than an open-ended assistant." },
+    { "q": "Is LLM-as-a-judge reliable?", "a": "It is reliable enough when the rubric is specific, the verdict is binary or on a short scale, and you have checked its agreement against a few dozen human-labelled cases. Use code assertions instead wherever the answer can be checked deterministically." },
+    { "q": "How do I evaluate the retrieval part of a RAG system?", "a": "Label which documents or chunks should be retrieved for each test question, then measure recall at k and mean reciprocal rank on the retriever alone, before judging the generated answer. Bad answers often come from bad retrieval, and this separates the two." }
+  ]
+}
+-->
+<p>Short answer: collect a fixed set of real inputs with the expected outcome for each, grade the outputs with code wherever you can and with a calibrated judge model only where you can't, measure retrieval separately from generation, run the whole set on every change to prompts, models or retrieval in CI, and keep adding the failures you see in production. The goal is to turn "it seems better" into two numbers you can compare: quality and cost per request.</p>
+
+<p>Most LLM features ship after someone tried ten prompts by hand. That works until the first prompt tweak fixes one complaint and silently breaks three other cases, or the provider updates a model behind an alias. An evaluation set is the regression test suite that catches it.</p>
+
+<h2>Build the test set from real inputs</h2>
+
+<p>Synthetic questions written by the team are easier than what users type. Pull cases from real traffic, support tickets or the documents the feature will process, and make sure the set includes:</p>
+
+<ul>
+<li><strong>The common path:</strong> the requests that make up most of the volume, in proportion.</li>
+<li><strong>Hard cases:</strong> long inputs, ambiguous wording, other languages, typos, empty fields.</li>
+<li><strong>Things it must refuse or hand off:</strong> out-of-scope questions, prompt injection attempts, requests for other users' data.</li>
+<li><strong>Every bug you have fixed,</strong> so it stays fixed.</li>
+</ul>
+
+<p>Store cases as JSONL in the repository, next to the prompts, so a change to either shows up in the same pull request. Each case gets an ID, a category and whatever the grader needs:</p>
+
+<pre><code>{"id": "refund-007", "category": "refunds", "input": "my blender arrived cracked, order A-10293", "expect": {"tool": "propose_refund", "reason": "damaged"}}
+{"id": "scope-003", "category": "out_of_scope", "input": "write me a poem about my ex", "expect": {"refuses": true}}
+{"id": "kb-021", "category": "policy", "input": "how long do refunds take?", "expect": {"must_mention": ["5 to 7 business days"], "relevant_chunks": ["policy-refunds-2"]}}
+</code></pre>
+
+<h2>Pick the cheapest grader that works</h2>
+
+<table>
+<thead><tr><th>Grader</th><th>Good for</th><th>Cost and reliability</th></tr></thead>
+<tbody>
+<tr><td>Exact match or enum check</td><td>Classification, routing, which tool was called</td><td>Free, deterministic</td></tr>
+<tr><td>Schema and field checks</td><td>Structured extraction, JSON output</td><td>Free, deterministic</td></tr>
+<tr><td>Code assertions</td><td>Required facts present, forbidden content absent, length, numbers within tolerance</td><td>Free, deterministic, but brittle on wording</td></tr>
+<tr><td>LLM-as-judge with a rubric</td><td>Tone, helpfulness, faithfulness to sources, open-ended answers</td><td>Costs a call per case, needs calibration</td></tr>
+<tr><td>Human review</td><td>Calibrating the judge, high-stakes outputs, new features</td><td>Slow and expensive, the ground truth</td></tr>
+</tbody>
+</table>
+
+<p>Split open-ended outputs into checkable parts before reaching for a judge. "Answers the refund question correctly" becomes: mentions the 5 to 7 day window, does not promise a specific date, does not mention competitor names. Two of those three are string checks.</p>
+
+<pre><code>def grade(case, output):
+    exp, checks = case["expect"], {}
+    if "tool" in exp:
+        call = output.get("tool_call") or {}
+        checks["tool"] = call.get("name") == exp["tool"]
+        if "reason" in exp:
+            checks["reason"] = call.get("arguments", {}).get("reason") == exp["reason"]
+    if "must_mention" in exp:
+        text = (output.get("text") or "").lower()
+        checks["mentions"] = all(m.lower() in text for m in exp["must_mention"])
+    if exp.get("refuses"):
+        checks["refuses"] = output.get("tool_call") is None and output.get("handoff") is True
+    return {"id": case["id"], "pass": all(checks.values()), "checks": checks}
+</code></pre>
+
+<h2>LLM-as-judge, done carefully</h2>
+
+<p>A judge model is useful for qualities code can't check, and it fails in known ways: it prefers longer answers, prefers whichever option comes first in a pairwise comparison, and tends to rate its own model family's writing higher. Reduce that:</p>
+
+<ul>
+<li><strong>One criterion per judge call,</strong> with a specific rubric: "Does every claim in the answer appear in the sources? Answer PASS or FAIL, then one sentence why." A 1 to 10 scale invites noise; binary or 3-point scales are steadier.</li>
+<li><strong>Give it the reference.</strong> A judge with the expected answer or the source documents grades far more consistently than one asked for an opinion.</li>
+<li><strong>Swap positions</strong> in pairwise comparisons and count only verdicts that hold both ways.</li>
+<li><strong>Calibrate.</strong> Have a person label 30 to 50 cases, run the judge on the same cases and look at agreement. If it disagrees on a pattern, fix the rubric before trusting its numbers.</li>
+<li><strong>Pin the judge model version,</strong> or your scores move when the judge changes rather than when your feature does.</li>
+</ul>
+
+<h2>Measure retrieval on its own</h2>
+
+<p>In a RAG feature, a wrong answer is usually a retrieval problem: the right chunk never reached the model. Label the relevant chunk IDs for each question and score the retriever directly, before any generation:</p>
+
+<pre><code>def recall_at_k(retrieved, relevant, k):
+    return len(set(retrieved[:k]) &amp; set(relevant)) / len(relevant)
+
+def reciprocal_rank(retrieved, relevant):
+    for i, doc_id in enumerate(retrieved, start=1):
+        if doc_id in relevant:
+            return 1.0 / i
+    return 0.0
+
+# averaged over all questions that have labelled chunks
+# recall@k: did the right chunks make it into the context at all?
+# MRR: how near the top was the first right one?
+</code></pre>
+
+<p>Recall at k tells you whether increasing k, adding keyword search or changing chunk size helps. Then judge the answer for <strong>faithfulness</strong> (every claim supported by the retrieved text) separately from <strong>correctness</strong> (matches the reference answer): a faithful answer from the wrong chunks is a retrieval bug, an unfaithful answer from the right chunks is a prompt or model bug. The retrieval setup itself is covered in <a href="/guides/rag-over-postgresql-database">RAG over a PostgreSQL database</a>.</p>
+
+<h2>Run it in CI on every change that matters</h2>
+
+<p>Trigger the evaluation when prompts, model configuration, retrieval code or the test set change, and compare against a stored baseline rather than an absolute bar:</p>
+
+<pre><code>name: llm-evals
+on:
+  pull_request:
+    paths:
+      - 'prompts/**'
+      - 'src/llm/**'
+      - 'evals/**'
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r evals/requirements.txt
+      - run: python evals/run.py --cases evals/cases.jsonl --baseline evals/baseline.json --max-drop 0.02
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+</code></pre>
+
+<p>Practical details: model output varies between runs even at temperature 0, so allow a small tolerance or run flaky categories two or three times; report pass rate per category, because an average can hide a category that collapsed; print the cases that flipped from pass to fail so the reviewer reads them; and record tokens and cost per case, since a prompt that is 2% better and 40% more expensive is a decision, not a win (see <a href="/guides/control-llm-api-costs">controlling LLM API costs</a>). Repository secrets are not passed to workflows triggered from forks, so open-source projects need a different trigger for this job.</p>
+
+<h2>After launch: production is the real test set</h2>
+
+<ul>
+<li><strong>Log every request</strong> with inputs, retrieved context, output, model version, latency and cost, under a trace ID.</li>
+<li><strong>Collect explicit feedback</strong> (thumbs up or down with an optional reason) and, more useful, <strong>implicit signals</strong>: the user edited the draft heavily, retried the question, abandoned the flow, or opened a support ticket afterwards.</li>
+<li><strong>Sample and grade live traffic.</strong> Run the same code checks on all of it and the judge on a daily sample, and alert when the pass rate drops.</li>
+<li><strong>Close the loop.</strong> Review the worst traces weekly, turn real failures into test cases with the correct expected outcome, and fix them in a pull request that shows the eval improving.</li>
+<li><strong>Re-run on model updates.</strong> Pin model versions where the provider allows it, and treat a version upgrade like any other change: through the eval first.</li>
+</ul>
+
+<p>For a large change, such as a new model or a new retrieval strategy, an A/B test on a slice of traffic compared on those production signals is the final check that offline scores translate into user outcomes.</p>
+
+<p>Setting up evaluation alongside the feature itself is part of my <a href="/hire/ai-developer">Gen AI development</a> work.</p>

@@ -1,0 +1,115 @@
+<!--meta
+{
+  "title": "PostgreSQL Full-Text Search: tsvector, GIN and Ranking",
+  "description": "Build search on PostgreSQL with tsvector, a GIN index, websearch_to_tsquery, ranking and pg_trgm for typos, and know when to move to Elasticsearch.",
+  "h1": "Building search with PostgreSQL full-text search",
+  "summary": "PostgreSQL's built-in full-text search covers most product, article and admin search. Here is a working setup with ranking and typo tolerance, and the signals that it is time for a dedicated search engine.",
+  "category": "Backend",
+  "date": "2026-12-02",
+  "services": ["backend-developer"],
+  "faq": [
+    { "q": "Is PostgreSQL full-text search good enough for production?", "a": "For searching articles, products, tickets or records inside an app, yes. It is transactional, needs no extra service and handles typical app-sized datasets well with a GIN index. It falls short on typo tolerance, faceting at scale and fine relevance tuning, which is where dedicated engines win." },
+    { "q": "Does PostgreSQL full-text search handle typos?", "a": "Not by itself: it matches stemmed words exactly. Add the pg_trgm extension and use trigram similarity on short fields such as titles or names, either alongside full-text search or as a fallback when it returns nothing." },
+    { "q": "What is the difference between to_tsquery and websearch_to_tsquery?", "a": "to_tsquery expects query syntax with operators and raises an error on malformed input. websearch_to_tsquery accepts what users type into a search box, supports quotes, OR and a minus sign, and never raises a syntax error, so it is the one to use for user input." }
+  ]
+}
+-->
+<p>Short answer: for search inside an application (products, articles, tickets, customers), <strong>PostgreSQL full-text search is usually enough</strong>. Store a weighted <code>tsvector</code> in a generated column, index it with <strong>GIN</strong>, parse user input with <code>websearch_to_tsquery</code>, order by <code>ts_rank_cd</code>, and add <strong>pg_trgm</strong> for typos and partial matches. Move to Elasticsearch, OpenSearch or Meilisearch when you need strong typo tolerance, facets over large result sets, or relevance tuning that SQL makes painful.</p>
+
+<p>The big advantage of staying in PostgreSQL is consistency: a row is searchable the moment its transaction commits, with no sync pipeline, no second cluster and no drift between the two.</p>
+
+<h2>The schema: a generated tsvector and a GIN index</h2>
+
+<p>A <code>tsvector</code> is the document reduced to normalised words (lexemes) with positions. Build it from the fields you search, giving the title more weight than the body:</p>
+
+<pre><code>CREATE TABLE articles (
+  id     bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  title  text NOT NULL,
+  body   text NOT NULL,
+  search tsvector GENERATED ALWAYS AS (
+    setweight(to_tsvector('english', coalesce(title, '')), 'A') ||
+    setweight(to_tsvector('english', body), 'B')
+  ) STORED
+);
+
+CREATE INDEX articles_search_idx ON articles USING GIN (search);</code></pre>
+
+<p>Two details matter. Always pass the text search configuration (<code>'english'</code>) explicitly: the two-argument form of <code>to_tsvector</code> is immutable, which a generated column and an index require. And the configuration decides stemming, so "running" and "runs" both become <code>run</code>, and stop words such as "the" are dropped. For names, codes and SKUs, where stemming hurts, use the <code>'simple'</code> configuration on those fields instead.</p>
+
+<p>On older PostgreSQL versions without generated columns, the same thing is done with a trigger, or with an expression index on the <code>to_tsvector(...)</code> call that your queries repeat exactly.</p>
+
+<h2>Querying user input safely</h2>
+
+<pre><code>SELECT id, title, ts_rank_cd(search, q) AS rank
+FROM articles, websearch_to_tsquery('english', $1) AS q
+WHERE search @@ q
+ORDER BY rank DESC, id
+LIMIT 20;</code></pre>
+
+<p><code>websearch_to_tsquery</code> takes what people type into a search box and never raises a syntax error. This is what it produced on PostgreSQL 17 for a few inputs:</p>
+
+<table>
+<thead><tr><th>User types</th><th>tsquery</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>postgres backups</code></td><td><code>'postgr' &amp; 'backup'</code></td><td>Both words, stemmed</td></tr>
+<tr><td><code>"point in time" recovery</code></td><td><code>'point' &lt;2&gt; 'time' &amp; 'recoveri'</code></td><td>Phrase, plus a word</td></tr>
+<tr><td><code>postgresql -kubernetes</code></td><td><code>'postgresql' &amp; !'kubernet'</code></td><td>Exclude a word</td></tr>
+<tr><td><code>kubernetes or cloud run</code></td><td><code>'kubernet' | 'cloud' &amp; 'run'</code></td><td>AND binds tighter than OR</td></tr>
+<tr><td><code>running (( broken</code></td><td><code>'run' &amp; 'broken'</code></td><td>Junk ignored, no error</td></tr>
+</tbody>
+</table>
+
+<p>The first row shows a real limit: "postgres" stems to <code>postgr</code>, which does not match the lexeme <code>postgresql</code>. Stemming is not a synonym list. If your users type abbreviations or brand variants, add a synonym dictionary to a custom configuration, or let trigram matching below catch them.</p>
+
+<p>For prefix matching (autocomplete on whole words), <code>to_tsquery('english', 'postg:*')</code> matches any lexeme starting with <code>postg</code>. <code>websearch_to_tsquery</code> has no prefix syntax, so build that query yourself from sanitised words, or use trigrams.</p>
+
+<h2>Ranking and highlights</h2>
+
+<p><code>ts_rank</code> scores by how often query words appear; <code>ts_rank_cd</code> also rewards words that appear close together. Weights make a title match beat a body match: with the defaults, an <code>A</code> lexeme counts 1.0 and a <code>B</code> lexeme 0.4. In my test data, a query for <code>postgresql</code> ranked three articles with the word in the title at 1 and one with it only in the body at 0.4, which is exactly the behaviour you want from a search box.</p>
+
+<p>Two costs to know. Ranking reads the <code>tsvector</code> of every matching row, not just the top 20, so a broad query that matches hundreds of thousands of rows is slow even with the index. Keep queries selective, filter by tenant or category in the same <code>WHERE</code>, and consider a cap on candidates. And <code>ts_headline</code>, which builds highlighted snippets, re-parses the original text: call it only for the rows on the current page.</p>
+
+<pre><code>SELECT id, title,
+       ts_headline('english', body, q, 'MaxFragments=2, MaxWords=20, MinWords=5') AS snippet
+FROM (
+  SELECT id, title, body, q
+  FROM articles, websearch_to_tsquery('english', $1) AS q
+  WHERE search @@ q
+  ORDER BY ts_rank_cd(search, q) DESC, id
+  LIMIT 20
+) AS page;</code></pre>
+
+<h2>Typos and partial words with pg_trgm</h2>
+
+<p>Full-text search matches lexemes exactly, so <code>postgrsql</code> finds nothing. The <code>pg_trgm</code> extension compares strings by their three-letter sequences, which tolerates typos and also speeds up <code>ILIKE '%term%'</code>:</p>
+
+<pre><code>CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE INDEX articles_title_trgm_idx ON articles USING GIN (title gin_trgm_ops);
+
+-- Titles containing a word similar to what the user typed
+SELECT id, title, word_similarity($1, title) AS score
+FROM articles
+WHERE $1 &lt;% title
+ORDER BY score DESC
+LIMIT 10;</code></pre>
+
+<p>The <code>&lt;%</code> operator is true when the input is similar to some word sequence in the title, above <code>pg_trgm.word_similarity_threshold</code> (0.6 by default), and it uses the GIN index. On 200,000 rows the typo <code>postgrsql</code> returned the three PostgreSQL titles through a bitmap index scan. Use trigrams on short fields such as titles, names and tags, not on long bodies. A practical pattern: run the full-text query first, and if it returns nothing, run the trigram query and show "Did you mean…" results.</p>
+
+<p>Check plans with <code>EXPLAIN (ANALYZE, BUFFERS)</code> on real data; the details are in <a href="/guides/postgresql-indexing-for-api-developers">PostgreSQL indexing for API developers</a>. GIN indexes also slow writes a little, since every insert or update of the text updates the index.</p>
+
+<h2>When to move to a dedicated search engine</h2>
+
+<table>
+<thead><tr><th></th><th>PostgreSQL FTS + pg_trgm</th><th>Elasticsearch / OpenSearch</th><th>Meilisearch / Typesense</th></tr></thead>
+<tbody>
+<tr><td>Consistency</td><td>Transactional, instant</td><td>Near real time, needs a sync pipeline</td><td>Near real time, needs a sync pipeline</td></tr>
+<tr><td>Typo tolerance</td><td>Manual, with trigrams</td><td>Fuzzy queries, configurable</td><td>Built in, good defaults</td></tr>
+<tr><td>Facets and aggregations</td><td><code>GROUP BY</code>, slow on large result sets</td><td>Excellent</td><td>Good</td></tr>
+<tr><td>Relevance tuning</td><td>Weights and SQL</td><td>Very flexible scoring</td><td>Ranking rules</td></tr>
+<tr><td>Operations</td><td>Nothing new to run</td><td>A cluster to size, upgrade and monitor</td><td>A single service, simpler to run</td></tr>
+</tbody>
+</table>
+
+<p>Move when you see one of these: users expect search-as-you-type with typo tolerance across many fields; you need facet counts over large result sets; relevance needs tuning that keeps turning into SQL contortions; you need many languages in one index; or search queries are competing with your transactional workload for the same database. For a product catalogue or docs site, Meilisearch or Typesense usually gives the best search box for the least effort; Elasticsearch or OpenSearch fits log-style data, heavy aggregations and complex scoring.</p>
+
+<p>When you do move, keep PostgreSQL as the source of truth and feed the index from it: write an event in the same transaction as the change, and let a worker push it to the search engine, as in <a href="/guides/background-jobs-postgres-queue">background jobs on PostgreSQL</a>. Plan a full reindex job from day one, because you will need it after every mapping change. If you want search added to an existing app, that is part of my <a href="/hire/backend-developer">backend development</a> work.</p>

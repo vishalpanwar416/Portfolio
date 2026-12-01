@@ -1,0 +1,119 @@
+<!--meta
+{
+  "title": "pgvector vs Pinecone, Qdrant, Weaviate: When to Switch",
+  "description": "pgvector or a dedicated vector database? Memory maths, HNSW vs IVFFlat, filtered search, operating cost, and the signals that it is time to move.",
+  "h1": "pgvector vs a dedicated vector database: when PostgreSQL is enough",
+  "summary": "For most products, pgvector inside the PostgreSQL you already run is the right vector store. Here is how far it goes, how to choose between HNSW and IVFFlat, where filtered search breaks, and the concrete signals that justify Pinecone, Qdrant or Weaviate.",
+  "category": "Gen AI",
+  "date": "2026-12-02",
+  "services": ["ai-developer", "backend-developer"],
+  "faq": [
+    { "q": "How many vectors can pgvector handle?", "a": "Millions per table is routine; the practical limit is whether the HNSW index fits in the database server's memory. At 1,536 dimensions, one million float32 vectors are about 6 GB of raw data before index overhead, and halfvec halves that." },
+    { "q": "Should I use HNSW or IVFFlat in pgvector?", "a": "HNSW for most applications: better speed at the same recall, no training step, and it handles inserts well. IVFFlat builds faster and uses less memory, but must be built after the data is loaded and loses recall as the data drifts unless you rebuild it." },
+    { "q": "When should I move from pgvector to a dedicated vector database?", "a": "When the vector index no longer fits in memory you can afford on the primary, when heavy filtered search keeps missing results, or when embedding writes and rebuilds start hurting your transactional workload. Measure one of these first; don't move on vector count alone." }
+  ]
+}
+-->
+<p>Short answer: if you already run PostgreSQL, start with <strong>pgvector</strong>. Up to a few million vectors it gives you approximate search with an HNSW index, ordinary SQL filters and joins, transactions with the rows the vectors came from, and no second system to keep in sync. Move to a dedicated vector database such as Pinecone, Qdrant or Weaviate when you hit a specific limit: the index no longer fits in memory on your primary, filtered queries keep returning too few results, or embedding writes start to hurt the transactional workload. Vector count on its own is not a reason.</p>
+
+<h2>What you are choosing between</h2>
+
+<table>
+<thead><tr><th></th><th>pgvector</th><th>Pinecone</th><th>Qdrant</th><th>Weaviate</th></tr></thead>
+<tbody>
+<tr><td>Runs as</td><td>A PostgreSQL extension, wherever your Postgres runs</td><td>Managed service only</td><td>Open source, self-hosted or managed cloud</td><td>Open source, self-hosted or managed cloud</td></tr>
+<tr><td>Filtering</td><td>Full SQL, but applied after the approximate index scan</td><td>Metadata filters and namespaces</td><td>Payload indexes used during graph search</td><td>Filters combined with vector search</td></tr>
+<tr><td>Keyword plus vector</td><td>Yourself, with full-text search and rank fusion in SQL</td><td>Sparse-dense vectors</td><td>Sparse vectors and fusion queries</td><td>Built-in hybrid (BM25 and vector)</td></tr>
+<tr><td>Consistency with app data</td><td>Same transaction, same backup</td><td>Separate system, synced by you</td><td>Separate system, synced by you</td><td>Separate system, synced by you</td></tr>
+<tr><td>Scaling model</td><td>Scale the database: bigger instance, read replicas, partitioning</td><td>Handled by the service</td><td>Sharding and replication across nodes</td><td>Sharding and replication across nodes</td></tr>
+<tr><td>Extra cost</td><td>Memory and CPU on a server you already pay for</td><td>Usage-based bill</td><td>Nodes or a cloud plan, plus operations if self-hosted</td><td>Nodes or a cloud plan, plus operations if self-hosted</td></tr>
+</tbody>
+</table>
+
+<p>The column that matters most for a typical product is consistency. With pgvector, deleting a document deletes its chunks in the same transaction, and a tenant filter is a <code>WHERE</code> clause your existing row-level security can enforce. With an external store, every insert, update and delete has to be propagated, and a missed delete means search results pointing at data that no longer exists.</p>
+
+<h2>Do the memory maths first</h2>
+
+<p>An HNSW index performs well when it stays in memory. Raw vector size is easy to estimate: dimensions × 4 bytes for <code>vector</code> (float32), × 2 for <code>halfvec</code>.</p>
+
+<table>
+<thead><tr><th>Vectors</th><th>768 dims, vector</th><th>1,536 dims, vector</th><th>1,536 dims, halfvec</th></tr></thead>
+<tbody>
+<tr><td>100,000</td><td>0.3 GB</td><td>0.6 GB</td><td>0.3 GB</td></tr>
+<tr><td>1,000,000</td><td>3.1 GB</td><td>6.1 GB</td><td>3.1 GB</td></tr>
+<tr><td>10,000,000</td><td>31 GB</td><td>61 GB</td><td>31 GB</td></tr>
+</tbody>
+</table>
+
+<p>The table stores the vectors and the HNSW index stores them again plus graph links, so budget at least twice the raw figure and measure the real size with <code>pg_relation_size</code> after a test build. If your vectors at 12 months' growth fit comfortably in the RAM of a database instance you are willing to pay for, pgvector is fine. If they need a server several times larger than the rest of your workload, a separate system starts to make sense.</p>
+
+<p>Before moving, shrink the vectors. pgvector indexes <code>vector</code> up to 2,000 dimensions and <code>halfvec</code> up to 4,000, and an expression index can store half precision while the table keeps full precision:</p>
+
+<pre><code>CREATE INDEX chunks_embedding_half_idx
+  ON chunks USING hnsw ((embedding::halfvec(1536)) halfvec_cosine_ops);
+
+SELECT id
+FROM chunks
+ORDER BY embedding::halfvec(1536) &lt;=&gt; $1::halfvec(1536)
+LIMIT 10;
+</code></pre>
+
+<p>Many embedding models also support shorter output dimensions. Check recall on your own data before relying on either reduction.</p>
+
+<h2>HNSW vs IVFFlat</h2>
+
+<table>
+<thead><tr><th></th><th>HNSW</th><th>IVFFlat</th></tr></thead>
+<tbody>
+<tr><td>Query speed at the same recall</td><td>Better</td><td>Worse</td></tr>
+<tr><td>Build time and memory</td><td>Slower, more memory</td><td>Faster, less memory</td></tr>
+<tr><td>Can be built on an empty table</td><td>Yes</td><td>No: clusters are computed from existing rows</td></tr>
+<tr><td>Inserts after build</td><td>Handled well</td><td>Recall degrades as data drifts from the original clusters</td></tr>
+<tr><td>Main knobs</td><td><code>m</code>, <code>ef_construction</code>; query-time <code>hnsw.ef_search</code> (default 40)</td><td><code>lists</code>; query-time <code>ivfflat.probes</code> (default 1)</td></tr>
+</tbody>
+</table>
+
+<pre><code>-- HNSW (defaults shown explicitly)
+CREATE INDEX ON chunks USING hnsw (embedding vector_cosine_ops)
+  WITH (m = 16, ef_construction = 64);
+SET hnsw.ef_search = 100;          -- higher: better recall, slower
+
+-- IVFFlat: build after loading data; lists ≈ rows / 1000 up to 1M rows
+CREATE INDEX ON chunks USING ivfflat (embedding vector_cosine_ops)
+  WITH (lists = 1000);
+SET ivfflat.probes = 32;           -- start near sqrt(lists)
+</code></pre>
+
+<p>Pick HNSW unless build time or memory is the constraint. For large builds, raise <code>maintenance_work_mem</code> so the graph is built in memory, and let PostgreSQL use parallel workers through <code>max_parallel_maintenance_workers</code>. Build with <code>CREATE INDEX CONCURRENTLY</code> on a live table.</p>
+
+<h2>Filtered search is where pgvector struggles first</h2>
+
+<p>With an approximate index, PostgreSQL walks the index for the nearest candidates and then applies your <code>WHERE</code> clause. The pgvector documentation gives the arithmetic: if a filter matches 10% of rows and <code>hnsw.ef_search</code> is 40, only about 4 rows survive on average, even with <code>LIMIT 10</code>. Selective filters, such as one tenant among thousands, can return nothing.</p>
+
+<p>Fixes, in the order I would try them:</p>
+
+<ol>
+<li><strong>Iterative index scans</strong> (pgvector 0.8 and later) keep scanning until enough rows pass the filter: <code>SET hnsw.iterative_scan = strict_order;</code> with <code>hnsw.max_scan_tuples</code> as the ceiling.</li>
+<li><strong>Exact search for small subsets.</strong> If a tenant has 20,000 chunks, a B-tree on <code>tenant_id</code> and an exact distance sort over those rows is fast and has perfect recall. The planner picks this when the filter is selective enough; check with <code>EXPLAIN</code>.</li>
+<li><strong>Partial indexes</strong> for a few common filter values: <code>CREATE INDEX ... WHERE category = 'policy'</code>.</li>
+<li><strong>Partitioning</strong> by tenant or category, with an index per partition.</li>
+</ol>
+
+<p>Dedicated engines such as Qdrant apply indexed filters during the graph traversal itself, which keeps recall stable under restrictive filters. If your core query is "nearest neighbours among the 0.1% of rows matching five conditions" at high volume, that is a genuine reason to switch.</p>
+
+<h2>Operating cost is more than the bill</h2>
+
+<p>pgvector adds load to a system you already back up, monitor and secure: index builds use memory and CPU on the primary, updated vectors leave dead tuples for vacuum, and large indexes lengthen restores. A read replica dedicated to search traffic isolates most of that.</p>
+
+<p>A separate vector database adds a sync pipeline (an outbox table or change data capture, retries, backfills, a reconciliation job for drift), another service to secure and monitor, another vendor contract, and a data-residency question if it is a managed service in another region. For a team of a few engineers, that is often a bigger cost than the hardware. A database-backed queue is enough to drive the sync; see <a href="/guides/background-jobs-postgres-queue">background jobs on PostgreSQL</a>.</p>
+
+<h2>Signals that it is time to move</h2>
+
+<ul>
+<li>The HNSW index no longer fits in the memory of the largest instance you are willing to run as a primary or replica.</li>
+<li>Filtered queries still miss results after iterative scans, partial indexes and partitioning.</li>
+<li>Bulk re-embedding or index rebuilds visibly slow down checkout, login or other transactional paths, even on a replica setup.</li>
+<li>You need features you would otherwise build yourself: multi-vector search, built-in quantisation with rescoring, or per-tenant isolation at very high tenant counts.</li>
+</ul>
+
+<p>If you do move, keep PostgreSQL as the source of truth, store only IDs and filter fields in the vector database, and fetch the content from Postgres after search. Rebuilding the vector store is then a backfill, not a data migration. How the search fits into a full RAG pipeline is covered in <a href="/guides/rag-over-postgresql-database">RAG over a PostgreSQL database</a>, and if you want help sizing or migrating a vector workload, that is part of my <a href="/hire/ai-developer">Gen AI development</a> work.</p>

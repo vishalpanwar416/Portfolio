@@ -1,0 +1,114 @@
+<!--meta
+{
+  "title": "Aurora vs RDS PostgreSQL: Cost, Failover, When to Use",
+  "description": "Aurora PostgreSQL vs RDS PostgreSQL and Aurora Serverless v2: how storage, I/O pricing, failover and replicas differ, and which fits your workload.",
+  "h1": "Aurora PostgreSQL vs RDS PostgreSQL: which one to run",
+  "summary": "RDS PostgreSQL is the cheaper, simpler default for small and steady databases. Aurora earns its price with faster failover, shared-storage replicas and storage that grows by itself; Serverless v2 fits spiky or idle workloads.",
+  "category": "DevOps & cloud",
+  "date": "2026-12-02",
+  "services": ["devops-engineer", "backend-developer"],
+  "caseStudies": ["splink-pro"],
+  "faq": [
+    { "q": "Is Aurora PostgreSQL compatible with normal PostgreSQL?", "a": "For application code, yes: same wire protocol, drivers, SQL and most extensions. The storage layer underneath is AWS's own, so a few things differ, such as which extensions and versions are available and how storage is billed. Check the extension list for the version you plan to use." },
+    { "q": "Does Aurora Serverless v2 scale to zero?", "a": "On recent engine versions it can: with a minimum capacity of 0 ACUs the instance pauses after a period with no connections and resumes on the next one, which takes seconds. Older versions have a non-zero minimum, so you always pay for some capacity." },
+    { "q": "Should I choose Aurora Standard or Aurora I/O-Optimized?", "a": "AWS's own rule of thumb: if I/O charges are more than about a quarter of your Aurora bill, I/O-Optimized is likely cheaper. Start on Standard, watch the I/O line in Cost Explorer for a month, then decide; you can switch between them." }
+  ]
+}
+-->
+<p>Short answer: for a new product with a small or steady database, <strong>RDS for PostgreSQL</strong> is the cheaper and simpler default. Pick <strong>Aurora PostgreSQL</strong> when you need failover in seconds rather than a minute or two, several read replicas with near-zero lag, or storage you never have to resize. Pick <strong>Aurora Serverless v2</strong> when load is spiky or the database sits idle much of the day, such as staging, internal tools or a B2B app used in office hours.</p>
+
+<p>All three speak the same PostgreSQL, so your application code does not change between them. What changes is the storage architecture, and with it the bill and the failure behaviour.</p>
+
+<h2>How they differ</h2>
+
+<table>
+<thead><tr><th></th><th>RDS PostgreSQL</th><th>Aurora PostgreSQL (provisioned)</th><th>Aurora Serverless v2</th></tr></thead>
+<tbody>
+<tr><td>Storage</td><td>EBS volume (gp3 or io2) you size; can grow automatically</td><td>Shared cluster volume, six copies across three AZs, grows and shrinks by itself</td><td>Same as Aurora</td></tr>
+<tr><td>Compute</td><td>Instance class</td><td>Instance class</td><td>ACUs that scale up and down in small steps</td></tr>
+<tr><td>Smallest size</td><td>Micro burstable instances</td><td>Medium burstable instances</td><td>0 or 0.5 ACU minimum, by version</td></tr>
+<tr><td>I/O billing</td><td>Included in the storage type (baseline IOPS on gp3)</td><td>Per request on Standard, or included on I/O-Optimized</td><td>Same as Aurora</td></tr>
+<tr><td>High availability</td><td>Multi-AZ standby, or a Multi-AZ DB cluster with two readable standbys</td><td>Any replica can be promoted; storage is already multi-AZ</td><td>Same as Aurora</td></tr>
+<tr><td>Typical failover</td><td>About one to two minutes (Multi-AZ instance); faster with a Multi-AZ DB cluster</td><td>Usually under 30 seconds</td><td>Same as Aurora</td></tr>
+<tr><td>Read replicas</td><td>Asynchronous copies with their own storage</td><td>Up to 15, sharing the cluster volume, lag usually in milliseconds</td><td>Same, and can mix with provisioned</td></tr>
+</tbody>
+</table>
+
+<p>Failover times are AWS's typical figures, not guarantees. Your application's reconnect logic (DNS caching, connection pool settings) often adds more than the database does, so test it.</p>
+
+<h2>Cost: where each one is cheaper</h2>
+
+<p>Prices differ by region and instance family, so take the numbers from the RDS and Aurora pricing pages for your region. These are the patterns that hold:</p>
+
+<ul>
+<li><strong>Small databases: RDS wins.</strong> RDS goes down to micro instances and a small gp3 volume. Aurora's smallest provisioned instance is larger, and Aurora instances cost more than the same RDS instance class.</li>
+<li><strong>High availability: closer than it looks.</strong> RDS Multi-AZ pays for a standby you cannot read from. Aurora's storage is already replicated across three AZs; the second instance you add for failover is also a usable read replica.</li>
+<li><strong>Storage: Aurora bills what you use.</strong> RDS bills the volume you allocated, even when half empty. Aurora bills the data stored, and the volume shrinks again when you drop data.</li>
+<li><strong>I/O: the line that surprises people.</strong> On Aurora Standard, every read and write that reaches storage is billed per million requests. A write-heavy or badly indexed workload can make I/O the largest item on the bill. Aurora I/O-Optimized removes I/O charges in exchange for higher instance and storage prices. AWS suggests it once I/O is more than about 25% of your Aurora spend.</li>
+</ul>
+
+<p>Before blaming the engine for I/O cost, look at the queries. Sequential scans on large tables are the usual cause, and an index fixes the bill and the latency together; see <a href="/guides/postgresql-indexing-for-api-developers">PostgreSQL indexing for API developers</a>.</p>
+
+<h2>Aurora Serverless v2 in practice</h2>
+
+<p>Serverless v2 measures capacity in Aurora Capacity Units (ACUs); one ACU is about 2 GiB of memory with matching CPU and network. You set a minimum and maximum, and the instance scales within that range in half-ACU steps while running, without dropping connections.</p>
+
+<p>It is a good fit for:</p>
+
+<ul>
+<li>Development, staging and preview databases that are idle at night. On engine versions that support a 0-ACU minimum, an idle instance pauses and you pay only for storage.</li>
+<li>Production workloads with sharp daily peaks, where a provisioned instance sized for the peak sits mostly idle.</li>
+<li>Read replicas that scale independently of the writer.</li>
+</ul>
+
+<p>It is a poor fit for a database that is busy all day at a steady level: per hour of the same capacity, ACUs cost more than a provisioned instance, and a reserved instance widens the gap. Also note that the buffer cache shrinks as capacity scales down, so the first queries after a quiet period can be slower. Set the minimum high enough that your working set stays in memory during business hours.</p>
+
+<p>A minimal Terraform sketch of a Serverless v2 cluster (AWS provider v6):</p>
+
+<pre><code>resource "aws_rds_cluster" "main" {
+  cluster_identifier          = "app"
+  engine                      = "aurora-postgresql"
+  engine_version              = "16.6"
+  database_name               = "app"
+  master_username             = "app_admin"
+  manage_master_user_password = true
+  storage_encrypted           = true
+  db_subnet_group_name        = aws_db_subnet_group.main.name
+  vpc_security_group_ids      = [aws_security_group.db.id]
+
+  serverlessv2_scaling_configuration {
+    min_capacity             = 0
+    max_capacity             = 8
+    seconds_until_auto_pause = 3600
+  }
+}
+
+resource "aws_rds_cluster_instance" "writer" {
+  cluster_identifier = aws_rds_cluster.main.id
+  instance_class     = "db.serverless"
+  engine             = aws_rds_cluster.main.engine
+  engine_version     = aws_rds_cluster.main.engine_version
+}
+</code></pre>
+
+<p><code>manage_master_user_password</code> stores the password in Secrets Manager instead of in Terraform state. Check which engine versions support a minimum of 0 in your region before relying on auto-pause; on others, use 0.5.</p>
+
+<h2>Operational differences that matter</h2>
+
+<ul>
+<li><strong>Version upgrades</strong> work similarly on both, including blue/green deployments for major upgrades with a short switchover.</li>
+<li><strong>Cloning:</strong> Aurora can clone a cluster in minutes using copy-on-write storage, which is useful for testing a migration against production-sized data. RDS restores from a snapshot, which takes longer for large databases.</li>
+<li><strong>Cross-region:</strong> Aurora Global Database replicates to other regions with low lag and supports managed failover. RDS offers cross-region read replicas.</li>
+<li><strong>Portability:</strong> RDS is ordinary PostgreSQL on a disk, so leaving AWS is a <code>pg_dump</code> or logical replication away. Leaving Aurora works the same way at the SQL level; you just lose its storage features.</li>
+</ul>
+
+<h2>Which one I would pick</h2>
+
+<ul>
+<li>MVP or small product, one region, can tolerate a minute or two of failover: <strong>RDS PostgreSQL</strong>, Multi-AZ once you have paying users.</li>
+<li>Read-heavy product that needs replicas, or an SLA where a two-minute failover hurts: <strong>Aurora provisioned</strong>.</li>
+<li>Non-production environments, or spiky and idle-heavy workloads: <strong>Aurora Serverless v2</strong>.</li>
+<li>Steady, heavy load with a known size: provisioned instances with reserved pricing on either engine; then compare Aurora I/O-Optimized against RDS with gp3 for your actual I/O.</li>
+</ul>
+
+<p>Splink Pro runs on Aurora, provisioned in Terraform alongside ECS Fargate; the setup for the API side is in <a href="/guides/deploy-api-ecs-fargate-terraform">deploying an API to ECS Fargate with Terraform</a>. If you want help choosing or sizing a database, that is part of my <a href="/hire/devops-engineer">DevOps work</a>.</p>

@@ -25,7 +25,7 @@ Goal: clients searching "freelance backend developer India", "hire DevOps / SRE 
   - `vercel.json` rewrites the clean URLs to `<path>/index.html` and redirects trailing slashes.
 - **Home page**: the build also puts a static summary (services and case-study links) inside
   `#root`, so non-JS crawlers see real content; React replaces it on load.
-- **Sitemap**: `build/sitemap.xml` is generated with every page (42 URLs with the first 25 guides); `lastmod` comes from the git
+- **Sitemap**: `build/sitemap.xml` is generated with every page (67 URLs with 50 guides); `lastmod` comes from the git
   date of the content (`public/sitemap.xml` is a copy for reference).
 - **Leads**: the static pages' forms and the home contact form post to `/api/admin/lead`,
   the same flow as before (admin Leads list, phone push, Leads WhatsApp group). The message
@@ -143,6 +143,15 @@ First batch: 25 guides (7 system design, 6 backend, 6 DevOps & cloud, 3 Gen AI, 
 900 to 1,400 words each. The Go code was compiled, the SQL run on PostgreSQL 16 and the
 Terraform validated; the rest of the code was written carefully but not executed. Worth a
 read-through before relying on a guide in a client conversation.
+
+Second batch (2026-12-02): 25 more (5 per category: URL shortener, chat, feed, file upload,
+multi-tenant SaaS; ECS Fargate vs EKS, ECS Fargate with Terraform, Aurora vs RDS, AWS vs GCP,
+Docker images; Go vs Node.js, Postgres full-text search, idempotency keys, JWT vs sessions,
+Redis caching; LLM tool calling, LLM evals, pgvector vs vector DBs, structured extraction,
+Flutter backends; INP, self-hosted Next.js, structured data, leaving CRA, incident response).
+SQL ran on PostgreSQL 17, Go compiled and tested, Terraform validated against aws provider 6,
+Dockerfiles built, TypeScript type-checked. Not run: Redis commands, pgvector SQL, real cloud
+APIs. Sitemap: 67 URLs.
 
 The target is about 300 pages. Add them in batches of 20 to 30 and check Search Console
 (Pages and Queries) two to four weeks after each batch: if guides sit in "Crawled, currently

@@ -1,0 +1,145 @@
+<!--meta
+{
+  "title": "Chat App Backend Design: WebSockets, Ordering, Receipts",
+  "description": "How to design a 1:1 and group chat backend: WebSocket gateways, per-conversation sequence numbers, read receipts, offline sync, fan-out and push.",
+  "h1": "Designing a chat backend for 1:1 and group messaging",
+  "summary": "Store every message with a per-conversation sequence number before you acknowledge it, push it over WebSockets to whoever is online, and let everyone else catch up by asking for what came after their last sequence number.",
+  "category": "System design",
+  "date": "2026-12-02",
+  "services": ["backend-developer", "go-developer"],
+  "faq": [
+    { "q": "How do chat apps keep messages in order?", "a": "The server assigns each message a sequence number within its conversation, in the same transaction that stores it, and clients sort and sync by that number. Client clocks and arrival order are not reliable enough to order by." },
+    { "q": "Do I need WebSockets for a chat app?", "a": "For live chat, yes in practice: messages and typing indicators flow both ways and need low latency. Server-sent events plus HTTP POST can work for simpler cases, and plain HTTP is still the right tool for history sync and uploads." },
+    { "q": "How does a chat server know when to send a push notification?", "a": "When the recipient has no live connection, or a connected device has not acknowledged the message within a few seconds. Push is the fallback path, not the main delivery channel." }
+  ]
+}
+-->
+<p>Short answer: clients hold a <strong>WebSocket</strong> to a gateway tier. When a message arrives, a chat service stores it with a <strong>per-conversation sequence number</strong> in the same transaction, acknowledges the sender with that number, and publishes it to the gateways holding the other members' connections. Delivery and read receipts are a single "last seen sequence" per member, not a row per message. Offline devices catch up by asking for everything after their last sequence number, and anyone without a live connection gets a <strong>push notification</strong>.</p>
+
+<p>Everything else (typing indicators, presence, media) hangs off that core. Get the storage and numbering right and the rest is plumbing; get them wrong and you chase duplicate and missing messages forever.</p>
+
+<h2>The components</h2>
+
+<ul>
+<li><strong>Gateway:</strong> terminates WebSockets, authenticates the connection, and keeps a map of which users are connected to it. It holds sockets and very little else, so it can be scaled and restarted freely.</li>
+<li><strong>Chat service:</strong> validates membership, assigns sequence numbers, writes messages, updates receipts. Plain request/response logic that is easy to test.</li>
+<li><strong>Message store:</strong> PostgreSQL to start. Messages are append-only and always read by conversation, which partitions well later.</li>
+<li><strong>Pub/sub:</strong> Redis pub/sub or NATS to get a message from the chat service to whichever gateways hold the recipients' connections.</li>
+<li><strong>Push sender:</strong> APNs and FCM for devices that are not connected.</li>
+</ul>
+
+<p>Authenticate the WebSocket during the handshake with a cookie or with a token sent as the first frame, not in the query string, where it ends up in access logs. Send a heartbeat every 20 to 30 seconds so dead connections and idle-timeout proxies are noticed, and have clients reconnect with exponential backoff and jitter so a gateway restart doesn't cause a thundering herd.</p>
+
+<h2>Message IDs and ordering</h2>
+
+<p>Two identifiers do two different jobs:</p>
+
+<ul>
+<li>A <strong>client message ID</strong> (a UUID the app generates before sending) makes sends idempotent. Mobile networks drop acks, apps retry, and the retry must not create a second message.</li>
+<li>A <strong>sequence number</strong> assigned by the server orders messages within a conversation. It is gap-free and increases by one, so a client that has 41 and receives 43 knows it missed 42 and can fetch it.</li>
+</ul>
+
+<p>Do not order by client timestamps; phone clocks are wrong often enough to matter. You also don't need a global order across conversations, which is what makes this design scale: each conversation is its own ordered log.</p>
+
+<pre><code>CREATE TABLE conversations (
+  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  kind       text   NOT NULL CHECK (kind IN ('direct', 'group')),
+  last_seq   bigint NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE members (
+  conversation_id    bigint NOT NULL REFERENCES conversations(id),
+  user_id            bigint NOT NULL,
+  last_delivered_seq bigint NOT NULL DEFAULT 0,
+  last_read_seq      bigint NOT NULL DEFAULT 0,
+  PRIMARY KEY (conversation_id, user_id)
+);
+CREATE INDEX members_user_idx ON members (user_id);
+
+CREATE TABLE messages (
+  conversation_id bigint NOT NULL REFERENCES conversations(id),
+  seq             bigint NOT NULL,
+  sender_id       bigint NOT NULL,
+  client_msg_id   uuid   NOT NULL,
+  body            text   NOT NULL,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (conversation_id, seq),
+  UNIQUE (conversation_id, sender_id, client_msg_id)
+);</code></pre>
+
+<p>Sending is one short transaction. Locking the conversation row serialises sends within that conversation, which is what keeps the sequence gap-free and makes the retry check safe:</p>
+
+<pre><code>BEGIN;
+SELECT last_seq FROM conversations WHERE id = $1 FOR UPDATE;
+
+-- A retry of a message we already stored? Return its seq and stop.
+SELECT seq FROM messages
+WHERE conversation_id = $1 AND sender_id = $2 AND client_msg_id = $3;
+
+UPDATE conversations SET last_seq = last_seq + 1
+WHERE id = $1
+RETURNING last_seq;                      -- the new message's seq
+
+-- $4 is the last_seq value returned above
+INSERT INTO messages (conversation_id, seq, sender_id, client_msg_id, body)
+VALUES ($1, $4, $2, $3, $5);
+COMMIT;</code></pre>
+
+<p>Serialising per conversation is fine for chats, where a busy group sees a few messages a second. It is not fine for a broadcast channel with a hundred thousand members posting at once; that is a different product with a different design.</p>
+
+<h2>Sent, delivered, read</h2>
+
+<table>
+<thead><tr><th>State</th><th>Triggered by</th><th>Stored as</th></tr></thead>
+<tbody>
+<tr><td>Sent (one tick)</td><td>The transaction above commits; the server acks with the seq</td><td>The message row</td></tr>
+<tr><td>Delivered (two ticks)</td><td>A recipient device acks receiving seq N</td><td><code>members.last_delivered_seq</code></td></tr>
+<tr><td>Read</td><td>The recipient opens the conversation and sees up to seq N</td><td><code>members.last_read_seq</code></td></tr>
+</tbody>
+</table>
+
+<p>Because sequence numbers are ordered, "read up to 57" implies every earlier message was read too. One row per member replaces a row per message per member, which in a 50-person group is the difference between one update and fifty inserts for every message. Make the update monotonic so a late, out-of-order ack can't move it backwards:</p>
+
+<pre><code>UPDATE members
+SET last_read_seq = GREATEST(last_read_seq, $3)
+WHERE conversation_id = $1 AND user_id = $2;
+
+-- Who has read message 57?
+SELECT user_id FROM members
+WHERE conversation_id = $1 AND last_read_seq &gt;= 57;</code></pre>
+
+<p>Unread badges fall out of the same data: <code>conversations.last_seq - members.last_read_seq</code>, with the sender's own read pointer moved forward when they send.</p>
+
+<h2>Offline sync</h2>
+
+<p>A device that reconnects sends, per conversation, the highest sequence number it has. The server answers with what came after, in pages:</p>
+
+<pre><code>SELECT seq, sender_id, body, created_at
+FROM messages
+WHERE conversation_id = $1 AND seq &gt; $2
+ORDER BY seq
+LIMIT 200;</code></pre>
+
+<p>The primary key <code>(conversation_id, seq)</code> makes this an index range scan no matter how long the history is. For the conversation list, keep a per-user view of conversations ordered by last activity, so the app can ask "which conversations changed since I was last online" before syncing each one. If your app also has to work without a signal for long stretches, the <a href="/guides/offline-first-mobile-sync-design">offline-first sync guide</a> covers the client side: local storage, an outbox of pending sends, and conflict handling.</p>
+
+<h2>Fan-out to online members</h2>
+
+<p>After the commit, the chat service publishes the message. There are two ways to route it:</p>
+
+<ul>
+<li><strong>Per user:</strong> each gateway subscribes to channels for the users connected to it, and the chat service publishes once per member. Simple, and right for 1:1 and small groups.</li>
+<li><strong>Per conversation:</strong> gateways subscribe to channels for conversations their users belong to, and the chat service publishes once. Better for large groups, where publishing per member multiplies work.</li>
+</ul>
+
+<p>Either way, pub/sub is an optimisation, not the source of truth. If a published message is lost, the recipient's next sync (or the gap in sequence numbers) recovers it from the database. That is what lets you use fire-and-forget Redis pub/sub instead of a durable broker here.</p>
+
+<h2>Push for offline users</h2>
+
+<p>Keep a presence record per device (user, device, gateway, last heartbeat) in Redis with a TTL. If a member has no live device, or a connected device hasn't sent a delivery ack within a few seconds, hand the message to the push sender. Collapse pushes per conversation so a busy group produces one notification with a count, not forty buzzes, and respect mute settings. Leave the message body out of the push payload if you offer end-to-end encryption or if previews are a privacy concern. Retries, provider errors and dead tokens are the same problems any notification system has; the <a href="/guides/design-notification-system">notification system guide</a> covers them.</p>
+
+<h2>Storage as you grow</h2>
+
+<p>Messages grow without bound but are read almost entirely by conversation and mostly by recency. PostgreSQL with the schema above goes a long way; partitioning <code>messages</code> by hash of <code>conversation_id</code> keeps indexes manageable later. At much larger scale, wide-column stores with a partition key of conversation plus a time bucket fit the same access pattern. Media never goes through the chat path: upload it directly to object storage with a presigned URL and send a message that references it.</p>
+
+<p>I build backends like this in Go and Node.js; if you want a review of your chat design or help building one, see <a href="/hire/backend-developer">backend development</a>.</p>

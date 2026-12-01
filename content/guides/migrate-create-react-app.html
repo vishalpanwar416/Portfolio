@@ -1,0 +1,159 @@
+<!--meta
+{
+  "title": "Migrate Off Create React App: Vite or Next.js",
+  "description": "Move a Create React App project to Vite step by step (index.html, REACT_APP_ to VITE_, SVGs, Jest to Vitest), and when Next.js is worth the bigger move.",
+  "h1": "Migrating off Create React App: Vite or Next.js",
+  "summary": "Create React App is deprecated. For most apps the move to Vite takes a day: a config file, index.html at the root, renamed env variables and Vitest for tests. Next.js is a bigger rewrite that pays off when you need server rendering for SEO or a backend in the same project.",
+  "category": "Next.js & SEO",
+  "date": "2026-12-02",
+  "services": ["nextjs-developer"],
+  "faq": [
+    { "q": "Is Create React App deprecated?", "a": "Yes. The React team deprecated Create React App for new apps in February 2025 and recommends a framework or a build tool such as Vite. Existing apps keep working, but react-scripts receives no new features and its dependencies keep ageing." },
+    { "q": "How long does it take to migrate from CRA to Vite?", "a": "For a typical single-page app, a day or two including tests. The time goes on renaming files that contain JSX to .jsx, environment variables and Jest-specific test code, not on the build config itself." },
+    { "q": "Should I migrate from CRA to Vite or Next.js?", "a": "Vite if the app is a dashboard or tool behind a login, where SEO does not matter. Next.js if public pages need to rank, or you want server-side code and the frontend in one project; budget for rewriting routing and data fetching." }
+  ]
+}
+-->
+<p>Short answer: for almost every Create React App project, migrate to <strong>Vite</strong> first. It is a build-tool swap, not a rewrite: add a <code>vite.config.js</code>, move <code>public/index.html</code> to the project root with a module script tag, rename files that contain JSX to <code>.jsx</code>, change <code>process.env.REACT_APP_*</code> to <code>import.meta.env.VITE_*</code>, and move tests from Jest to Vitest. Choose <strong>Next.js</strong> instead only when public pages need server rendering to rank, or you want backend code in the same project; that is a rewrite of routing and data fetching, so plan it as a project, not a chore.</p>
+
+<p>Create React App was deprecated by the React team in February 2025. Nothing breaks on the day you read this, but <code>react-scripts</code> pins an old webpack, Babel and Jest stack, security advisories pile up in <code>npm audit</code>, and newer libraries increasingly assume a modern bundler.</p>
+
+<h2>Vite or Next.js</h2>
+
+<table>
+<thead><tr><th></th><th>Vite</th><th>Next.js</th></tr></thead>
+<tbody>
+<tr><td>Effort for an existing CRA app</td><td>A day or two</td><td>Weeks, depending on routes and data fetching</td></tr>
+<tr><td>Output</td><td>Static files, same as CRA</td><td>A Node server, or static export with fewer features</td></tr>
+<tr><td>Routing</td><td>Keep React Router</td><td>File-based routing replaces React Router</td></tr>
+<tr><td>SEO for public pages</td><td>Same as CRA: empty HTML until JavaScript runs</td><td>Full HTML per page, metadata API, sitemaps</td></tr>
+<tr><td>Hosting</td><td>Any static host or CDN</td><td>Vercel, or a container you run</td></tr>
+<tr><td>Best for</td><td>Dashboards, admin panels, tools behind a login</td><td>Marketing sites, content, e-commerce, anything that must rank</td></tr>
+</tbody>
+</table>
+
+<p>There is a middle path: move to Vite now, and if a handful of public pages need to rank, prerender them after the build. That is how <a href="/guides/prerender-react-spa-for-seo">prerendering a React SPA for SEO</a> works, and it avoids a framework migration for a few landing pages.</p>
+
+<h2>Step-by-step: CRA to Vite</h2>
+
+<p>Do this on a branch, and commit after each step so a failure is easy to locate.</p>
+
+<h3>1. Swap the dependencies</h3>
+
+<pre><code>npm uninstall react-scripts
+npm install --save-dev vite @vitejs/plugin-react
+</code></pre>
+
+<p>Vite needs a current Node version (Vite 8 requires Node 20.19 or 22.12 and later). Replace the scripts in <code>package.json</code>:</p>
+
+<pre><code>"scripts": {
+  "dev": "vite",
+  "build": "vite build",
+  "preview": "vite preview",
+  "test": "vitest"
+}
+</code></pre>
+
+<p>Remove the <code>eslintConfig</code> and <code>browserslist</code> blocks that CRA added if nothing else reads them, and delete any <code>react-app-rewired</code> or CRACO setup: its overrides become plain Vite config.</p>
+
+<h3>2. Add vite.config.js</h3>
+
+<pre><code>import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+import { fileURLToPath } from 'node:url'
+
+export default defineConfig({
+  plugins: [react()],
+  resolve: {
+    // replaces "baseUrl": "src" absolute imports from jsconfig.json
+    alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+  },
+  server: {
+    port: 3000,                                  // CRA's port, so nothing else changes
+    proxy: { '/api': 'http://localhost:8080' },  // was "proxy" in package.json
+  },
+  build: { outDir: 'build' },                    // Vite defaults to dist/
+})
+</code></pre>
+
+<p>Keeping <code>outDir: 'build'</code> means your hosting config, Dockerfile and CI do not need to change in the same pull request.</p>
+
+<h3>3. Move index.html to the project root</h3>
+
+<p>In Vite, <code>index.html</code> is the entry point and lives next to <code>package.json</code>. Move it out of <code>public/</code>, remove every <code>%PUBLIC_URL%</code> (files in <code>public/</code> are served from <code>/</code>), and add the script tag CRA used to inject for you:</p>
+
+<pre><code>&lt;body&gt;
+  &lt;div id="root"&gt;&lt;/div&gt;
+  &lt;script type="module" src="/src/index.jsx"&gt;&lt;/script&gt;
+&lt;/body&gt;
+</code></pre>
+
+<h3>4. Rename files that contain JSX</h3>
+
+<p>CRA compiled JSX in <code>.js</code> files; Vite does not, and the build fails with an "Unexpected JSX" error. Rename every component file to <code>.jsx</code> (TypeScript projects already use <code>.tsx</code>). A quick way to find them:</p>
+
+<pre><code>grep -rlE "&lt;[A-Za-z][A-Za-z0-9.]*[ /&gt;]" src --include="*.js"
+</code></pre>
+
+<p>Review the list before renaming; the pattern also matches comparisons such as <code>a &lt;b</code> in plain JavaScript.</p>
+
+<h3>5. Environment variables</h3>
+
+<p>CRA exposed <code>REACT_APP_*</code> on <code>process.env</code>. Vite exposes <code>VITE_*</code> on <code>import.meta.env</code>, and <code>process</code> does not exist in the browser bundle.</p>
+
+<table>
+<thead><tr><th>Create React App</th><th>Vite</th></tr></thead>
+<tbody>
+<tr><td><code>process.env.REACT_APP_API_URL</code></td><td><code>import.meta.env.VITE_API_URL</code></td></tr>
+<tr><td><code>process.env.NODE_ENV === 'production'</code></td><td><code>import.meta.env.PROD</code></td></tr>
+<tr><td><code>process.env.NODE_ENV === 'development'</code></td><td><code>import.meta.env.DEV</code></td></tr>
+<tr><td><code>process.env.PUBLIC_URL</code></td><td><code>import.meta.env.BASE_URL</code></td></tr>
+</tbody>
+</table>
+
+<p>Rename the variables in every <code>.env</code> file and, just as important, in your CI and hosting settings. A missed one does not fail the build; it is silently <code>undefined</code> in production. As with CRA, these values are baked into the bundle at build time and visible to anyone, so no secrets. In TypeScript, add <code>/// &lt;reference types="vite/client" /&gt;</code> to a <code>src/vite-env.d.ts</code> for the types.</p>
+
+<h3>6. SVGs as components</h3>
+
+<p>CRA's <code>import { ReactComponent as Logo } from './logo.svg'</code> needs the <code>vite-plugin-svgr</code> plugin in Vite, and the import becomes <code>import Logo from './logo.svg?react'</code>. Plain <code>import logoUrl from './logo.svg'</code> works without a plugin.</p>
+
+<h3>7. Tests: Jest to Vitest</h3>
+
+<p>Vitest reads the same Vite config, so aliases and env variables work in tests without a separate Jest setup.</p>
+
+<pre><code>npm install --save-dev vitest jsdom @testing-library/react @testing-library/jest-dom
+</code></pre>
+
+<p>Add a <code>test</code> block to <code>vite.config.js</code>:</p>
+
+<pre><code>test: {
+  globals: true,                     // describe, test, expect without imports
+  environment: 'jsdom',
+  setupFiles: './src/setupTests.js',
+},
+</code></pre>
+
+<p>In <code>src/setupTests.js</code>, change the import to <code>import '@testing-library/jest-dom/vitest'</code>. Then replace the Jest-specific API: <code>jest.fn()</code> becomes <code>vi.fn()</code>, <code>jest.mock()</code> becomes <code>vi.mock()</code>, and <code>jest.useFakeTimers()</code> becomes <code>vi.useFakeTimers()</code>. Most Testing Library code runs unchanged. In a TypeScript config, add <code>/// &lt;reference types="vitest/config" /&gt;</code> at the top so the <code>test</code> key type-checks.</p>
+
+<h3>8. Check the result</h3>
+
+<ul>
+<li>Run <code>vite build</code> and <code>vite preview</code>, then click through every route, including a hard refresh on a deep link. Your host still needs the same fallback to <code>index.html</code> that CRA needed.</li>
+<li>Search the code for leftover <code>process.env</code>, <code>%PUBLIC_URL%</code> and <code>jest.</code>.</li>
+<li>Compare bundle sizes. Vite splits code differently, so lazy-loaded routes are worth checking.</li>
+</ul>
+
+<h2>When Next.js is worth the bigger move</h2>
+
+<p>Move to Next.js when the reason is product-level, not tooling: public pages that must rank and change often, many landing pages generated from data, per-page metadata and social previews, or server-side code (form handling, webhooks, auth) that you would rather keep next to the frontend.</p>
+
+<p>Expect the work to be in these places:</p>
+
+<ul>
+<li><strong>Routing.</strong> React Router routes become folders under <code>app/</code>. Nested layouts map well; route loaders and custom guards need rewriting.</li>
+<li><strong>Browser-only code.</strong> Anything touching <code>window</code> or <code>localStorage</code> at import time breaks during server rendering. Those components need <code>'use client'</code> and effects, or a dynamic import.</li>
+<li><strong>Data fetching.</strong> <code>useEffect</code> fetches can stay at first, but the SEO benefit only arrives once public pages fetch on the server.</li>
+<li><strong>Hosting.</strong> You go from static files to a server, on Vercel or <a href="/guides/self-host-nextjs-docker">in your own containers</a>.</li>
+</ul>
+
+<p>A practical order is to start the Next.js app as a client-rendered shell around the existing components, then convert the public pages to server components one at a time. The <a href="/guides/nextjs-seo-checklist">Next.js SEO checklist</a> covers what those pages need once they are server-rendered. If you would like the migration done for you, either to Vite or to Next.js, that is part of my <a href="/hire/nextjs-developer">Next.js development</a> work.</p>

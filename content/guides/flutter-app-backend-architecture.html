@@ -1,0 +1,164 @@
+<!--meta
+{
+  "title": "Flutter App Backend: Firebase vs a Custom API",
+  "description": "Choose and design a Flutter app backend: Firebase or Go/Node with PostgreSQL, auth, FCM push, file uploads, and versioning for old app builds.",
+  "h1": "Designing the backend for a Flutter app: Firebase or your own API",
+  "summary": "Firebase gets a Flutter app to launch fastest; a custom API on PostgreSQL wins once the data is relational or money is involved, and many apps use both. Here is how to decide, and how to handle auth, push, uploads and old app versions either way.",
+  "category": "Backend",
+  "date": "2026-12-02",
+  "services": ["backend-developer", "go-developer"],
+  "caseStudies": ["aarambh", "editiontv", "splink-pro"],
+  "faq": [
+    { "q": "Is Firebase enough as a backend for a Flutter app?", "a": "For many MVPs, yes: Auth, Firestore, Storage, Cloud Functions and FCM cover a lot. It gets harder with relational data, reporting, complex permissions, payments and data-residency requirements, which is when a custom API on PostgreSQL pays off." },
+    { "q": "How do I force users to update an old version of my Flutter app?", "a": "Have the app send its version with every request, keep a minimum supported version per platform on the server, and return a specific error below it that the app answers with an update screen. The check has to be in the very first release, or old builds cannot react to it." },
+    { "q": "Can I use Firebase Auth with my own backend?", "a": "Yes. The app signs in with Firebase Auth and sends the ID token to your API, which verifies it with the Firebase Admin SDK and maps the Firebase user ID to its own user record. You keep Firebase's sign-in flows and your own database." }
+  ]
+}
+-->
+<p>Short answer: use <strong>Firebase</strong> (Auth, Firestore, Storage, FCM) when the data is simple, the team is small and launch speed matters most. Build a <strong>custom API</strong> in Go or Node.js on PostgreSQL when the data is relational, money moves through the app, you need reporting or an admin panel, or data must stay in a particular cloud or region. The most common good answer is a mix: Firebase Auth and FCM for the parts Google does well, your own API and database for the domain. Whichever you choose, design two things on day one because they can't be added later: version checks for old app builds, and a way to force an update.</p>
+
+<h2>Firebase vs a custom API</h2>
+
+<table>
+<thead><tr><th></th><th>Firebase only</th><th>Custom API + PostgreSQL</th></tr></thead>
+<tbody>
+<tr><td>Time to first release</td><td>Fastest: the client talks to Firestore directly</td><td>Slower: you build and deploy endpoints</td></tr>
+<tr><td>Data model</td><td>Documents; joins and aggregates are designed around up front</td><td>Relational, with SQL for any report</td></tr>
+<tr><td>Business rules and permissions</td><td>Security Rules plus Cloud Functions</td><td>Ordinary code, tested like any other</td></tr>
+<tr><td>Payments and webhooks</td><td>Cloud Functions</td><td>Natural fit: transactions, idempotency, audit log</td></tr>
+<tr><td>Cost shape</td><td>Per read, write and invocation; a chatty screen can be expensive</td><td>Per instance; predictable at steady load</td></tr>
+<tr><td>Hosting choice</td><td>Google Cloud</td><td>Any cloud: GCP, AWS, Azure</td></tr>
+<tr><td>Offline support</td><td>Built into the Firestore SDK</td><td>You build sync (or cache reads only)</td></tr>
+</tbody>
+</table>
+
+<p>If the app is mostly "each user's own data" (notes, a profile, a feed), Firebase is hard to beat. If you can already name the reports the business wants, or the app has subscriptions, bookings or multi-role access, start with an API. Migrating off Firestore later means rewriting every screen that reads it directly, which is the real cost of choosing wrong.</p>
+
+<h2>Auth: keep the sign-in flows, own the user record</h2>
+
+<p>Sign-in UI, OTPs, Apple and Google sign-in and password reset are expensive to build well. A managed identity provider handles them: Firebase Auth, Amazon Cognito, or Supabase Auth. Your API then verifies the provider's token on every request and maps it to its own <code>users</code> row, which holds roles, tenant and profile. With Firebase Auth in Node.js:</p>
+
+<pre><code>import { initializeApp } from 'firebase-admin/app'
+import { getAuth } from 'firebase-admin/auth'
+
+initializeApp() // uses Application Default Credentials
+
+export async function requireUser(req, res, next) {
+  const header = req.get('Authorization') ?? ''
+  const token = header.startsWith('Bearer ') ? header.slice(7) : null
+  if (!token) return res.status(401).json({ error: 'missing_token' })
+  try {
+    const decoded = await getAuth().verifyIdToken(token)
+    req.user = await users.findOrCreateByFirebaseUid(decoded.uid, decoded.email)
+    next()
+  } catch {
+    res.status(401).json({ error: 'invalid_token' })
+  }
+}
+</code></pre>
+
+<p>Firebase ID tokens expire after an hour and the Flutter SDK refreshes them; call <code>getIdToken()</code> before each request (or in an HTTP interceptor) rather than storing the token yourself. If you issue your own JWTs instead, keep the refresh token in <code>flutter_secure_storage</code>, rotate it on every use, and make the app handle a 401 by refreshing once and then signing out cleanly.</p>
+
+<h2>Push notifications with FCM</h2>
+
+<p>Firebase Cloud Messaging delivers to Android and, through APNs, to iOS, and you can use it with any backend. Send through the HTTP v1 API, which the Firebase Admin SDKs use; the legacy FCM API was shut down in 2024. The parts you build are a token table and cleanup:</p>
+
+<ul>
+<li>The app gets a token with <code>FirebaseMessaging.instance.getToken()</code> after sign-in, listens to <code>onTokenRefresh</code>, and sends both to <code>POST /devices</code> with platform and app version.</li>
+<li>Store tokens per device, not per user: one person has a phone and a tablet. Delete the row on sign-out.</li>
+<li>When a send fails with <code>messaging/registration-token-not-registered</code> (<code>UNREGISTERED</code> in the HTTP API), delete that token. Otherwise the table fills with dead devices.</li>
+<li>For iOS, upload an APNs authentication key in the Firebase console and request notification permission in the app.</li>
+</ul>
+
+<pre><code>import { getMessaging } from 'firebase-admin/messaging'
+
+export async function notifyUser(userId, { title, body, data }) {
+  const tokens = await devices.tokensForUser(userId)
+  if (tokens.length === 0) return
+  const res = await getMessaging().sendEachForMulticast({
+    tokens,
+    notification: { title, body },
+    data, // values must be strings, e.g. { orderId: '123' }
+  })
+  res.responses.forEach((r, i) =&gt; {
+    if (!r.success &amp;&amp; r.error?.code === 'messaging/registration-token-not-registered') {
+      devices.deleteToken(tokens[i])
+    }
+  })
+}
+</code></pre>
+
+<p>Send from a background job, not inside the request that triggered it, and keep the data payload to IDs: the app fetches the details from the API when opened. Retries, quiet hours and other channels are covered in <a href="/guides/design-notification-system">designing a notification system</a>.</p>
+
+<h2>File uploads: straight to object storage</h2>
+
+<p>Don't stream photos and videos through your API server. Let the app upload directly to Cloud Storage, S3 or Azure Blob Storage with a short-lived signed URL:</p>
+
+<ol>
+<li>The app calls <code>POST /uploads</code> with content type and size. The API checks both against limits, creates an <code>uploads</code> row with status <code>pending</code> and an object key it chooses (never the client's file name), and returns a signed PUT URL valid for a few minutes.</li>
+<li>The app uploads the bytes to that URL. For large videos, use the storage provider's resumable or multipart upload so a dropped connection does not restart from zero.</li>
+<li>The app calls <code>POST /uploads/{id}/complete</code>. The API confirms the object exists and its size matches, marks it <code>uploaded</code>, and queues processing: thumbnails, resizing, a malware scan where needed.</li>
+</ol>
+
+<p>Serve files back through signed GET URLs or a CDN, and run a cleanup job for uploads that stayed <code>pending</code>.</p>
+
+<h2>API versioning when old builds never go away</h2>
+
+<p>A web app updates when the page reloads. A mobile app updates when the user decides to, so builds from months ago stay in use and keep calling your API. Plan for it:</p>
+
+<ul>
+<li><strong>Make changes additive.</strong> Add fields and endpoints; don't rename or remove anything an installed version reads. Remove only after that version is below your minimum.</li>
+<li><strong>Send version headers</strong> on every request (<code>X-App-Version</code>, <code>X-Platform</code>, from <code>package_info_plus</code>), and log them, so you know how many users are on each build before you break anything.</li>
+<li><strong>Use a <code>/v2</code> path</strong> only for a real contract break, and run both versions until the old one has no traffic.</li>
+<li><strong>Ship a forced-update path in the first release.</strong> The server keeps a minimum version per platform; below it, every request returns an error the app answers with an "update required" screen linking to the store.</li>
+</ul>
+
+<pre><code>func MinVersion(min map[string][3]int) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			platform := r.Header.Get("X-Platform") // "android" or "ios"
+			v, ok := parseVersion(r.Header.Get("X-App-Version"))
+			if req, known := min[platform]; known &amp;&amp; ok &amp;&amp; less(v, req) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUpgradeRequired) // 426; the app shows its update screen
+				w.Write([]byte(`{"error":"app_update_required"}`))
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func parseVersion(s string) ([3]int, bool) {
+	var v [3]int
+	parts := strings.SplitN(strings.SplitN(s, "+", 2)[0], ".", 3) // "2.14.0+57" -&gt; 2.14.0
+	if len(parts) != 3 {
+		return v, false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			return v, false
+		}
+		v[i] = n
+	}
+	return v, true
+}
+
+func less(a, b [3]int) bool {
+	for i := range a {
+		if a[i] != b[i] {
+			return a[i] &lt; b[i]
+		}
+	}
+	return false
+}
+</code></pre>
+
+<p>Keep the minimum versions in configuration or a database row, not in code, so raising one is not a deploy. Exempt the endpoints the update screen itself needs, and raise the minimum only after most active users have the new build.</p>
+
+<h2>What I'd start with</h2>
+
+<p>For a typical product app: a managed identity provider, FCM for push, a modular API in Go or TypeScript on PostgreSQL, object storage with signed URLs, and the version header and forced-update check from the first build. If field users work without signal, add an outbox-based sync, described in <a href="/guides/offline-first-mobile-sync-design">offline-first mobile sync</a>.</p>
+
+<p>That is close to the shape of the Flutter apps I've built backends for: Aarambh, with a TypeScript Express backend for subscriptions and payment webhooks on Azure with PostgreSQL; EditionTV, with a Node.js backend and CMS on GCP; and Splink Pro, an offline-first app talking to a Go API on AWS. If you are planning a Flutter app and want the backend designed or built, that is my <a href="/hire/backend-developer">backend development</a> work.</p>

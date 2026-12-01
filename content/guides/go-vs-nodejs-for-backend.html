@@ -1,0 +1,135 @@
+<!--meta
+{
+  "title": "Go vs Node.js for a Backend API: How to Choose",
+  "description": "Go vs Node.js with TypeScript for a backend API: performance, concurrency, ecosystem, hiring and deployment, with a clear rule for picking one.",
+  "h1": "Go vs Node.js (TypeScript) for a backend API: which one to pick",
+  "summary": "For a typical CRUD API both are fast enough, so the team and the shape of the work decide. Here is where each one really wins, where it hurts, and a checklist for choosing.",
+  "category": "Backend",
+  "date": "2026-12-02",
+  "services": ["backend-developer", "go-developer"],
+  "caseStudies": ["splink-pro", "aarambh"],
+  "faq": [
+    { "q": "Is Go faster than Node.js?", "a": "For CPU-bound work and high concurrency, usually yes, because Go runs code on every core and Node.js runs your JavaScript on one thread per process. For an API that mostly waits on a database, the difference in response time is often small, so measure your own hot path before deciding on speed alone." },
+    { "q": "Should I rewrite my Node.js API in Go?", "a": "Only for a concrete problem: CPU-heavy endpoints blocking the event loop, memory cost at scale, or a team that already prefers Go. A rewrite to chase benchmarks rarely pays back; moving one hot path into a Go service often does." },
+    { "q": "Is Node.js good for CPU-heavy work?", "a": "Not on the main thread. CPU-heavy work blocks every other request on that process. Use worker threads, a job queue, or a separate service in a language that uses all cores." }
+  ]
+}
+-->
+<p>Short answer: for a typical API that reads and writes a database, <strong>both Go and Node.js with TypeScript are fast enough</strong>, and the database will be your bottleneck long before the language is. Pick <strong>Node.js</strong> when your team already writes TypeScript, you want to share types with a React or Next.js frontend, and you lean on many third-party SDKs. Pick <strong>Go</strong> when the service does real CPU work, handles a lot of concurrent connections, needs predictable tail latency and low memory, or will be maintained for years by a small team.</p>
+
+<p>I have shipped both in production: the Splink Pro API is a Go modular monolith on PostgreSQL, and Aarambh's payments and subscriptions backend is strict TypeScript on Express 5. Neither language is the wrong answer for an API. The wrong answer is choosing on a benchmark chart instead of on your workload and team.</p>
+
+<h2>The comparison at a glance</h2>
+
+<table>
+<thead><tr><th></th><th>Go</th><th>Node.js + TypeScript</th></tr></thead>
+<tbody>
+<tr><td>Concurrency model</td><td>Goroutines scheduled across all CPU cores</td><td>One event loop per process; I/O is async, your code runs on one thread</td></tr>
+<tr><td>CPU-bound work</td><td>Runs in parallel by default</td><td>Blocks all requests on that process unless moved to worker threads</td></tr>
+<tr><td>Memory per instance</td><td>Low baseline; tune with <code>GOMEMLIMIT</code></td><td>Higher baseline for the V8 heap and runtime</td></tr>
+<tr><td>Deploy artifact</td><td>One static binary, tiny container image</td><td>Runtime plus <code>node_modules</code>; larger image</td></tr>
+<tr><td>Type safety</td><td>Static types checked by the compiler, kept at runtime</td><td>Types erased at runtime; validate input with a schema library</td></tr>
+<tr><td>Ecosystem</td><td>Strong standard library; fewer, smaller dependencies</td><td>npm has an SDK for almost every SaaS, often first-party</td></tr>
+<tr><td>Full-stack sharing</td><td>Generate types from OpenAPI</td><td>Share types and validation code with the frontend directly</td></tr>
+<tr><td>Hiring pool</td><td>Smaller, mostly backend and infrastructure engineers</td><td>Very large, but backend depth varies a lot</td></tr>
+</tbody>
+</table>
+
+<h2>Performance: where the difference is real</h2>
+
+<p>Most API requests spend their time waiting: on PostgreSQL, on Redis, on another HTTP service. While a request waits, Node.js serves others on the same thread, and Go parks the goroutine. In that I/O-bound case both handle many concurrent requests well, and a slow query costs far more than the runtime does. If your p95 is high, the cause is almost always a query, a missing index or a missing timeout, in either language.</p>
+
+<p>The gap opens when a request does real work on the CPU: hashing passwords, resizing images, building PDFs, parsing large JSON payloads, compressing exports or scoring data. In Node.js that work runs on the event loop, and every other request on the process waits for it:</p>
+
+<pre><code>import { pbkdf2, pbkdf2Sync } from "node:crypto";
+import { promisify } from "node:util";
+
+const pbkdf2Async = promisify(pbkdf2);
+
+// Blocks the event loop: every other request on this process waits
+export function hashBlocking(password: string, salt: Buffer): Buffer {
+  return pbkdf2Sync(password, salt, 600_000, 32, "sha256");
+}
+
+// Runs on libuv's thread pool: the event loop keeps serving requests
+export async function hash(password: string, salt: Buffer): Promise&lt;Buffer&gt; {
+  return pbkdf2Async(password, salt, 600_000, 32, "sha256");
+}</code></pre>
+
+<p>Built-in crypto and compression have async versions that use the thread pool. Your own CPU-heavy code does not, so it needs <code>worker_threads</code>, more processes, or a queue. In Go the same handler simply runs in parallel with the others on every core. That is also why Go's tail latency tends to be more predictable under mixed load: one heavy request does not stall unrelated ones.</p>
+
+<p>Raw throughput figures from benchmarks depend heavily on the framework, the JSON library and what the handler does, so I won't quote one. If speed is the deciding factor, write your heaviest endpoint in both and load-test it with your real payloads.</p>
+
+<h2>Concurrency in practice</h2>
+
+<p>Both languages make "call two things at once" easy. The difference is in cancellation. In Go, <code>errgroup</code> cancels the shared context when the first call fails:</p>
+
+<pre><code>func (s *Server) Dashboard(ctx context.Context, userID string) (Dashboard, error) {
+	g, ctx := errgroup.WithContext(ctx) // first error cancels ctx for the others
+	var d Dashboard
+	g.Go(func() (err error) {
+		d.Orders, err = s.orders.Recent(ctx, userID)
+		return err
+	})
+	g.Go(func() (err error) {
+		d.Invoices, err = s.billing.Open(ctx, userID)
+		return err
+	})
+	if err := g.Wait(); err != nil {
+		return Dashboard{}, err
+	}
+	return d, nil
+}</code></pre>
+
+<p>In TypeScript, <code>Promise.all</code> rejects on the first failure but leaves the other call running, so you cancel it yourself with an <code>AbortController</code>:</p>
+
+<pre><code>export async function dashboard(userId: string, parent: AbortSignal) {
+  const ac = new AbortController();
+  const signal = AbortSignal.any([parent, ac.signal]); // Node.js 20.3+
+  try {
+    const [orders, invoices] = await Promise.all([
+      ordersRepo.recent(userId, signal),
+      billingRepo.open(userId, signal),
+    ]);
+    return { orders, invoices };
+  } catch (err) {
+    ac.abort(); // Promise.all does not cancel the other call by itself
+    throw err;
+  }
+}</code></pre>
+
+<p>Go's price for its model is shared memory: two goroutines writing the same map is a data race, so run tests with <code>-race</code>. Node's price is that one forgotten <code>await</code> or one synchronous loop can hurt the whole process.</p>
+
+<h2>Ecosystem and day-to-day development</h2>
+
+<ul>
+<li><strong>Libraries.</strong> Payment providers, email, auth and analytics vendors all publish a Node.js SDK first. Go SDKs exist for the big ones but are sometimes thinner, and you write a small HTTP client more often.</li>
+<li><strong>Standard library.</strong> Go's <code>net/http</code>, <code>database/sql</code>, <code>encoding/json</code> and <code>log/slog</code> carry a production API with very few dependencies; see <a href="/guides/production-ready-go-http-server">a production-ready Go HTTP server</a>. A Node.js API usually starts with a framework, a validator, an ORM or query builder and a logger.</li>
+<li><strong>Upgrades.</strong> Go's compatibility promise means old code keeps compiling. A Node.js project's dependency tree needs regular, sometimes breaking, updates.</li>
+<li><strong>Runtime validation.</strong> TypeScript types disappear at runtime, so request bodies need a schema check (Zod or similar). Go decodes into typed structs, but you still validate values, and zero values hide missing fields unless you check for them.</li>
+<li><strong>Full-stack teams.</strong> With a Next.js frontend, one language across the stack, shared types and one set of tooling is a real productivity win.</li>
+</ul>
+
+<h2>Hiring and team</h2>
+
+<p>There are many more JavaScript and TypeScript developers than Go developers, so a Node.js backend is easier to staff and hand over. Go developers are fewer, but Go is small and quick to learn for anyone who has written a backend in another typed language, and Go codebases tend to look alike, which keeps onboarding cheap. If the people who will maintain the service already know one of the two, that usually settles it.</p>
+
+<h2>How to choose</h2>
+
+<p>Choose <strong>Node.js with TypeScript</strong> if:</p>
+<ul>
+<li>the team is mostly frontend or full-stack JavaScript developers;</li>
+<li>the backend is mainly CRUD, integrations and webhooks, with little CPU work;</li>
+<li>you want shared types and validation with a React or Next.js app;</li>
+<li>you need many vendor SDKs and want the first-party ones.</li>
+</ul>
+
+<p>Choose <strong>Go</strong> if:</p>
+<ul>
+<li>endpoints do real CPU work, or the service handles many long-lived connections;</li>
+<li>memory per instance and container size matter for your bill;</li>
+<li>you want predictable p95 latency under mixed load;</li>
+<li>a small team will run the service for years and wants few dependencies.</li>
+</ul>
+
+<p>Mixing them is normal: a TypeScript backend for product features, plus one Go service for the heavy path. Start with one language, and split only when a specific workload needs it, as in <a href="/guides/modular-monolith-vs-microservices">modular monolith vs microservices</a>. If you want help choosing or building either, see my <a href="/hire/go-developer">Go development</a> work.</p>

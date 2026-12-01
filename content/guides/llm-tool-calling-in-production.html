@@ -1,0 +1,183 @@
+<!--meta
+{
+  "title": "LLM Tool Calling in Production: A Practical Guide",
+  "description": "Build an LLM agent with tool calling for a real product: tool design, argument validation, step limits, permissions, logging and failure handling.",
+  "h1": "LLM tool calling in production: building an agent you can trust",
+  "summary": "The model only proposes tool calls; your code decides whether they run. Here is a provider-neutral agent loop, how to design and validate tools, where to put permissions and limits, and what to log so failures can be debugged.",
+  "category": "Gen AI",
+  "date": "2026-12-02",
+  "services": ["ai-developer", "backend-developer"],
+  "faq": [
+    { "q": "What is LLM tool calling (function calling)?", "a": "You describe functions to the model with a name, a description and a JSON schema for the arguments. Instead of answering, the model can return a request to call one of them; your code runs the function, sends the result back, and the model continues with that information." },
+    { "q": "How do I stop an LLM agent from looping forever?", "a": "Cap the number of model calls per request, the total tokens and the wall-clock time, and stop early when the model repeats the same call with the same arguments. When a limit is hit, return a clear message instead of a half-finished answer." },
+    { "q": "Is it safe to let an LLM call APIs that change data?", "a": "Only if your code enforces the rules, not the prompt. Run every tool with the end user's own permissions, validate arguments server-side, make write tools idempotent, and require a human confirmation for anything that moves money, sends messages or deletes data." }
+  ]
+}
+-->
+<p>Short answer: treat the model as an untrusted planner. It proposes tool calls; your code checks each one against a schema and the user's permissions, runs it with a timeout, and returns the result or a readable error. Keep the toolset small and specific, cap the loop by steps, tokens and time, put a human confirmation in front of anything irreversible, and log every step with a trace ID. Most of a production agent is this code, not the prompt.</p>
+
+<p>The demo version passes a dozen tools to the model and loops until it stops. In production it calls a tool with an order number it invented, retries a failing call until the budget is gone, or follows a sentence inside a customer email.</p>
+
+<h2>How the loop works</h2>
+
+<p>You send messages plus tool definitions. The response contains either text (the model is done) or tool calls. You run them, append each result as a <code>tool</code> message that references the call's ID, and call the model again. Below is that loop against an OpenAI-compatible Chat Completions API, which OpenAI, Ollama and most gateways accept; Anthropic's Messages API has the same flow with <code>tool_use</code> and <code>tool_result</code> content blocks.</p>
+
+<pre><code>import OpenAI from 'openai'
+
+const llm = new OpenAI({ baseURL: process.env.LLM_BASE_URL, apiKey: process.env.LLM_API_KEY })
+const MAX_STEPS = 6
+
+export async function runAgent({ messages, ctx }) {
+  const seen = new Set()
+  for (let step = 0; step &lt; MAX_STEPS; step++) {
+    const res = await llm.chat.completions.create({
+      model: process.env.LLM_MODEL,
+      messages,
+      tools: toolDefinitions,          // built from the registry below
+      tool_choice: 'auto',
+      max_completion_tokens: 800,      // some compatible servers expect max_tokens
+    })
+    ctx.trace.modelCall(step, res.usage)
+    const msg = res.choices[0].message
+
+    if (!msg.tool_calls?.length) return { answer: msg.content, steps: step + 1 }
+
+    messages.push({ role: 'assistant', content: msg.content, tool_calls: msg.tool_calls })
+    for (const call of msg.tool_calls) {
+      const key = call.function.name + call.function.arguments
+      const result = seen.has(key)
+        ? { error: 'repeated_call', message: 'You already made this exact call. Use the earlier result.' }
+        : await executeTool(call, ctx)
+      seen.add(key)
+      messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) })
+    }
+  }
+  return { answer: null, error: 'step_limit' }
+}
+</code></pre>
+
+<p>The model never gets database handles, API keys or a user ID it can change. Everything with authority lives in <code>ctx</code>, which your server builds from the authenticated session.</p>
+
+<h2>Design tools for a model, not for a developer</h2>
+
+<p>The model chooses tools by reading their descriptions, and accuracy drops as the list grows and tools overlap. Five sharp tools beat thirty generic ones.</p>
+
+<table>
+<thead><tr><th>Do</th><th>Avoid</th></tr></thead>
+<tbody>
+<tr><td><code>get_order(order_number)</code> scoped to the current customer</td><td><code>query_database(sql)</code> or <code>http_request(url)</code></td></tr>
+<tr><td>One verb per tool, with when-to-use in the description</td><td>A <code>mode</code> argument that switches between unrelated behaviours</td></tr>
+<tr><td>Enums for fixed choices (<code>"reason": "damaged" | "late" | "wrong_item"</code>)</td><td>Free text the code then has to interpret</td></tr>
+<tr><td>Compact results: the five fields the model needs</td><td>The full API response, hundreds of tokens of noise</td></tr>
+<tr><td>Errors that say what to do next ("order not found; ask the customer to check the number")</td><td>Stack traces or a bare <code>500</code></td></tr>
+</tbody>
+</table>
+
+<p>Pass only the tools a request can use: every definition costs tokens on every call (see <a href="/guides/control-llm-api-costs">controlling LLM API costs</a>).</p>
+
+<h2>Validate arguments twice</h2>
+
+<p>OpenAI-style <strong>strict</strong> function definitions constrain the model's output to your JSON schema, which removes malformed JSON and missing fields. Strict mode requires <code>additionalProperties: false</code> and every property listed in <code>required</code> (use a <code>null</code> type for optional values), and supports only a subset of JSON Schema, so check your provider's documentation. Not every provider or local model enforces it, which is why the server validates again with the same schema:</p>
+
+<pre><code>import Ajv from 'ajv'
+const ajv = new Ajv({ allErrors: true })
+
+const registry = {
+  get_order: {
+    write: false,
+    description: 'Look up one of the current customer\'s orders by its order number, such as A-10293.',
+    parameters: {
+      type: 'object',
+      properties: { order_number: { type: 'string' } },
+      required: ['order_number'],
+      additionalProperties: false,
+    },
+    run: (args, ctx) =&gt; ctx.orders.findForCustomer(ctx.customerId, args.order_number),
+  },
+  propose_refund: {
+    write: true,
+    description: 'Propose a refund for an order. The customer must confirm it in the app before it happens.',
+    parameters: {
+      type: 'object',
+      properties: {
+        order_number: { type: 'string' },
+        reason: { type: 'string', enum: ['damaged', 'late', 'wrong_item'] },
+      },
+      required: ['order_number', 'reason'],
+      additionalProperties: false,
+    },
+    run: (args, ctx) =&gt; ctx.refunds.createPending(ctx.customerId, args),
+  },
+}
+
+for (const tool of Object.values(registry)) tool.validate = ajv.compile(tool.parameters)
+
+export const toolDefinitions = Object.entries(registry).map(([name, t]) =&gt; ({
+  type: 'function',
+  function: { name, description: t.description, parameters: t.parameters, strict: true },
+}))
+</code></pre>
+
+<p>Schema validation catches shape. Business validation, inside each tool, catches the rest: does this order exist and belong to this customer, is the amount within policy. Models confidently invent plausible IDs, so a lookup that silently picks the closest match is a bug.</p>
+
+<h2>Permissions belong in code</h2>
+
+<p>Assume that anything the model reads can steer it. A product review, an email or a web page passed in as a tool result can contain text that looks like instructions. You cannot prompt your way out of that, so design the tools so that a fully manipulated model still cannot do damage:</p>
+
+<ul>
+<li><strong>Run as the user.</strong> Tools act with the signed-in user's permissions and tenant, taken from <code>ctx</code>, never from arguments. If the user cannot see another customer's order in the UI, the tool cannot either.</li>
+<li><strong>Split read and write.</strong> Read tools run freely. Write tools create a pending action; a button the person clicks, not the model, executes it.</li>
+<li><strong>Make writes idempotent.</strong> Derive an idempotency key from the conversation and the call, so a retried step cannot refund twice.</li>
+<li><strong>Allowlist outbound effects.</strong> A tool that sends email sends only to the current user or to addresses on an allowlist.</li>
+</ul>
+
+<h2>Failure handling: return errors, don't throw them</h2>
+
+<pre><code>export async function executeTool(call, ctx) {
+  const name = call.function.name
+  if (!Object.hasOwn(registry, name)) return { error: 'unknown_tool', message: `No tool named ${name}.` }
+  const tool = registry[name]
+
+  let args
+  try { args = JSON.parse(call.function.arguments) }
+  catch { return { error: 'bad_arguments', message: 'Arguments were not valid JSON.' } }
+  if (!tool.validate(args)) {
+    return { error: 'bad_arguments', message: ajv.errorsText(tool.validate.errors) }
+  }
+
+  const started = Date.now()
+  try {
+    const result = await withTimeout(tool.run(args, ctx), 10_000)
+    ctx.trace.toolCall({ name, args, ok: true, ms: Date.now() - started })
+    return result
+  } catch (err) {
+    ctx.trace.toolCall({ name, args, ok: false, ms: Date.now() - started, error: String(err) })
+    return { error: 'tool_failed', message: err.userMessage ?? 'The tool failed. Do not retry; tell the user.' }
+  }
+}
+
+function withTimeout(promise, ms) {
+  let timer
+  const timeout = new Promise((_, reject) =&gt; { timer = setTimeout(() =&gt; reject(new Error('timeout')), ms) })
+  return Promise.race([promise, timeout]).finally(() =&gt; clearTimeout(timer))
+}
+</code></pre>
+
+<p>A tool error goes back to the model as a normal tool result, so it can recover: ask for a corrected order number, or explain that the system is unavailable. Internal details stay in your logs. Errors from the model API itself (rate limits, timeouts, 5xx) are different: retry those with backoff in your client, outside the agent loop, and never count them as steps.</p>
+
+<h2>Limits that keep the loop bounded</h2>
+
+<ul>
+<li><strong>Steps:</strong> 4 to 8 model calls covers most product tasks. A task that needs more is usually a workflow to write in code.</li>
+<li><strong>Tokens and money:</strong> sum <code>usage</code> across steps and stop at a per-request budget. Tool results that grow the context each turn are the usual cause of an expensive request.</li>
+<li><strong>Wall-clock time:</strong> a deadline for the whole request, passed into tool calls.</li>
+<li><strong>Repeats:</strong> the same call with the same arguments again means the model is stuck; the loop above answers it with an error.</li>
+</ul>
+
+<p>Parallel tool calls (several calls in one response) are on by default with OpenAI. They save round trips for independent reads, but OpenAI documents that strict schema adherence is not guaranteed for parallel calls, and write tools often depend on ordering. Set <code>parallel_tool_calls: false</code> when you rely on either.</p>
+
+<h2>Log every step</h2>
+
+<p>When a user reports "the assistant said my refund was done", you need the full trace under one ID: the messages, each tool call with arguments and result, tokens and latency per step, the model version and the final answer. Redact secrets and personal data you do not need. The same traces become test cases: every bad conversation is a candidate for your regression set, as described in <a href="/guides/evaluate-llm-application">evaluating an LLM application</a>.</p>
+
+<p>Building agents that act inside a real product, with these guardrails from the first version, is part of my <a href="/hire/ai-developer">Gen AI development</a> work.</p>

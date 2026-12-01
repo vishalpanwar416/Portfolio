@@ -1,0 +1,144 @@
+<!--meta
+{
+  "title": "Activity Feed System Design: Fan-Out on Write vs Read",
+  "description": "How to design a social or activity feed: fan-out on write vs read, a hybrid for accounts with huge followings, ranking, cursor pagination and caching.",
+  "h1": "Designing an activity feed: fan-out, ranking and pagination",
+  "summary": "Push new activity into followers' feeds when it happens, pull from the few accounts with huge followings at read time, and page with a cursor instead of an offset. Here is the data model and the trade-offs.",
+  "category": "System design",
+  "date": "2026-12-02",
+  "services": ["backend-developer", "go-developer"],
+  "faq": [
+    { "q": "What is the difference between fan-out on write and fan-out on read?", "a": "Fan-out on write copies each new activity into every follower's feed when it is posted, so reading a feed is one cheap lookup. Fan-out on read stores activity once and assembles each feed from the accounts a user follows when they open it, so writes are cheap and reads do the work." },
+    { "q": "How should I paginate a feed?", "a": "With a cursor that encodes the sort key of the last item returned, usually its timestamp plus a unique ID, and a query that asks for items strictly before it. Offsets skip or repeat items when new activity arrives and get slower the deeper you page." },
+    { "q": "How many items should I keep in each user's precomputed feed?", "a": "Only as many as people actually scroll, typically a few hundred. Older pages can be assembled on read from the source tables, which are needed anyway for new users and rebuilds." }
+  ]
+}
+-->
+<p>Short answer: use <strong>fan-out on write</strong> for ordinary accounts, copying each new activity's ID into every follower's feed when it happens, and <strong>fan-out on read</strong> for the small number of accounts with very large followings, merging their recent activity in when the feed is opened. Page with a <strong>cursor</strong> built from the sort key, not with <code>OFFSET</code>. Start <strong>chronological</strong>; add ranking later as a re-ordering of a candidate set, not as a new storage design.</p>
+
+<p>The hard part of a feed is that the same event has to appear in many places, and the number of places varies by four or five orders of magnitude between a normal user and a popular one. Every design decision below is about where you pay that multiplication: when someone posts, or when someone reads.</p>
+
+<h2>The data model</h2>
+
+<p>Three tables cover most products, whether the feed shows posts from people you follow or events in a workspace ("Asha commented on Invoice 1042"):</p>
+
+<pre><code>CREATE TABLE follows (
+  follower_id bigint NOT NULL,
+  followee_id bigint NOT NULL,
+  PRIMARY KEY (follower_id, followee_id)
+);
+CREATE INDEX follows_followee_idx ON follows (followee_id, follower_id);
+
+-- The source of truth: one row per thing that happened.
+CREATE TABLE activities (
+  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  actor_id   bigint NOT NULL,
+  verb       text   NOT NULL,          -- 'posted', 'commented', 'liked'
+  object_id  bigint NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX activities_actor_idx ON activities (actor_id, created_at DESC, id DESC);
+
+-- The precomputed feed: IDs only, one row per (reader, activity).
+CREATE TABLE feed_entries (
+  user_id     bigint      NOT NULL,
+  created_at  timestamptz NOT NULL,
+  activity_id bigint      NOT NULL,
+  PRIMARY KEY (user_id, created_at, activity_id)
+);</code></pre>
+
+<p><code>feed_entries</code> stores only IDs and the sort key. The activity itself, the actor's name and avatar, and like counts are loaded when the page is rendered. That keeps fan-out rows tiny and means an edited post shows the edit everywhere without rewriting millions of feed rows.</p>
+
+<h2>Fan-out on write vs fan-out on read</h2>
+
+<table>
+<thead><tr><th></th><th>Fan-out on write (push)</th><th>Fan-out on read (pull)</th></tr></thead>
+<tbody>
+<tr><td>Cost of a post</td><td>One insert per follower</td><td>One insert</td></tr>
+<tr><td>Cost of opening a feed</td><td>One index range scan</td><td>A query across everyone the user follows, then a merge</td></tr>
+<tr><td>Read latency</td><td>Low and predictable</td><td>Grows with the number of accounts followed</td></tr>
+<tr><td>Storage</td><td>Rows = posts × followers</td><td>Rows = posts</td></tr>
+<tr><td>Freshness</td><td>Delayed by the fan-out job</td><td>Immediate</td></tr>
+<tr><td>Deletes, unfollows, blocks</td><td>Must clean up or filter copies</td><td>Nothing to clean up</td></tr>
+<tr><td>Breaks on</td><td>Accounts with huge followings</td><td>Users who follow thousands of accounts</td></tr>
+</tbody>
+</table>
+
+<p>Feeds are read far more often than they are written, so push wins for most accounts. It fails on one case: an account with a million followers turns every post into a million inserts, a backlog in the fan-out queue, and feeds that are minutes stale.</p>
+
+<h2>The hybrid</h2>
+
+<p>Mark accounts above a follower threshold as "heavy" and skip fan-out for them. When a user opens their feed, read their precomputed entries and, in parallel, the recent activity of the heavy accounts they follow, then merge the two lists by the sort key. The threshold is a number you tune from measurements (fan-out lag and job cost against read latency); 10,000 followers is a reasonable first guess, not a rule.</p>
+
+<pre><code>-- 1. Precomputed entries (pushed)
+SELECT activity_id, created_at
+FROM feed_entries
+WHERE user_id = $1
+  AND (created_at, activity_id) &lt; ($2, $3)      -- the cursor
+ORDER BY created_at DESC, activity_id DESC
+LIMIT 20;
+
+-- 2. Heavy accounts this user follows (pulled)
+SELECT id, created_at
+FROM activities
+WHERE actor_id = ANY($4)                         -- heavy followees, usually a handful
+  AND (created_at, id) &lt; ($2, $3)
+ORDER BY created_at DESC, id DESC
+LIMIT 20;</code></pre>
+
+<p>Merge the two results in the application and take the first 20. Because both sides use the same sort key and the same cursor, pagination stays consistent across the merge. Two more savings matter in practice: skip fan-out to users who haven't been active for weeks (rebuild their feed from the pull path when they return), and cap each precomputed feed at a few hundred entries, since almost nobody scrolls further and older pages can come from the pull path.</p>
+
+<p>Run fan-out as a background job, never inside the request that creates the post. Batch the inserts, and make them idempotent with <code>ON CONFLICT DO NOTHING</code> so a retried job doesn't duplicate entries. A PostgreSQL-backed queue is enough at moderate volume; see <a href="/guides/background-jobs-postgres-queue">background jobs on PostgreSQL</a>.</p>
+
+<h2>Pagination with cursors</h2>
+
+<p><code>OFFSET 40</code> breaks on a feed: new activity at the top shifts everything down, so page three repeats items from page two, and the database still reads and discards every skipped row. A cursor says "give me what comes after this item" and is immune to both problems.</p>
+
+<p>The sort key must be unique, so pair the timestamp with the ID: timestamps alone tie more often than you'd think, for example when one transaction creates several activities, since PostgreSQL's <code>now()</code> returns the transaction's start time. The row comparison <code>(created_at, activity_id) &lt; ($2, $3)</code> uses the primary key index directly. Hand the cursor to clients as an opaque string so you can change its contents later:</p>
+
+<pre><code>type Cursor struct {
+    At time.Time `json:"t"`
+    ID int64     `json:"i"`
+}
+
+func (c Cursor) Encode() string {
+    b, _ := json.Marshal(c)
+    return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func DecodeCursor(s string) (Cursor, error) {
+    var c Cursor
+    b, err := base64.RawURLEncoding.DecodeString(s)
+    if err != nil {
+        return c, err
+    }
+    err = json.Unmarshal(b, &amp;c)
+    return c, err
+}</code></pre>
+
+<p>Go's JSON encoding of <code>time.Time</code> keeps nanoseconds, so microsecond timestamps from PostgreSQL survive the round trip exactly; truncating to milliseconds here would silently skip items. For how the index behind this query works, see <a href="/guides/postgresql-indexing-for-api-developers">PostgreSQL indexing for API developers</a>.</p>
+
+<h2>Chronological or ranked?</h2>
+
+<table>
+<thead><tr><th></th><th>Chronological</th><th>Ranked</th></tr></thead>
+<tbody>
+<tr><td>What users expect</td><td>Workspaces, audit trails, small networks</td><td>Large consumer networks with more content than anyone can read</td></tr>
+<tr><td>Pagination</td><td>Cursor on (time, ID)</td><td>Cursor into a ranked snapshot</td></tr>
+<tr><td>Explaining "why is this here"</td><td>Trivial</td><td>Needs work</td></tr>
+<tr><td>Cost</td><td>Queries above</td><td>Feature lookups and scoring on every refresh</td></tr>
+</tbody>
+</table>
+
+<p>If you do rank, keep the storage above and add a step: take a few hundred recent candidates from the same queries, score them (recency, relationship strength, engagement), and store the ranked list of IDs as a snapshot keyed by a feed session. Pages are then cursors into that snapshot, so the order doesn't shift under the user while they scroll; pull-to-refresh builds a new one.</p>
+
+<h2>Caching</h2>
+
+<ul>
+<li><strong>The feed list:</strong> for very active readers, keep the newest few hundred IDs per user in a Redis sorted set (<code>ZADD</code> on fan-out, <code>ZREMRANGEBYRANK</code> to cap it, <code>ZREVRANGE feed:42 0 19</code> for the first page). PostgreSQL stays the source of truth.</li>
+<li><strong>Hydration:</strong> load activities, actors and objects with multi-get lookups against a cache keyed by ID. This is where most of a feed's latency hides, because one page touches dozens of objects.</li>
+<li><strong>Counters:</strong> like and comment counts change constantly; cache them separately with a short TTL so they don't invalidate the objects around them.</li>
+<li><strong>Deletes and blocks:</strong> filter at hydration (skip deleted activities and blocked actors), then clean up feed rows lazily. Filtering at read time is what makes a delete feel instant.</li>
+</ul>
+
+<p>Most feeds I'd build start with plain fan-out on write in PostgreSQL and add the hybrid only when one account's posts start lagging. If you are at that point and want a second pair of eyes, that's part of my <a href="/hire/backend-developer">backend work</a>.</p>

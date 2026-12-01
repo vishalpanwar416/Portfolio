@@ -1,0 +1,172 @@
+<!--meta
+{
+  "title": "Extract Structured Data With LLMs: Schemas and Validation",
+  "description": "Extract invoices, forms and emails into JSON with an LLM: schema design, structured outputs, business-rule validation, retries, human review and cost.",
+  "h1": "Extracting structured data from invoices, forms and emails with an LLM",
+  "summary": "Structured outputs guarantee the JSON parses, not that the values are right. Here is a schema designed for extraction, a validation and retry loop, how to decide what goes to human review, and where the cost goes.",
+  "category": "Gen AI",
+  "date": "2026-12-02",
+  "services": ["ai-developer", "backend-developer"],
+  "faq": [
+    { "q": "What is the difference between JSON mode and structured outputs?", "a": "JSON mode only promises syntactically valid JSON. Structured outputs constrain the model to a JSON schema you supply, so required fields, types and enums are always present and correct in shape. Neither checks that the values are true to the document." },
+    { "q": "Can I trust the confidence score an LLM gives for an extracted field?", "a": "Not on its own. A model's self-reported confidence is poorly calibrated. Better signals are whether business rules pass, whether the quoted evidence appears verbatim in the source, and whether two independent extractions agree." },
+    { "q": "Should I use a vision model or OCR text for scanned documents?", "a": "For clean digital PDFs, extracted text is cheaper and accurate. For scans, photos and complex layouts, sending page images to a vision-capable model often reads tables and handwriting better than OCR followed by a text model. Test both on a sample of your real documents." }
+  ]
+}
+-->
+<p>Short answer: describe the output as a JSON schema, use your provider's <strong>structured outputs</strong> so the response always parses and matches it, then check the values in code: totals that add up, dates that make sense, IDs that exist. When a check fails, retry once with the errors; when it fails again or the evidence is weak, send the document to a person. Schema compliance means the shape is right. It says nothing about whether the invoice total is the one printed on the invoice.</p>
+
+<h2>The pipeline</h2>
+
+<table>
+<thead><tr><th>Stage</th><th>What it does</th><th>What it catches</th></tr></thead>
+<tbody>
+<tr><td>Prepare input</td><td>PDF to text or page images, strip email signatures and quoted replies</td><td>Noise that the model would otherwise extract</td></tr>
+<tr><td>Constrained generation</td><td>Model fills a JSON schema</td><td>Missing fields, wrong types, invalid enum values</td></tr>
+<tr><td>Business validation</td><td>Code checks arithmetic, dates, lookups</td><td>Misread digits, wrong field picked, invented values</td></tr>
+<tr><td>Evidence check</td><td>Quoted source text must appear in the document</td><td>Values not grounded in the document</td></tr>
+<tr><td>Retry or review</td><td>One retry with errors, then a human queue</td><td>Whatever is left</td></tr>
+</tbody>
+</table>
+
+<h2>Design the schema for extraction</h2>
+
+<p>A schema for an LLM is not the same as your database schema. A few rules make extraction more accurate and failures easier to see:</p>
+
+<ul>
+<li><strong>Nullable, not optional.</strong> Strict structured outputs (OpenAI's, for example) require every property to be listed in <code>required</code>; allow <code>null</code> for "not in the document". That makes missing values explicit instead of guessed.</li>
+<li><strong>Copy, then compute.</strong> Ask for amounts as printed (<code>"1.234,50"</code>) and parse them in code, and ask for line items rather than having the model add them up. Models copy text well and do arithmetic unreliably.</li>
+<li><strong>Enums with an escape hatch.</strong> <code>"currency": ["INR", "USD", "EUR", "OTHER"]</code> beats a free string, and <code>OTHER</code> stops the model forcing a wrong value.</li>
+<li><strong>Evidence fields</strong> for the values that matter: a short verbatim quote from the document. You can check it with a string search.</li>
+<li><strong>Flat and small.</strong> Deeply nested schemas and dozens of fields lower accuracy. Split a large form into two calls if needed.</li>
+</ul>
+
+<pre><code>INVOICE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "supplier_name": {"type": ["string", "null"]},
+        "invoice_number": {"type": ["string", "null"]},
+        "invoice_date": {"type": ["string", "null"], "description": "YYYY-MM-DD"},
+        "currency": {"type": "string", "enum": ["INR", "USD", "EUR", "OTHER"]},
+        "total_as_printed": {"type": ["string", "null"]},
+        "total_evidence": {"type": ["string", "null"], "description": "Exact text around the total"},
+        "line_items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "description": {"type": "string"},
+                    "amount_as_printed": {"type": "string"},
+                },
+                "required": ["description", "amount_as_printed"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["supplier_name", "invoice_number", "invoice_date", "currency",
+                 "total_as_printed", "total_evidence", "line_items"],
+    "additionalProperties": False,
+}
+</code></pre>
+
+<h2>Call the model with the schema</h2>
+
+<p>With an OpenAI-compatible Chat Completions API, the schema goes in <code>response_format</code>. Anthropic's API offers the same guarantee through its own structured output options, and Ollama accepts a JSON schema in its <code>format</code> parameter; check which schema keywords your provider supports, since none supports all of JSON Schema.</p>
+
+<pre><code>import json
+from openai import OpenAI
+
+client = OpenAI()
+
+def extract(document_text, errors=None):
+    messages = [
+        {"role": "system", "content": "Extract invoice fields from the document. "
+         "Copy values exactly as printed. Use null when a field is not present."},
+        {"role": "user", "content": document_text},
+    ]
+    if errors:
+        messages.append({"role": "user", "content":
+            "Your previous extraction failed these checks: " + "; ".join(errors)
+            + ". Re-read the document and extract again."})
+    res = client.chat.completions.create(
+        model="gpt-4o-mini",  # pick by evaluation, not by habit
+        messages=messages,
+        response_format={"type": "json_schema", "json_schema": {
+            "name": "invoice", "strict": True, "schema": INVOICE_SCHEMA}},
+    )
+    choice = res.choices[0]
+    if choice.finish_reason == "length":
+        raise ValueError("output truncated")   # partial JSON: raise the limit or split the document
+    if choice.message.refusal:
+        raise ValueError("model refused: " + choice.message.refusal)
+    return json.loads(choice.message.content), res.usage
+</code></pre>
+
+<h2>Validate values, then retry once</h2>
+
+<pre><code>from datetime import date
+from decimal import Decimal, InvalidOperation
+
+def parse_amount(text):
+    # "1.234" alone is ambiguous: use the supplier's locale when you know it
+    cleaned = "".join(ch for ch in text if ch.isdigit() or ch in ".,-")
+    if "," in cleaned and "." in cleaned:          # 1.234,50 or 1,234.50
+        decimal_sep = "," if cleaned.rfind(",") &gt; cleaned.rfind(".") else "."
+    elif cleaned.count(",") == 1 and len(cleaned.split(",")[1]) == 2:
+        decimal_sep = ","                          # 1234,50
+    else:
+        decimal_sep = "."
+    thousands = "." if decimal_sep == "," else ","
+    return Decimal(cleaned.replace(thousands, "").replace(decimal_sep, "."))
+
+def check(inv, source_text):
+    errors = []
+    try:
+        total = parse_amount(inv["total_as_printed"] or "")
+        items = sum(parse_amount(i["amount_as_printed"]) for i in inv["line_items"])
+        if inv["line_items"] and abs(items - total) &gt; Decimal("0.05"):
+            errors.append(f"line items sum to {items} but total is {total}")
+    except InvalidOperation:
+        errors.append("an amount could not be parsed")
+    if inv["invoice_date"]:
+        try:
+            if date.fromisoformat(inv["invoice_date"]) &gt; date.today():
+                errors.append("invoice_date is in the future")
+        except ValueError:
+            errors.append("invoice_date is not YYYY-MM-DD")
+    ev = inv["total_evidence"]
+    if ev and " ".join(ev.split()) not in " ".join(source_text.split()):
+        errors.append("total_evidence does not appear in the document")
+    return errors
+</code></pre>
+
+<p>Run <code>extract</code>, then <code>check</code>. If errors come back, call <code>extract</code> again with them. One retry fixes a good share of misreads; more retries mostly burn tokens, because a model that read a digit wrong twice usually needs a better input (a page image instead of OCR text) or a person. Real invoices add tax lines, discounts and shipping, so extend the arithmetic rule to your documents.</p>
+
+<h2>Confidence and human review</h2>
+
+<p>Asking the model for a confidence number gives you a number, not a calibrated probability. Route documents to review with signals you can verify:</p>
+
+<ul>
+<li>Any business rule still failing after the retry.</li>
+<li>An evidence quote that is not found in the source text.</li>
+<li>Required fields that came back <code>null</code>.</li>
+<li>Disagreement between two extractions (a second model, or the same model on the page image) for high-value fields such as totals and bank details.</li>
+<li>New suppliers or layouts not seen before, until they have a track record.</li>
+</ul>
+
+<p>The review screen should show the document next to the extracted fields with the evidence highlighted, so a reviewer confirms in seconds rather than retyping. Store every correction: corrected documents are your best evaluation set, and the review rate per supplier tells you where the prompt or input preparation needs work. Measuring that properly is covered in <a href="/guides/evaluate-llm-application">evaluating an LLM application</a>.</p>
+
+<h2>Inputs: text, images and emails</h2>
+
+<ul>
+<li><strong>Digital PDFs:</strong> extract the text with layout preserved (for example <code>pdftotext -layout</code>), which keeps table columns aligned and costs far fewer tokens than images.</li>
+<li><strong>Scans and photos:</strong> send page images to a vision-capable model, or OCR first. Test both on your documents; tables and stamps are where they differ.</li>
+<li><strong>Emails:</strong> remove quoted replies, signatures and disclaimers before extraction, and process attachments as documents of their own.</li>
+<li><strong>Long documents:</strong> extract per page or section and merge in code, rather than relying on one call over 40 pages.</li>
+</ul>
+
+<h2>What it costs</h2>
+
+<p>Extraction cost is dominated by input: the document is sent in full and the output is a small JSON object. Image pages usually cost more tokens than the same page as text. The levers that work: a small model first with escalation to a larger one only when validation fails, caching by a hash of the document so re-processing is free, the batch APIs for back-office queues that can wait hours, and sending only the pages that contain the fields. The details are in <a href="/guides/control-llm-api-costs">controlling LLM API costs</a>.</p>
+
+<p>I built LLM sentiment pipelines over 50K+ social posts a day at Discovr.ai, where the same rule held: model output is only usable once it is validated. If you need a document extraction workflow built with validation and review from day one, that is part of my <a href="/hire/ai-developer">Gen AI development</a> work.</p>

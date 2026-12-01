@@ -1,0 +1,161 @@
+<!--meta
+{
+  "title": "Incident Response for a Small Startup Team",
+  "description": "A lightweight incident process for small teams: severity levels, roles, on-call without burnout, runbooks, status page updates and a blameless postmortem.",
+  "h1": "Incident response for a small startup team",
+  "summary": "A small team does not need a heavy incident process, but it does need a few decisions made in advance: what counts as a SEV1, who is in charge during one, who gets woken up, what customers are told and how the team learns from it. Here is a version that fits a team of three to fifteen engineers.",
+  "category": "DevOps & cloud",
+  "date": "2026-12-02",
+  "services": ["devops-engineer"],
+  "faq": [
+    { "q": "How many severity levels should a startup have?", "a": "Three or four. Fewer than three and everything becomes urgent; more than four and people argue about the level instead of fixing the problem. Define each level by user impact, not by which component broke." },
+    { "q": "How small can an on-call rotation be?", "a": "A weekly rotation needs at least four or five people to be sustainable over months. With fewer, page only for the most severe incidents out of hours, and move everything else to business hours." },
+    { "q": "What does blameless postmortem mean?", "a": "The review assumes everyone acted reasonably with the information they had, and asks what in the system made the failure possible or hard to catch. People describe what happened honestly only when they are not going to be blamed for it, and that honesty is what produces useful fixes." }
+  ]
+}
+-->
+<p>Short answer: write down five things before you need them. <strong>Severity levels</strong> defined by user impact, with a response expected for each. <strong>One incident commander</strong> per incident, who coordinates and does not debug. <strong>An on-call rotation</strong> that pages only for the top severities out of hours. <strong>Runbooks</strong> linked from every alert. And a <strong>blameless postmortem</strong> for every SEV1 and SEV2, with owned, dated action items. Add a status page hosted outside your own infrastructure and you have a process that fits on two pages and works for a team of three to fifteen engineers.</p>
+
+<h2>Severity levels</h2>
+
+<p>Define severity by what users experience, so anyone can pick the level in seconds without knowing the cause.</p>
+
+<table>
+<thead><tr><th>Level</th><th>Meaning</th><th>Example</th><th>Response</th><th>Customer updates</th></tr></thead>
+<tbody>
+<tr><td>SEV1</td><td>Core product down or data at risk for most users</td><td>Checkout fails for everyone; data leak suspected</td><td>Page now, any hour; all hands as needed</td><td>Status page within 15 minutes, then every 30</td></tr>
+<tr><td>SEV2</td><td>Major feature broken or badly degraded, or a subset of users fully blocked</td><td>Payments delayed; one region down; logins failing for SSO customers</td><td>Page now, any hour</td><td>Status page within 30 minutes, then hourly</td></tr>
+<tr><td>SEV3</td><td>Minor feature broken, workaround exists</td><td>CSV export fails; emails delayed by an hour</td><td>Next business day</td><td>Reply to affected customers</td></tr>
+<tr><td>SEV4</td><td>Cosmetic or internal only</td><td>Admin chart wrong; a noisy log line</td><td>Normal backlog</td><td>None</td></tr>
+</tbody>
+</table>
+
+<p>Two rules make this work. When in doubt, pick the higher level: downgrading is free, a late upgrade is not. And any engineer, including the newest one, may declare an incident.</p>
+
+<h2>Roles: one person in charge</h2>
+
+<p>The most common failure in small teams is everyone debugging and nobody coordinating. Customers get no update, two people restart the same service, and nobody writes down what was tried.</p>
+
+<ul>
+<li><strong>Incident commander (IC)</strong>: owns the incident until it is resolved. Sets the severity, decides who works on what, makes the call on risky actions such as a rollback, and keeps a timeline. For a SEV1 the IC does not debug.</li>
+<li><strong>Responders</strong>: investigate and fix, and report what they find to the IC rather than acting silently.</li>
+<li><strong>Communications</strong>: posts status page and customer updates on the agreed schedule. In a team of four, the IC usually does this too, which is fine for a SEV2 but too much for a long SEV1.</li>
+</ul>
+
+<p>The person who gets paged is the IC by default and can hand the role over explicitly ("I'm handing IC to Priya") when someone better placed joins.</p>
+
+<h2>The first fifteen minutes</h2>
+
+<ol>
+<li>Acknowledge the page, so the escalation stops and others know someone is on it.</li>
+<li>Open an incident channel (<code>#inc-2026-12-02-checkout</code>) and a shared timeline document. Everything goes there, not in direct messages.</li>
+<li>Declare the severity and who is IC.</li>
+<li>Check what changed: the last deploy, config change, feature flag, migration, or a provider's status page.</li>
+<li>Mitigate before you diagnose. Roll back, turn off the flag, fail over or scale up. The root cause can wait; users cannot.</li>
+<li>Post the first status update, even if it only says you are investigating.</li>
+</ol>
+
+<h2>On-call without burnout</h2>
+
+<p>On-call burns people out through three things: too many pages, pages that need no action, and no recovery afterwards. Design against each.</p>
+
+<ul>
+<li><strong>Page only for SEV1 and SEV2.</strong> Everything else goes to a ticket or a channel for business hours. This depends on alerts that measure user impact; <a href="/guides/prometheus-alerts-that-matter">alerting on SLO burn rate</a> is how to get there.</li>
+<li><strong>Weekly rotation with a primary and a secondary.</strong> The secondary is paged if the primary does not acknowledge within a few minutes, and is someone to call for help.</li>
+<li><strong>Enough people.</strong> A rotation below about four or five people means each person is on call too often. With fewer, keep out-of-hours paging strictly for SEV1, or use an external on-call partner for nights.</li>
+<li><strong>Measure the load.</strong> Count pages per shift. Google's SRE book suggests at most two incidents per twelve-hour shift as sustainable; if you regularly exceed that, fixing the noise is the priority.</li>
+<li><strong>Recovery.</strong> A night with a real page earns a late start or time off. Pay or compensate on-call explicitly.</li>
+<li><strong>Handover.</strong> A short written handover at the end of each shift: open incidents, flaky alerts, anything risky being deployed.</li>
+</ul>
+
+<p>Every alert that paged and needed no action is a bug in the alerting. Delete it or downgrade it in the same week.</p>
+
+<h2>Runbooks</h2>
+
+<p>A runbook is the page an engineer opens at 3 a.m. from the alert. Keep it short and next to the code, and link it from the alert's annotations.</p>
+
+<pre><code># CheckoutErrorBudgetBurn
+
+## What it means
+Checkout API 5xx rate is burning the 99.9% monthly SLO fast enough
+to exhaust it within days. Users see "Payment failed, try again".
+
+## Check first
+1. Grafana: "Checkout / Overview" dashboard, error rate by route.
+2. Was there a deploy in the last hour?  kubectl rollout history deploy/checkout -n prod
+3. Payment provider status page.
+
+## Mitigate
+- Bad deploy:      kubectl rollout undo deploy/checkout -n prod
+- Provider outage: enable the "payments-queue-mode" flag (orders queue, charge later)
+- DB connections exhausted: see "Postgres connection pool" runbook
+
+## Escalate
+Payments owner, then the CTO, via the on-call tool.
+</code></pre>
+
+<p>Update the runbook as part of every postmortem in which it was missing or wrong. A runbook nobody has followed in six months is probably out of date.</p>
+
+<h2>Status page and customer communication</h2>
+
+<p>Host the status page with a provider, or on a separate domain and infrastructure, so it stays up when your platform is down. Use four phases and keep updates factual:</p>
+
+<table>
+<thead><tr><th>Phase</th><th>Example update</th></tr></thead>
+<tbody>
+<tr><td>Investigating</td><td>Some customers cannot complete checkout. We are investigating and will update within 30 minutes.</td></tr>
+<tr><td>Identified</td><td>We have identified the cause, a faulty release, and are rolling it back.</td></tr>
+<tr><td>Monitoring</td><td>Checkout is working again. We are monitoring to confirm the fix.</td></tr>
+<tr><td>Resolved</td><td>Checkout has been working normally since 14:20 UTC. Orders placed during the incident were not charged.</td></tr>
+</tbody>
+</table>
+
+<p>Say what users can and cannot do, give times in UTC, promise the next update time and keep the promise. Do not guess at causes in public, and do not wait for certainty before the first post.</p>
+
+<h2>A blameless postmortem template</h2>
+
+<p>Write one for every SEV1 and SEV2 within five working days, while memories are fresh. "Blameless" means you ask what in the system allowed the failure, not who made a mistake: a person who ran the wrong command had a system that let them.</p>
+
+<pre><code># Postmortem: Checkout failures, 2026-12-02
+
+Severity: SEV1        Duration: 13:42 to 14:20 UTC (38 min)
+IC: ...               Author: ...          Status: Draft / Reviewed
+
+## Summary
+Two or three sentences: what broke, who was affected, how it was fixed.
+
+## Impact
+Users affected, failed requests or orders, revenue or SLA effect,
+error budget consumed.
+
+## Timeline (UTC)
+13:35  Release 4.12 deployed
+13:42  Burn-rate alert pages on-call
+13:47  IC declared SEV1, status page posted
+14:05  Rollback started
+14:20  Error rate back to normal
+
+## What went wrong, and why
+The causes, including the contributing ones: why it was possible,
+why tests did not catch it, why detection or recovery took as long as it did.
+
+## What went well
+Things to keep doing.
+
+## Where we got lucky
+
+## Action items
+| Action                                | Type     | Owner | Due        |
+|---------------------------------------|----------|-------|------------|
+| Add contract test for provider API    | Prevent  | ...   | 2026-12-16 |
+| Alert on payment success rate         | Detect   | ...   | 2026-12-09 |
+| Make rollback one command in runbook  | Mitigate | ...   | 2026-12-09 |
+</code></pre>
+
+<p>Review it in a short meeting with everyone involved, then track the action items like any other work. A postmortem whose actions never ship teaches the team that postmortems do not matter.</p>
+
+<h2>Keep it small</h2>
+
+<p>For a team of under fifteen engineers, this document plus an on-call tool, an incident channel convention and a status page is the whole process. Run a 30-minute practice incident once a quarter: break something in staging and follow the steps, so the first real SEV1 is not the first time anyone has done it.</p>
+
+<p>I run production Kubernetes on GCP in my day job, and at Implere Tech better Prometheus and Grafana observability cut our alert resolution time by about 45%. Setting up alerts, runbooks and an on-call process a small team can live with is part of my <a href="/hire/devops-engineer">DevOps and SRE</a> work.</p>

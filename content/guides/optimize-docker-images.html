@@ -1,0 +1,136 @@
+<!--meta
+{
+  "title": "Optimize Docker Images: Smaller, Faster, Safer Builds",
+  "description": "Make Docker images smaller, faster to build and safer: multi-stage builds, distroless for Go, lean Node images, layer caching, BuildKit and scanning.",
+  "h1": "Smaller, faster, safer Docker images for Go and Node.js",
+  "summary": "Multi-stage builds, a minimal runtime base, a cache-friendly layer order and BuildKit cache mounts take most images from hundreds of megabytes to a few, and cut build times. Working Dockerfiles for Go and Node.js, plus how to scan the result.",
+  "category": "DevOps & cloud",
+  "date": "2026-12-02",
+  "services": ["devops-engineer", "go-developer"],
+  "faq": [
+    { "q": "Should I use scratch or distroless for Go?", "a": "Distroless static, in most cases. It is still tiny, but includes CA certificates, time zone data and a non-root user, which a Go service making HTTPS calls usually needs. Scratch is fine only if you add those yourself." },
+    { "q": "Is Alpine a good base image for Node.js?", "a": "It is small, but it uses musl instead of glibc, which can break or slow native modules. The Debian slim image is a safer default; use Alpine only after testing your dependencies on it." },
+    { "q": "Why does my Docker build reinstall dependencies on every change?", "a": "Because the source code is copied before the dependency install, so any code change invalidates that layer. Copy only the lockfile, install, then copy the rest." }
+  ]
+}
+-->
+<p>Short answer: build in one stage and run in another. Compile or install in a full image, then copy only the output into a minimal runtime image: <code>distroless/static</code> for a Go binary, <code>node:24-slim</code> with production dependencies for Node.js. Order layers so dependencies install before source code is copied, use BuildKit cache mounts for package downloads, run as a non-root user, and scan the result in CI. For a Go service this takes the image from the size of the Go toolchain (hundreds of megabytes) to a few megabytes.</p>
+
+<h2>Why image size matters</h2>
+
+<ul>
+<li><strong>Scale-out and cold starts.</strong> Every new node or task pulls the image before it can start. On Fargate, Cloud Run or a fresh Kubernetes node there is no warm cache, so a large image directly delays scaling.</li>
+<li><strong>Attack surface.</strong> A shell, a package manager and hundreds of OS packages are things a scanner will flag and an attacker can use. What is not in the image cannot be exploited.</li>
+<li><strong>Build and push time.</strong> Smaller layers upload faster, and a good layer order means most builds upload only the last one.</li>
+</ul>
+
+<h2>Go: multi-stage to distroless</h2>
+
+<pre><code># syntax=docker/dockerfile:1
+FROM --platform=$BUILDPLATFORM golang:1.25 AS build
+WORKDIR /src
+
+COPY go.mod go.sum* ./
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
+
+COPY . .
+ARG TARGETOS TARGETARCH
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags="-s -w" -o /out/api ./
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/api /api
+USER nonroot:nonroot
+EXPOSE 8080
+ENTRYPOINT ["/api"]
+</code></pre>
+
+<p>What each part does:</p>
+
+<ul>
+<li><strong><code>CGO_ENABLED=0</code></strong> produces a static binary that needs no C library, which is what lets it run on <code>distroless/static</code>. If you need cgo (some SQLite or image libraries), use <code>distroless/base</code> or <code>distroless/cc</code> instead.</li>
+<li><strong><code>--platform=$BUILDPLATFORM</code></strong> runs the compiler natively and cross-compiles with <code>GOARCH</code>. Building an arm64 image for Graviton or Apple silicon then takes seconds instead of running the whole build under emulation.</li>
+<li><strong><code>-trimpath -ldflags="-s -w"</code></strong> removes local paths and debug symbols, which shrinks the binary noticeably. Leave <code>-s -w</code> out if you need to attach a debugger to production binaries.</li>
+<li><strong>The two cache mounts</strong> keep downloaded modules and the compiler's build cache between builds, so a one-line change recompiles only what changed.</li>
+</ul>
+
+<p>Built from a small HTTP service, this Dockerfile gave me an image of about 3 MB compressed and 14 MB on disk, and it ran as a non-root user with no shell.</p>
+
+<h3>Scratch or distroless?</h3>
+
+<p><code>FROM scratch</code> is an empty image. It works, but you must add CA certificates for outbound HTTPS, time zone data if you call <code>time.LoadLocation</code>, and an <code>/etc/passwd</code> entry for a non-root user. <code>distroless/static</code> already has all three for a few hundred kilobytes, so I default to it. Neither has a shell, so <code>docker exec ... sh</code> will not work; debug with logs, metrics and an ephemeral debug container instead. The Go service itself is covered in <a href="/guides/production-ready-go-http-server">a production-ready Go HTTP server</a>.</p>
+
+<h2>Node.js: slim base, production dependencies only</h2>
+
+<pre><code># syntax=docker/dockerfile:1
+FROM node:24-slim AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+
+FROM deps AS build
+COPY . .
+RUN npm run build &amp;&amp; npm prune --omit=dev
+
+FROM node:24-slim
+ENV NODE_ENV=production
+WORKDIR /app
+COPY --from=build --chown=node:node /app/node_modules ./node_modules
+COPY --from=build --chown=node:node /app/dist ./dist
+COPY --chown=node:node package.json ./
+USER node
+EXPOSE 8080
+CMD ["node", "dist/server.js"]
+</code></pre>
+
+<ul>
+<li><strong><code>npm ci</code></strong> installs exactly what the lockfile says, and fails if it is out of date. Never use <code>npm install</code> in an image build.</li>
+<li><strong><code>npm prune --omit=dev</code></strong> after the build removes TypeScript, test runners and linters from <code>node_modules</code>. In a typical API they are most of its size.</li>
+<li><strong>The <code>node</code> user</strong> ships with the official image, so running as non-root costs one line.</li>
+<li><strong><code>CMD ["node", ...]</code></strong> rather than <code>npm start</code>: npm does not forward signals reliably, so a <code>SIGTERM</code> during a deploy may not reach your process and it gets killed instead of shutting down cleanly.</li>
+</ul>
+
+<p>A Node image will not get as small as a Go one, because the runtime itself is tens of megabytes. Slim versus full Debian is the big saving. Alpine is smaller still but uses musl libc, which can break native modules; test before switching. Distroless Node images exist too, if you want no shell at all.</p>
+
+<h2>Layer order and .dockerignore</h2>
+
+<p>Docker reuses a layer only if it and every layer before it are unchanged. So order the Dockerfile from least to most frequently changed: base image, system packages, dependency manifests, dependency install, then source code. Both Dockerfiles above copy the lockfile alone first for this reason: editing a handler does not reinstall dependencies.</p>
+
+<p>A <code>.dockerignore</code> keeps the build context small and stops secrets and local junk from reaching the image:</p>
+
+<pre><code>.git
+node_modules
+dist
+.env*
+*.log
+coverage
+</code></pre>
+
+<p>Without it, <code>COPY . .</code> sends your local <code>node_modules</code> and <code>.git</code> history to the builder on every build, and can bake a local <code>.env</code> file into the image.</p>
+
+<h2>Caching in CI</h2>
+
+<p>Cache mounts live on the builder, and CI runners usually start empty. Export the layer cache instead. With GitHub Actions and Buildx:</p>
+
+<pre><code>docker buildx build \
+  --cache-from type=gha \
+  --cache-to type=gha,mode=max \
+  --platform linux/arm64 \
+  -t "$IMAGE" --push .
+</code></pre>
+
+<p>Outside GitHub Actions, a registry cache (<code>type=registry,ref=...:buildcache</code>) does the same job. <code>mode=max</code> caches the intermediate build stages too, which is what makes multi-stage builds fast in CI. The full pipeline around this is in <a href="/guides/github-actions-deploy-cloud-run">CI/CD to Cloud Run from GitHub Actions</a>.</p>
+
+<h2>Scanning and pinning</h2>
+
+<ul>
+<li><strong>Scan every image in CI</strong> and fail the build on fixable high and critical issues, for example <code>trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE"</code>, or Docker Scout, or your registry's built-in scanning (ECR and Artifact Registry both offer it).</li>
+<li><strong>Pin base images</strong> to a version tag, and to a digest (<code>image@sha256:...</code>) if you need fully reproducible builds. Let Dependabot or Renovate open the pull requests that move them.</li>
+<li><strong>Rebuild regularly</strong>, even without code changes, so base-image security fixes reach production.</li>
+<li><strong>Never put secrets in build args or layers.</strong> They stay in the image history. Use <code>RUN --mount=type=secret</code> for build-time secrets, and inject runtime secrets from the platform.</li>
+</ul>
+
+<p>If your builds are slow or your images are large and you want them fixed as part of a wider CI/CD cleanup, see <a href="/hire/devops-engineer">DevOps engineering</a>.</p>

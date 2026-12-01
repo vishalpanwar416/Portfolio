@@ -1,0 +1,152 @@
+<!--meta
+{
+  "title": "JWT vs Session Authentication for Web and Mobile Apps",
+  "description": "JWT vs server-side sessions: revocation, refresh tokens, cookies vs localStorage, CSRF, and a recommended setup for web and mobile apps.",
+  "h1": "JWT vs server sessions: choosing authentication for web and mobile apps",
+  "summary": "Stateless JWTs sound simpler than sessions until you need logout. Here is how the two really compare, how to store tokens safely, and the setup I recommend for a web app with a mobile client.",
+  "category": "Backend",
+  "date": "2026-12-02",
+  "services": ["backend-developer"],
+  "faq": [
+    { "q": "Are JWTs more secure than sessions?", "a": "No. Both are bearer credentials: whoever holds one is the user. Sessions are easier to revoke instantly; JWTs are easier to verify without a database lookup. Security depends far more on where the token is stored and how long it lives." },
+    { "q": "Where should a mobile app store tokens?", "a": "In the platform's secure storage: the iOS Keychain and the Android Keystore (for example through EncryptedSharedPreferences or a secure storage plugin in Flutter or React Native). Never in plain preferences or files." },
+    { "q": "Do I still need CSRF protection with SameSite cookies?", "a": "SameSite=Lax blocks most cross-site form posts, but it treats all subdomains of your site as the same site and has gaps for GET requests that change state. Also check the Origin header on state-changing requests, or use a CSRF token, for defence in depth." }
+  ]
+}
+-->
+<p>Short answer: for a <strong>web app</strong> on your own domain, use a <strong>server-side session</strong>: a random ID in an <code>HttpOnly</code>, <code>Secure</code>, <code>SameSite=Lax</code> cookie, with the session stored in PostgreSQL or Redis. Logout and "sign out everywhere" work instantly. For <strong>mobile apps</strong> and APIs called by other services, use a <strong>short-lived JWT access token</strong> (about 5 to 15 minutes) plus a <strong>rotating, server-stored refresh token</strong> kept in the Keychain or Keystore. Do not keep tokens in <code>localStorage</code>.</p>
+
+<p>Notice that both answers keep state on the server. A refresh token table is a session table under another name. The real choice is not "stateless vs stateful" but how often you check that state.</p>
+
+<h2>How they compare</h2>
+
+<table>
+<thead><tr><th></th><th>Server session (opaque ID)</th><th>JWT access token</th></tr></thead>
+<tbody>
+<tr><td>Check on each request</td><td>Lookup in Redis or PostgreSQL</td><td>Signature and expiry check, no lookup</td></tr>
+<tr><td>Revocation</td><td>Instant: delete the row</td><td>Valid until it expires, unless you add a denylist</td></tr>
+<tr><td>Size</td><td>About 43 characters</td><td>Hundreds of bytes, grows with claims</td></tr>
+<tr><td>Across services</td><td>Each service needs the session store</td><td>Any service with the public key can verify</td></tr>
+<tr><td>Contents</td><td>Nothing; data stays on the server</td><td>Readable claims (base64, not encrypted)</td></tr>
+<tr><td>Best fit</td><td>Browser apps on one site</td><td>Mobile clients, service-to-service, third-party APIs</td></tr>
+</tbody>
+</table>
+
+<h2>The revocation problem</h2>
+
+<p>A JWT is valid until its <code>exp</code> claim, because verifying it never asks the server whether it was revoked. When a user logs out, changes their password, or an admin disables a stolen account, a JWT with a 24-hour lifetime keeps working for up to 24 hours. The fixes all add state back:</p>
+
+<ul>
+<li><strong>Short access tokens</strong> (5 to 15 minutes) with a refresh token that is checked against the database. Revocation then takes effect within one access-token lifetime. This is the usual answer.</li>
+<li><strong>A denylist</strong> of revoked token IDs (<code>jti</code>) in Redis, kept until each token's expiry. Instant, but now every request does a lookup, which is what sessions do anyway.</li>
+<li><strong>A token version</strong> per user, stored in the token and compared with the database. Also a lookup per request, though it is cacheable.</li>
+</ul>
+
+<p>If you would need instant revocation and only have one backend, a plain session is the simpler way to get it.</p>
+
+<h2>Sessions done properly</h2>
+
+<p>Generate 256 bits from a secure random source, send the token in the cookie, and store only its SHA-256 hash, so a leaked database backup contains no usable sessions:</p>
+
+<pre><code>func NewSessionToken() (token string, hash []byte) {
+	b := make([]byte, 32) // 256 bits from the OS CSPRNG
+	if _, err := rand.Read(b); err != nil {
+		panic(err) // crypto/rand failing means the machine is broken
+	}
+	token = base64.RawURLEncoding.EncodeToString(b)
+	sum := sha256.Sum256([]byte(token))
+	return token, sum[:]
+}
+
+func SetSessionCookie(w http.ResponseWriter, token string) {
+	http.SetCookie(w, &amp;http.Cookie{
+		Name:     "__Host-session",
+		Value:    token,
+		Path:     "/",
+		MaxAge:   int((14 * 24 * time.Hour).Seconds()),
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+}</code></pre>
+
+<pre><code>CREATE TABLE sessions (
+  token_hash   bytea PRIMARY KEY,   -- sha256 of the cookie value, never the value itself
+  user_id      bigint NOT NULL,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  last_seen_at timestamptz NOT NULL DEFAULT now(),
+  expires_at   timestamptz NOT NULL,
+  user_agent   text
+);
+CREATE INDEX sessions_user_id_idx ON sessions (user_id);
+
+-- On each request
+SELECT user_id FROM sessions WHERE token_hash = $1 AND expires_at &gt; now();
+-- Sign out everywhere
+DELETE FROM sessions WHERE user_id = $1;</code></pre>
+
+<p>The <code>__Host-</code> prefix makes the browser reject the cookie unless it is <code>Secure</code>, has <code>Path=/</code> and no <code>Domain</code>, so a sibling subdomain cannot overwrite it. Issue a new session ID at login and on privilege changes, which prevents session fixation. Update <code>last_seen_at</code> at most every few minutes rather than on every request, to avoid a write per request.</p>
+
+<h2>Storage: cookies vs localStorage</h2>
+
+<p>Anything in <code>localStorage</code> can be read by any script on your page, so one XSS bug, or one compromised npm package in the frontend, sends the token to an attacker who can use it from anywhere until it expires. An <code>HttpOnly</code> cookie cannot be read by JavaScript. XSS can still make requests while the victim has the page open, but it cannot steal the credential for later use. That difference is why cookies win for browsers.</p>
+
+<p>Cookies bring CSRF in exchange, because the browser attaches them automatically. Defend in layers:</p>
+
+<ul>
+<li><code>SameSite=Lax</code> stops cookies being sent on cross-site <code>POST</code>s, which blocks the classic attack.</li>
+<li>Never change state on <code>GET</code>, because <code>Lax</code> still sends cookies on top-level cross-site navigations.</li>
+<li>On every state-changing request, check that the <code>Origin</code> header is your own origin. <code>SameSite</code> treats all subdomains as one site, so this also covers a compromised subdomain.</li>
+<li>Add a CSRF token if you must support old browsers or cross-site embedding.</li>
+</ul>
+
+<p>If your single-page app lives on a different site from its API, cookies get awkward. The cleanest fix is a backend-for-frontend: a thin server on the app's own domain holds the session cookie and calls the API with tokens server-side.</p>
+
+<h2>Refresh tokens with rotation and reuse detection</h2>
+
+<p>For mobile, make the refresh token opaque (not a JWT), store its hash, and replace it on every use. If an old one is ever presented again, someone copied it, so revoke the whole family:</p>
+
+<pre><code>CREATE TABLE refresh_tokens (
+  token_hash bytea PRIMARY KEY,
+  family_id  uuid        NOT NULL,   -- one family per login on one device
+  user_id    bigint      NOT NULL,
+  expires_at timestamptz NOT NULL,
+  used_at    timestamptz,
+  revoked_at timestamptz
+);
+CREATE INDEX refresh_tokens_family_idx ON refresh_tokens (family_id);
+
+-- Refresh: consume the token atomically; zero rows means reject
+UPDATE refresh_tokens
+SET used_at = now()
+WHERE token_hash = $1
+  AND used_at IS NULL AND revoked_at IS NULL AND expires_at &gt; now()
+RETURNING family_id, user_id;
+
+-- Zero rows and the token exists with used_at set: reuse, revoke the family
+UPDATE refresh_tokens SET revoked_at = now()
+WHERE family_id = $1 AND revoked_at IS NULL;</code></pre>
+
+<p>On success, insert a new token in the same family and return it with a new access token, in one transaction. One practical trap: a mobile app that fires two refreshes at once (two screens loading together) trips reuse detection and logs the user out. Make the client refresh through a single shared call, or allow a few seconds of grace for the token that was just replaced.</p>
+
+<h2>Getting JWTs right</h2>
+
+<ul>
+<li>Pin the algorithm in your verifier; never accept <code>alg</code> from the token, and never accept <code>none</code>.</li>
+<li>Check <code>exp</code>, <code>iss</code> and <code>aud</code> on every request.</li>
+<li>Use an asymmetric algorithm (ES256, EdDSA or RS256) when more than one service verifies, so only the issuer holds the signing key. Publish public keys as a JWKS and rotate them with a <code>kid</code>.</li>
+<li>Keep claims small and non-sensitive: user ID, tenant, roles. Anyone holding the token can read them.</li>
+</ul>
+
+<p>Managed providers such as Amazon Cognito, Firebase Authentication or Auth0 issue the JWTs and handle refresh for you; your API still has to verify each token's signature, issuer, audience and expiry.</p>
+
+<h2>The setup I recommend</h2>
+
+<ol>
+<li><strong>Web app on your domain:</strong> session cookie as above, sessions in PostgreSQL (or Redis if you already run it), <code>Origin</code> checks on writes.</li>
+<li><strong>Mobile app:</strong> 10-minute JWT access token, 30-day rotating refresh token in secure storage, reuse detection on the server.</li>
+<li><strong>Both:</strong> one sessions view per user ("signed-in devices") that can revoke sessions and refresh-token families alike.</li>
+<li><strong>Login endpoint:</strong> rate-limit by account and IP, as in <a href="/guides/design-rate-limiter">designing an API rate limiter</a>.</li>
+</ol>
+
+<p>If you want authentication reviewed or built for your app, that is part of my <a href="/hire/backend-developer">backend development</a> work.</p>

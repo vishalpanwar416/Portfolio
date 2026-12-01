@@ -1,0 +1,169 @@
+<!--meta
+{
+  "title": "Structured Data for Business Websites: JSON-LD Guide",
+  "description": "Which JSON-LD a service or local business site needs, what Google still shows for it, working examples, how to test them and the mistakes to avoid.",
+  "h1": "Structured data for service and local business websites",
+  "summary": "Most business sites need four schema types: Organization or a LocalBusiness subtype, Service, BreadcrumbList and Article. Here is which page each goes on, what Google still displays for it in 2026, a connected JSON-LD example and the mistakes that get markup ignored.",
+  "category": "Next.js & SEO",
+  "date": "2026-12-02",
+  "services": ["nextjs-developer"],
+  "faq": [
+    { "q": "Does FAQ schema still show in Google?", "a": "No. Google stopped showing FAQ rich results on 7 May 2026 and has removed the documentation. FAQPage markup is still valid schema.org, so it does no harm, but it will not produce an expandable FAQ under your result." },
+    { "q": "Should a service business use LocalBusiness or Organization?", "a": "Use a LocalBusiness subtype if customers visit you or you serve a defined local area from a real address. If you work only online with no public address, use Organization with areaServed instead." },
+    { "q": "Can I add star ratings for my own business?", "a": "Not in a way Google will show. Review stars are not displayed for reviews a LocalBusiness or Organization publishes about itself on its own site. Collect reviews on your Google Business Profile instead." }
+  ]
+}
+-->
+<p>Short answer: a service or local business website needs four types of structured data. Put <strong>Organization</strong> (or the most specific <strong>LocalBusiness</strong> subtype, if you have a real address customers can use) on the home page, <strong>Service</strong> on each service page, <strong>BreadcrumbList</strong> on every page below the home page, and <strong>Article</strong> on blog posts. Write it as JSON-LD, connect the pieces with <code>@id</code>, mark up only what is visible on the page, and test with both Google's Rich Results Test and the Schema Markup Validator. Skip FAQ and self-review stars for Google's sake: neither produces a rich result for a business site any more.</p>
+
+<h2>What Google actually shows in 2026</h2>
+
+<p>Structured data has two jobs: making you eligible for a rich result, and telling search engines plainly who you are and what you offer. Several types that used to do the first job no longer do, so set expectations before writing any markup.</p>
+
+<table>
+<thead><tr><th>Type</th><th>Where it goes</th><th>What Google does with it now</th></tr></thead>
+<tbody>
+<tr><td>Organization</td><td>Home or About page</td><td>Logo, name and details for knowledge panels; no visual rich result of its own</td></tr>
+<tr><td>LocalBusiness subtype</td><td>Home or each location page</td><td>Business details for local results, but your Google Business Profile carries more weight</td></tr>
+<tr><td>Service</td><td>Each service page</td><td>No rich result; helps machines understand what you sell</td></tr>
+<tr><td>BreadcrumbList</td><td>Every page below the home page</td><td>Breadcrumb trail instead of the URL, on desktop results only since January 2025</td></tr>
+<tr><td>Article / BlogPosting</td><td>Blog posts and guides</td><td>Helps Google pick the right headline, date, author and image</td></tr>
+<tr><td>FAQPage</td><td>FAQ sections</td><td>No rich result since 7 May 2026</td></tr>
+<tr><td>Review / AggregateRating about yourself</td><td>Anywhere on your own site</td><td>Not shown: self-serving reviews are not eligible for stars</td></tr>
+</tbody>
+</table>
+
+<p>Rich result support changes every year; Google retired several types in 2025 alone. Check the search gallery in Google's documentation before relying on any of them, and treat markup mainly as a clear, machine-readable statement of facts that other search engines and AI tools can read too.</p>
+
+<h2>Picking the business type</h2>
+
+<p>Use the most specific schema.org type that is true: <code>MovingCompany</code>, <code>TravelAgency</code>, <code>RealEstateAgent</code>, <code>Dentist</code>, <code>LegalService</code>, <code>AccountingService</code> and so on. All of them inherit from <code>LocalBusiness</code>, so they accept the same properties.</p>
+
+<p>Two cases trip people up:</p>
+
+<ul>
+<li><strong><code>ProfessionalService</code></strong> looks like the obvious choice for agencies and consultants, but schema.org marks the general type as deprecated because it was confused with <code>Service</code>. Use a specific subtype, or plain <code>LocalBusiness</code>.</li>
+<li><strong>Online-only businesses</strong> with no address customers can visit should use <code>Organization</code>, not <code>LocalBusiness</code>. Google's local business markup expects a real physical address, and inventing one is worse than leaving it out. Describe where you work with <code>areaServed</code>.</li>
+</ul>
+
+<h2>A connected example for the home page</h2>
+
+<p>Give each entity a stable <code>@id</code> (a URL with a fragment) and reference it instead of repeating it. One <code>@graph</code> per page keeps it readable:</p>
+
+<pre><code>{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "MovingCompany",
+      "@id": "https://www.example.com/#business",
+      "name": "Example Movers",
+      "url": "https://www.example.com/",
+      "logo": "https://www.example.com/logo.png",
+      "image": "https://www.example.com/images/truck.jpg",
+      "telephone": "+1-555-0100",
+      "email": "quotes@example.com",
+      "priceRange": "$$",
+      "address": {
+        "@type": "PostalAddress",
+        "streetAddress": "120 Example Street",
+        "addressLocality": "Toronto",
+        "addressRegion": "ON",
+        "postalCode": "M5V 1A1",
+        "addressCountry": "CA"
+      },
+      "geo": { "@type": "GeoCoordinates", "latitude": 43.6532, "longitude": -79.3832 },
+      "openingHoursSpecification": [{
+        "@type": "OpeningHoursSpecification",
+        "dayOfWeek": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+        "opens": "08:00",
+        "closes": "19:00"
+      }],
+      "areaServed": ["Toronto", "Mississauga"],
+      "sameAs": [
+        "https://www.facebook.com/examplemovers",
+        "https://www.instagram.com/examplemovers"
+      ]
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://www.example.com/#website",
+      "url": "https://www.example.com/",
+      "name": "Example Movers",
+      "publisher": { "@id": "https://www.example.com/#business" }
+    }
+  ]
+}
+</code></pre>
+
+<p>The values must match what the page and your Google Business Profile say, character for character where possible: same phone number, same address format, same hours.</p>
+
+<h2>Service pages with breadcrumbs</h2>
+
+<p>On a service page, describe the service and point <code>provider</code> back to the business by <code>@id</code>, then add the breadcrumb trail that matches the visible one:</p>
+
+<pre><code>{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Service",
+      "@id": "https://www.example.com/services/long-distance-moving#service",
+      "name": "Long-distance moving",
+      "serviceType": "Long-distance moving",
+      "description": "Packing, loading and transport for moves between cities, with a fixed written quote.",
+      "provider": { "@id": "https://www.example.com/#business" },
+      "areaServed": { "@type": "Country", "name": "Canada" },
+      "url": "https://www.example.com/services/long-distance-moving"
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://www.example.com/" },
+        { "@type": "ListItem", "position": 2, "name": "Services", "item": "https://www.example.com/services" },
+        { "@type": "ListItem", "position": 3, "name": "Long-distance moving" }
+      ]
+    }
+  ]
+}
+</code></pre>
+
+<p>The last breadcrumb item may omit <code>item</code>, since it is the current page. Only add <code>offers</code> with a price if the price is on the page and actually fixed; "from" prices that change per quote are better left out.</p>
+
+<h2>Articles and guides</h2>
+
+<pre><code>{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "How to pack a kitchen for a move",
+  "image": ["https://www.example.com/images/kitchen-packing.jpg"],
+  "datePublished": "2026-11-20T09:00:00-05:00",
+  "dateModified": "2026-11-28T14:30:00-05:00",
+  "author": { "@type": "Person", "name": "Jane Doe", "url": "https://www.example.com/about/jane" },
+  "publisher": { "@id": "https://www.example.com/#business" }
+}
+</code></pre>
+
+<p>Google has no required properties for Article, but dates with a time zone, a real author and a large image are what make the markup useful. Only change <code>dateModified</code> when the content changes meaningfully.</p>
+
+<h2>How to test</h2>
+
+<ol>
+<li><strong>Schema Markup Validator</strong> (validator.schema.org): checks the JSON-LD against all of schema.org. Use it for types Google has no rich result for, such as Service.</li>
+<li><strong>Rich Results Test</strong>: shows only Google-supported features and whether the page is eligible. A Service page showing "no items detected" here is normal.</li>
+<li><strong>URL Inspection</strong> in Search Console: confirms Googlebot sees the markup in the rendered HTML, which matters on client-rendered sites.</li>
+<li><strong>Search Console enhancement reports</strong> (Breadcrumbs, Organization and others): errors across the whole site after Google recrawls.</li>
+</ol>
+
+<p>Also run <code>JSON.parse</code> on the output in a unit test or build step. A trailing comma silently removes every piece of markup on the page.</p>
+
+<h2>Common mistakes</h2>
+
+<ul>
+<li><strong>Marking up content that is not on the page.</strong> Hours, prices, reviews or FAQs that exist only in the JSON-LD break Google's guidelines and can earn a manual action.</li>
+<li><strong>The same LocalBusiness block on every page</strong> with no <code>@id</code>, sometimes with conflicting details. Define it once and reference it.</li>
+<li><strong>One location for a multi-location business.</strong> Give each location its own page and its own LocalBusiness entity.</li>
+<li><strong>Inventing ratings</strong> or copying reviews from Google onto the site as AggregateRating.</li>
+<li><strong>Injecting markup only with client-side JavaScript</strong> on a single-page app. Google can render it, but many other crawlers cannot. Put it in the initial HTML.</li>
+<li><strong>Stale data</strong>: a phone number changed on the site but not in the markup, or the reverse. Generate both from the same source.</li>
+</ul>
+
+<p>For rendering JSON-LD in a server component, see item 5 of the <a href="/guides/nextjs-seo-checklist">Next.js SEO checklist</a>; for a React single-page app, the <a href="/guides/prerender-react-spa-for-seo">prerendering guide</a> shows how to put it in static HTML. Structured data and the rest of technical SEO for business sites is part of my <a href="/hire/nextjs-developer">Next.js development</a> work.</p>

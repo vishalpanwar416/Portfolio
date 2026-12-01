@@ -1,0 +1,146 @@
+<!--meta
+{
+  "title": "URL Shortener System Design: IDs, Caching, Analytics",
+  "description": "How to design a URL shortener: base62 counter vs hash vs random codes, the redirect hot path, caching, click analytics and stopping abuse.",
+  "h1": "Designing a URL shortener: short codes, redirects and analytics",
+  "summary": "Random 7-character base62 codes with a unique constraint, a cached 302 redirect path, clicks counted off the hot path, and abuse checks at creation time. Here is why each choice wins and what it costs.",
+  "category": "System design",
+  "date": "2026-12-02",
+  "services": ["backend-developer", "go-developer"],
+  "faq": [
+    { "q": "Should a URL shortener use a 301 or a 302 redirect?", "a": "Use 302 (or 307) if you want click analytics or the ability to disable a link. Browsers cache a 301 indefinitely, so repeat clicks never reach your server and a link you take down keeps working for anyone who already followed it." },
+    { "q": "How long should short codes be?", "a": "Seven base62 characters give about 3.5 trillion codes, enough for random generation with rare collisions even at hundreds of millions of links. Six characters (about 57 billion) work for a counter, but random codes get crowded sooner." },
+    { "q": "Should the same long URL always get the same short code?", "a": "Usually not. Different users shortening the same page want their own link, their own click counts and the right to delete it. Deduplicate per user if you want to, not globally." }
+  ]
+}
+-->
+<p>Short answer: generate a <strong>random 7-character base62 code</strong>, insert it into a table where the code is the primary key, and retry on the rare collision. Serve redirects with a <strong>302</strong> from a path that hits an in-memory or Redis cache before the database, count clicks <strong>asynchronously</strong> instead of writing a row per click, and check every target URL against a malware and phishing list before the link goes live.</p>
+
+<p>A shortener looks like an interview toy, but the parts that matter in production are the ones interviews skip: codes that can't be enumerated, a redirect path that survives traffic spikes, analytics that don't slow it down, and the fact that spammers will find you within days.</p>
+
+<h2>The shape of the workload</h2>
+
+<p>Reads dominate. A link is created once and may be clicked thousands of times, often in a burst right after it is shared. So the design splits cleanly in two: a write path that can be slow and careful (validate, scan, generate a code), and a read path that must be fast and must keep working when the database is having a bad minute.</p>
+
+<p>Storage is small. A row is a code, a URL, an owner and a few timestamps; even a hundred million links fit comfortably in a single PostgreSQL instance. You do not need a distributed database to start, and the code generation scheme below doesn't need one either.</p>
+
+<h2>Generating the short code</h2>
+
+<p>There are three common schemes. They differ in length, guessability and how much coordination they need.</p>
+
+<table>
+<thead><tr><th></th><th>Counter + base62</th><th>Hash of the URL</th><th>Random + collision check</th></tr></thead>
+<tbody>
+<tr><td>Length</td><td>Shortest: grows with the count (6 chars up to ~57 billion)</td><td>Fixed, usually 7 to 8 chars of a truncated hash</td><td>Fixed, 7 chars</td></tr>
+<tr><td>Guessable</td><td>Yes: codes are sequential, so anyone can walk every link</td><td>No</td><td>No</td></tr>
+<tr><td>Collisions</td><td>None</td><td>Possible after truncation, so you still need a check</td><td>Rare, caught by the primary key</td></tr>
+<tr><td>Coordination</td><td>A shared counter (a sequence, or ranges handed to each server)</td><td>None</td><td>None</td></tr>
+<tr><td>Same URL, same code</td><td>No</td><td>Yes, which is usually not what users want</td><td>No</td></tr>
+</tbody>
+</table>
+
+<p><strong>Counter + base62</strong> is the classic answer, and its problem is enumeration. If <code>/aB3x</code> exists, so does <code>/aB3y</code>, and someone will script through all of them. That leaks every "private" link people shared: unlisted documents, password reset pages, internal dashboards. You can scramble the counter with a reversible permutation before encoding, but that is obfuscation, not secrecy.</p>
+
+<p><strong>Hashing</strong> the URL sounds neat until you notice that truncating SHA-256 to 7 characters can collide, so you need the collision check anyway, and that two users shortening the same page would share one link, one owner and one set of click counts.</p>
+
+<p><strong>Random codes</strong> avoid both problems. With 62^7 ≈ 3.5 trillion possible codes and 100 million links already stored, a new random code collides about 0.003% of the time. The database's unique constraint detects it, and you try again.</p>
+
+<pre><code>const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+// randomCode returns n characters chosen uniformly from the alphabet.
+func randomCode(n int) (string, error) {
+    max := big.NewInt(int64(len(alphabet)))
+    b := make([]byte, n)
+    for i := range b {
+        x, err := rand.Int(rand.Reader, max) // crypto/rand: no modulo bias
+        if err != nil {
+            return "", err
+        }
+        b[i] = alphabet[x.Int64()]
+    }
+    return string(b), nil
+}</code></pre>
+
+<p>Use <code>crypto/rand</code>, not <code>math/rand</code>: a predictable generator brings back the enumeration problem. If you do want the counter scheme (for the shortest possible codes on a product where links are public anyway), encoding is just repeated division by 62.</p>
+
+<h2>Storage</h2>
+
+<pre><code>CREATE TABLE links (
+  code        text        PRIMARY KEY,
+  target_url  text        NOT NULL,
+  owner_id    bigint,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  expires_at  timestamptz,
+  disabled_at timestamptz
+);
+
+-- Returns no row on a collision: generate a new code and try again.
+INSERT INTO links (code, target_url, owner_id)
+VALUES ($1, $2, $3)
+ON CONFLICT (code) DO NOTHING
+RETURNING code;</code></pre>
+
+<p>Custom aliases (<code>/launch-week</code>) go in the same table; keep a list of reserved words (<code>api</code>, <code>login</code>, <code>admin</code>) and refuse them. <code>disabled_at</code> is your kill switch for abuse, and it is the reason the redirect path must never cache a link forever. If you outgrow one database, the access pattern is a pure key lookup, which partitions by <code>code</code> into any key-value store without changing the design.</p>
+
+<h2>The redirect path</h2>
+
+<p>The redirect is one lookup and one response, so the work is in caching and in choosing the status code.</p>
+
+<table>
+<thead><tr><th>Status</th><th>Browser caches it?</th><th>You see repeat clicks?</th><th>You can disable the link?</th></tr></thead>
+<tbody>
+<tr><td>301 Moved Permanently</td><td>Yes, often indefinitely</td><td>No</td><td>Not for anyone who already clicked</td></tr>
+<tr><td>302 Found / 307</td><td>Only if you send cache headers</td><td>Yes</td><td>Yes</td></tr>
+</tbody>
+</table>
+
+<p>Use 302 with a short <code>Cache-Control</code> if you care about analytics or takedowns, which every public shortener does. The lookup itself goes through layers: an in-process LRU cache for the hottest codes, then Redis, then PostgreSQL. Cache misses too (a "not found" entry with a short TTL), or scanners requesting random codes will go straight to your database.</p>
+
+<pre><code>func (s *Server) redirect(w http.ResponseWriter, r *http.Request) {
+    code := r.PathValue("code")
+    target, err := s.links.Resolve(r.Context(), code) // memory, then Redis, then Postgres
+    switch {
+    case errors.Is(err, ErrNotFound):
+        http.NotFound(w, r)
+        return
+    case err != nil:
+        http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+        return
+    }
+    s.clicks.Record(code) // non-blocking, see below
+    w.Header().Set("Cache-Control", "private, max-age=90")
+    http.Redirect(w, r, target, http.StatusFound)
+}</code></pre>
+
+<p>When a link is disabled, delete it from Redis and publish an invalidation so each instance drops it from memory. Keep the in-memory TTL short (a minute or two) as a backstop. If you put a CDN in front, the same rule applies: cache for seconds to minutes, not days, and take analytics from CDN logs instead of the origin.</p>
+
+<h2>Click analytics without slowing redirects</h2>
+
+<p>Writing a row per click inside the request turns your fastest endpoint into a database write, and a viral link into a hot-row problem. Instead, record the click into an in-memory buffer or a queue and return. A background worker aggregates and writes counts in batches:</p>
+
+<pre><code>CREATE TABLE click_counts (
+  code   text   NOT NULL,
+  day    date   NOT NULL,
+  clicks bigint NOT NULL,
+  PRIMARY KEY (code, day)
+);
+
+INSERT INTO click_counts (code, day, clicks)
+VALUES ($1, $2, $3)
+ON CONFLICT (code, day)
+DO UPDATE SET clicks = click_counts.clicks + EXCLUDED.clicks;</code></pre>
+
+<p>Decide up front how much loss is acceptable. An in-process buffer loses a few seconds of clicks if an instance dies; a queue such as Pub/Sub or SQS doesn't, at the cost of another moving part. For referrers, countries and devices, ship raw click events to a columnar store or an analytics tool rather than growing this table. For unique visitors, a HyperLogLog (Redis <code>PFADD</code>/<code>PFCOUNT</code>) gives a close estimate in a few kilobytes per link. Filter obvious bots and link-preview fetchers, and don't keep raw IP addresses longer than you need them.</p>
+
+<h2>Abuse: plan for it on day one</h2>
+
+<p>Shorteners hide destinations, so phishing and malware campaigns love them, and a domain that redirects to malware ends up on blocklists that break every legitimate link too.</p>
+
+<ul>
+<li><strong>Validate the target.</strong> Allow only <code>http</code> and <code>https</code> (no <code>javascript:</code> or <code>data:</code>), reject links to your own short domain to stop redirect loops, and cap the URL length.</li>
+<li><strong>Check reputation at creation.</strong> Look the URL up in a threat list such as Google Safe Browsing or Web Risk, and re-check popular links periodically, because a clean page can turn malicious later.</li>
+<li><strong>Rate-limit creation</strong> per account and per IP, with tighter limits for anonymous users. The <a href="/guides/design-rate-limiter">rate limiter guide</a> covers a Redis token bucket that fits here.</li>
+<li><strong>Make takedown instant.</strong> Setting <code>disabled_at</code> must clear caches within a minute, and a flagged link can show an interstitial warning instead of redirecting.</li>
+</ul>
+
+<p>The redirect path is the place to measure: if it slows down, it is almost always a cache miss storm or a synchronous write that crept in. If you are building one and want the hot path reviewed, that is the kind of work I take on as a <a href="/hire/go-developer">Go developer</a>.</p>

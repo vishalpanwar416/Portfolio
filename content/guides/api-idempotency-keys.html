@@ -1,0 +1,188 @@
+<!--meta
+{
+  "title": "Idempotency Keys for POST APIs: How to Implement Them",
+  "description": "Implement an Idempotency-Key header for your POST endpoints: the storage table, locking, response replay, key expiry and safe client retries.",
+  "h1": "Implementing Idempotency-Key for your API's POST endpoints",
+  "summary": "Retries are what turn one order into two. An idempotency key lets clients retry a POST safely. Here is the table, the locking, the replay logic and the client side, with Go code tested against PostgreSQL.",
+  "category": "Backend",
+  "date": "2026-12-02",
+  "services": ["backend-developer", "go-developer"],
+  "faq": [
+    { "q": "Who generates the idempotency key, the client or the server?", "a": "The client. It creates a random UUID once per user action, before the first attempt, and sends the same key on every retry of that action. A key generated on the server cannot protect against a request whose response was lost." },
+    { "q": "How long should idempotency keys be kept?", "a": "Long enough to cover every client's retry window. 24 hours is a common default; offline-capable mobile apps that retry queued actions later may need several days." },
+    { "q": "Do PUT and DELETE need idempotency keys?", "a": "Usually not. PUT and DELETE are idempotent by definition when implemented correctly, because repeating them leaves the same state. Keys are for POST and for any endpoint that creates something or triggers a side effect such as a charge or an email." }
+  ]
+}
+-->
+<p>Short answer: the client sends a random <code>Idempotency-Key</code> header, created once per user action, on every attempt of a <code>POST</code>. The server stores the key with a hash of the request and the response it returned. The first request with a key does the work; any later request with the same key gets the <strong>stored response replayed</strong> instead of a second order or charge. A reused key with a different body gets <strong>422</strong>, a duplicate that arrives while the first is still running waits or gets <strong>409</strong>, and keys expire after about 24 hours.</p>
+
+<p>This guide is about the endpoints of your own API. Deduplicating events that a payment provider sends to you is a different problem, covered in <a href="/guides/design-payment-webhook-handler">designing a payment webhook handler</a>.</p>
+
+<h2>Why retries create duplicates</h2>
+
+<p>A mobile app sends <code>POST /orders</code>. The server creates the order, but the response is lost to a dropped connection or a gateway timeout. The client cannot tell "never arrived" from "done, answer lost", so it retries, and the customer has two orders. Any client that retries (mobile apps, SDKs, queues, a user pressing the button twice) will eventually do this. An idempotency key gives every logical action an identity the server can recognise.</p>
+
+<h2>The storage table</h2>
+
+<pre><code>CREATE TABLE idempotency_keys (
+  account_id    bigint      NOT NULL,
+  key           text        NOT NULL,
+  request_hash  bytea       NOT NULL,
+  response_code int,
+  response_body jsonb,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (account_id, key)
+);
+CREATE INDEX idempotency_keys_created_at_idx ON idempotency_keys (created_at);</code></pre>
+
+<ul>
+<li><strong>Scope keys to the caller.</strong> The primary key includes <code>account_id</code>, so one customer's key can never collide with, or replay, another customer's response.</li>
+<li><strong>Store a request hash.</strong> Hash the method, path and body. If the same key arrives with a different body, the client has a bug, and silently replaying the old response would hide it.</li>
+<li><strong>Store the response</strong> as you returned it. Note that <code>jsonb</code> normalises whitespace; use <code>bytea</code> if clients compare bodies byte for byte.</li>
+</ul>
+
+<h2>Locking: one transaction does the work</h2>
+
+<p>When the side effects live in the same PostgreSQL database (insert the order, reserve stock, write an outbox event), the simplest correct design is a single transaction. Claim the key with <code>INSERT … ON CONFLICT DO NOTHING</code>, do the work, store the response, commit. A concurrent request with the same key blocks on the unique index until the first transaction finishes. If the first commits, the duplicate sees the conflict and replays; if it rolls back, the key is released and the duplicate runs normally. Nothing is ever half done.</p>
+
+<pre><code>func (h *Handler) CreateOrder(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	key := r.Header.Get("Idempotency-Key")
+	if key == "" || len(key) &gt; 255 {
+		http.Error(w, "Idempotency-Key header is required", http.StatusBadRequest)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1&lt;&lt;20))
+	if err != nil {
+		http.Error(w, "cannot read body", http.StatusBadRequest)
+		return
+	}
+	account := accountFrom(ctx)
+	hash := sha256.Sum256(append([]byte(r.Method+" "+r.URL.Path+"\n"), body...))
+
+	tx, err := h.db.Begin(ctx) // pgx v5 pool
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer tx.Rollback(ctx) // no-op after Commit
+
+	// Claim the key. A concurrent request with the same key blocks here
+	// until this transaction commits or rolls back.
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO idempotency_keys (account_id, key, request_hash)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (account_id, key) DO NOTHING`, account, key, hash[:])
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		tx.Rollback(ctx)
+		h.replay(w, ctx, account, key, hash[:])
+		return
+	}
+
+	code, resp, err := h.createOrder(ctx, tx, account, body)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return // rollback releases the key, so a retry runs again
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE idempotency_keys SET response_code = $3, response_body = $4
+		WHERE account_id = $1 AND key = $2`, account, key, code, resp); err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, code, resp)
+}</code></pre>
+
+<h2>Replaying the response</h2>
+
+<pre><code>func (h *Handler) replay(w http.ResponseWriter, ctx context.Context, account int64, key string, hash []byte) {
+	var stored, body []byte
+	var code int
+	err := h.db.QueryRow(ctx, `
+		SELECT request_hash, response_code, response_body
+		FROM idempotency_keys WHERE account_id = $1 AND key = $2`,
+		account, key).Scan(&amp;stored, &amp;code, &amp;body)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// The first attempt rolled back between our INSERT and this SELECT.
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "retry the request", http.StatusConflict)
+		return
+	}
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if !bytes.Equal(stored, hash) {
+		http.Error(w, "Idempotency-Key reused with a different request", http.StatusUnprocessableEntity)
+		return
+	}
+	w.Header().Set("Idempotent-Replayed", "true")
+	writeJSON(w, code, body)
+}</code></pre>
+
+<p>I ran this against PostgreSQL 17 with ten concurrent requests sharing one key: one order was created, one request got the original <code>201</code>, nine got the same body replayed, the same key with a different body got <code>422</code>, and a request without a key got <code>400</code>.</p>
+
+<p>Waiting duplicates hold a database connection each. To stop a burst of retries from draining the pool, run <code>SET LOCAL lock_timeout = '2s'</code> at the start of the transaction and turn the resulting <code>lock_not_available</code> error (SQLSTATE <code>55P03</code>) into a <code>409</code> with <code>Retry-After</code>.</p>
+
+<h2>When the work calls another service</h2>
+
+<p>A single transaction stops working when the side effect leaves your database, for example charging a card through a payment provider. You cannot hold a transaction open across that call, or roll the charge back. Then split the work into steps:</p>
+
+<ol>
+<li>Commit the key row with <code>status = 'started'</code> and a <code>locked_until</code> a little past your request timeout. A duplicate that finds a live lock gets <code>409</code>.</li>
+<li>Call the provider and pass a key derived from yours, so the provider deduplicates too. Most payment APIs accept their own idempotency key.</li>
+<li>Record the result and the response in one transaction, and set <code>status = 'completed'</code>.</li>
+</ol>
+
+<p>If the process dies after step 2, a retry finds an expired lock, takes it over and repeats the provider call, which is safe because the provider sees the same key. Without that downstream key, this design cannot be made exactly-once; you would need reconciliation against the provider instead.</p>
+
+<h2>What to store, and expiry</h2>
+
+<ul>
+<li><strong>Success responses</strong>: always.</li>
+<li><strong>Business rejections</strong> (out of stock, limit reached): store them if the same retry should get the same answer. Validation errors raised before any work: don't claim the key at all.</li>
+<li><strong>Unexpected errors</strong>: roll back, so the retry runs again.</li>
+</ul>
+
+<p>Delete old keys from a scheduled job, in batches so the delete never locks for long:</p>
+
+<pre><code>DELETE FROM idempotency_keys
+WHERE ctid IN (
+  SELECT ctid FROM idempotency_keys
+  WHERE created_at &lt; now() - interval '24 hours'
+  LIMIT 5000
+);</code></pre>
+
+<h2>The client side</h2>
+
+<p>The key must be created once per user action, before the first attempt, and kept until the action succeeds or fails for good:</p>
+
+<pre><code>export async function createOrder(body: unknown): Promise&lt;Response&gt; {
+  const key = crypto.randomUUID(); // once per user action, not per attempt
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch("/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const retryable = res.status === 409 || res.status === 429 || res.status &gt;= 500;
+      if (!retryable || attempt === 4) return res;
+    } catch (err) {
+      if (attempt === 4) throw err; // network error or timeout: safe to retry with the same key
+    }
+    const backoff = Math.min(8000, 250 * 2 ** attempt);
+    await new Promise((r) =&gt; setTimeout(r, backoff / 2 + Math.random() * (backoff / 2)));
+  }
+}</code></pre>
+
+<p>Retry on network errors, timeouts, <code>409</code>, <code>429</code> and <code>5xx</code>, with exponential backoff and jitter. Never retry <code>400</code> or <code>422</code>: they will fail the same way. A mobile app that queues actions offline should store the key with the queued action, so a retry after an app restart still carries it; see <a href="/guides/offline-first-mobile-sync-design">offline-first mobile sync</a>. If you want this added to an existing API, that is part of my <a href="/hire/backend-developer">backend development</a> work.</p>

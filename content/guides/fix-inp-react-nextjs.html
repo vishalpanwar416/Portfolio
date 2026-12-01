@@ -1,0 +1,174 @@
+<!--meta
+{
+  "title": "How to Fix Poor INP in React and Next.js",
+  "description": "Find the slow interaction behind a poor INP score in React or Next.js, then fix it: long tasks, yielding, transitions, third-party scripts and hydration.",
+  "h1": "Fixing poor Interaction to Next Paint (INP) in React and Next.js",
+  "summary": "A poor INP score means the main thread is busy when someone clicks or types. Here is how to find which interaction is slow from field data, and the fixes that work in React and Next.js: smaller updates, yielding, transitions, fewer third-party scripts and less hydration.",
+  "category": "Next.js & SEO",
+  "date": "2026-12-02",
+  "services": ["nextjs-developer"],
+  "faq": [
+    { "q": "What is a good INP score?", "a": "Google counts an Interaction to Next Paint of 200 milliseconds or less as good, measured at the 75th percentile of real visits. Between 200 and 500 milliseconds needs improvement, and above 500 milliseconds is poor." },
+    { "q": "Why is my INP poor when Lighthouse shows no problems?", "a": "A standard Lighthouse run loads the page and never clicks anything, so it cannot measure INP at all. Total Blocking Time is a rough lab proxy, but the real numbers come from field data: PageSpeed Insights, Search Console or your own web-vitals reporting." },
+    { "q": "Does useTransition fix INP?", "a": "It helps when a click or keystroke triggers an expensive re-render, because React can paint the urgent update first and render the rest in interruptible chunks. It does nothing for slow event handler code, heavy third-party scripts or hydration, which need their own fixes." }
+  ]
+}
+-->
+<p>Short answer: poor INP means the browser's main thread is busy when a user interacts, so the next frame is late. Find the specific interaction from field data first, using the <code>web-vitals</code> attribution build, then fix whichever of the three parts is large: <strong>input delay</strong> (something else was running, usually third-party scripts or hydration), <strong>processing time</strong> (your event handler and the React re-render it triggers), or <strong>presentation delay</strong> (a huge DOM to lay out and paint). In React that usually means rendering less per update, marking heavy updates as transitions, yielding inside long handlers, and loading third-party scripts later.</p>
+
+<p>Interaction to Next Paint replaced First Input Delay as a Core Web Vital in March 2024. It looks at every click, tap and key press during a visit and reports roughly the worst one. Google counts 200 ms or less as good and more than 500 ms as poor, at the 75th percentile of real visits.</p>
+
+<h2>Field data first, lab data second</h2>
+
+<p>INP is a field metric. A normal Lighthouse run never clicks anything, so it cannot report INP; its Total Blocking Time is only a hint that the main thread is crowded during load. Use these sources in this order:</p>
+
+<table>
+<thead><tr><th>Source</th><th>What it tells you</th><th>Limit</th></tr></thead>
+<tbody>
+<tr><td>Search Console, Core Web Vitals report</td><td>Which groups of URLs fail INP on mobile and desktop</td><td>28-day rolling data, no detail on the interaction</td></tr>
+<tr><td>PageSpeed Insights (CrUX)</td><td>The 75th-percentile INP for a URL or the whole origin</td><td>Needs enough Chrome traffic to have data</td></tr>
+<tr><td>Your own <code>web-vitals</code> reporting</td><td>The exact element, interaction type and timing breakdown</td><td>You have to collect and store it</td></tr>
+<tr><td>Chrome DevTools Performance panel</td><td>Live INP while you click, and the flame chart of the slow task</td><td>Your machine, not your users' phones; use CPU throttling</td></tr>
+</tbody>
+</table>
+
+<p>CrUX tells you that you have a problem. Only your own reporting tells you it is the "Add to cart" button on the product page, after the page has loaded, with 300 ms of processing time.</p>
+
+<h2>Report INP with attribution from Next.js</h2>
+
+<p>Next.js has <code>useReportWebVitals</code>, but it does not include the attribution data. Use the <code>web-vitals</code> package directly in a small client component and render it once in the root layout:</p>
+
+<pre><code>// app/web-vitals.tsx
+'use client'
+import { useEffect } from 'react'
+import { onINP } from 'web-vitals/attribution'
+
+export function WebVitals() {
+  useEffect(() =&gt; {
+    onINP(({ value, rating, attribution }) =&gt; {
+      const body = JSON.stringify({
+        path: location.pathname,
+        value: Math.round(value),
+        rating,
+        target: attribution.interactionTarget,   // CSS selector of the element
+        type: attribution.interactionType,       // 'pointer' or 'keyboard'
+        inputDelay: Math.round(attribution.inputDelay),
+        processing: Math.round(attribution.processingDuration),
+        presentation: Math.round(attribution.presentationDelay),
+        loadState: attribution.loadState,        // e.g. 'loading', 'complete'
+      })
+      navigator.sendBeacon('/api/vitals', body)
+    })
+  }, [])
+  return null
+}
+</code></pre>
+
+<p>Send it to whatever you already use (an API route, PostHog, your log pipeline) and group by <code>target</code> and <code>path</code>. A few days of data usually shows that one or two interactions account for most of the poor scores. The three timings tell you which fix to reach for.</p>
+
+<h2>Input delay: the main thread was already busy</h2>
+
+<p>A large input delay means the click had to wait for another task to finish. If <code>loadState</code> is <code>loading</code> or <code>dom-interactive</code>, the culprit is usually hydration or scripts running at startup.</p>
+
+<h3>Third-party scripts</h3>
+
+<p>Tag managers, chat widgets, A/B testing tools and session recorders run on your main thread, and many of them attach their own listeners to every click. Audit them one by one: remove what nobody looks at, and load the rest after the page is interactive.</p>
+
+<pre><code>import Script from 'next/script'
+
+// in the root layout: chat widget loads during idle time, not at startup
+&lt;Script src="https://widget.example.com/chat.js" strategy="lazyOnload" /&gt;
+</code></pre>
+
+<p><code>afterInteractive</code> (the default) runs right after hydration, which is exactly when users start clicking. <code>lazyOnload</code> waits for idle time. For a chat widget, a facade (a static button that loads the real widget on first click) is better still.</p>
+
+<h3>Hydration cost</h3>
+
+<p>Hydration runs your client components' code for the whole page before they respond to input. Since React 18, each <code>&lt;Suspense&gt;</code> boundary hydrates separately and the one the user clicks is hydrated first, but the total work still has to happen. Reduce it:</p>
+
+<ul>
+<li>Keep <code>'use client'</code> on the leaves. A <code>'use client'</code> at the top of a page or layout makes everything below it client code, even static text.</li>
+<li>Wrap below-the-fold interactive sections in <code>&lt;Suspense&gt;</code> so they hydrate as separate chunks.</li>
+<li>Load heavy widgets (maps, editors, charts) with <code>next/dynamic</code> so their code is not in the initial bundle.</li>
+<li>Do not do expensive work in <code>useEffect</code> on mount across many components at once; it lands right when users start interacting.</li>
+</ul>
+
+<h2>Processing time: your handler and the re-render</h2>
+
+<p>Large processing time means the code that runs in response to the event is slow. In React that is the handler plus the synchronous re-render of everything whose state or props changed. Record the interaction in the DevTools Performance panel with 4x CPU throttling and read the flame chart: it usually points at one component tree or one function.</p>
+
+<p>Fixes, from cheapest to most involved:</p>
+
+<ol>
+<li><strong>Render less.</strong> Move state down so a keystroke re-renders the input, not the whole page. Virtualise long lists. Memoise expensive children that receive stable props; with the React Compiler enabled this is largely done for you.</li>
+<li><strong>Mark the heavy part as a transition.</strong> Keep the input update urgent and let the expensive result render in the background, where React can interrupt it.</li>
+<li><strong>Yield inside long handlers.</strong> Do the visible update first, then give the browser a chance to paint before the rest runs.</li>
+<li><strong>Move pure computation off the main thread</strong> into a Web Worker when it is genuinely CPU-heavy (parsing a large file, filtering tens of thousands of rows).</li>
+</ol>
+
+<p>A transition for a filter box over a large list:</p>
+
+<pre><code>'use client'
+import { useState, useTransition } from 'react'
+
+export function ProductFilter({ products }: { products: Product[] }) {
+  const [text, setText] = useState('')
+  const [query, setQuery] = useState('')
+  const [isPending, startTransition] = useTransition()
+
+  const visible = products.filter((p) =&gt;
+    p.name.toLowerCase().includes(query.toLowerCase()))
+
+  return (
+    &lt;&gt;
+      &lt;input
+        value={text}
+        onChange={(e) =&gt; {
+          setText(e.target.value)                        // urgent: the input itself
+          startTransition(() =&gt; setQuery(e.target.value)) // can wait and be interrupted
+        }}
+      /&gt;
+      &lt;ProductList items={visible} dimmed={isPending} /&gt;
+    &lt;/&gt;
+  )
+}
+</code></pre>
+
+<p><code>useDeferredValue(text)</code> achieves the same when you do not own the state setter. Either way, <code>ProductList</code> should be memoised, or the deferred render will still happen on every keystroke at full cost.</p>
+
+<p>For non-React work in a handler, such as analytics calls or writing to storage, yield to the main thread after the visible update:</p>
+
+<pre><code>function yieldToMain(): Promise&lt;void&gt; {
+  if ('scheduler' in globalThis &amp;&amp; 'yield' in (globalThis as any).scheduler) {
+    return (globalThis as any).scheduler.yield()
+  }
+  return new Promise((resolve) =&gt; setTimeout(resolve, 0))
+}
+
+async function onAddToCart(item: Item) {
+  setCartOpen(true)            // what the user is waiting to see
+  await yieldToMain()          // let the browser paint it
+  trackEvent('add_to_cart', item)
+  saveCartToStorage()
+}
+</code></pre>
+
+<p><code>scheduler.yield()</code> is available in Chromium browsers and continues your work ahead of other queued tasks; the <code>setTimeout</code> fallback works everywhere but puts your continuation at the back of the queue.</p>
+
+<h2>Presentation delay: too much to lay out and paint</h2>
+
+<p>A large presentation delay with small processing time points at rendering cost: a DOM with many thousands of nodes, layout thrashing, or large areas repainting. Virtualise long lists and tables, use <code>content-visibility: auto</code> on long off-screen sections, avoid animating properties that trigger layout (animate <code>transform</code> and <code>opacity</code>), and avoid reading layout values such as <code>offsetHeight</code> right after writing styles in the same handler.</p>
+
+<h2>A checklist in the order I work through it</h2>
+
+<ol>
+<li>Confirm the problem in Search Console or PageSpeed Insights, mobile first.</li>
+<li>Add <code>web-vitals</code> attribution reporting and wait for a few days of data.</li>
+<li>Group by element and page; pick the worst one or two interactions.</li>
+<li>If input delay dominates: cut or defer third-party scripts, then reduce hydration.</li>
+<li>If processing dominates: profile, render less, add transitions, yield.</li>
+<li>If presentation dominates: shrink the DOM and fix layout work.</li>
+<li>Ship, then watch your own data. CrUX takes 28 days to fully reflect a change.</li>
+</ol>
+
+<p>INP is the responsiveness half of Core Web Vitals; if the page is also slow to show its main content, the <a href="/guides/fix-lcp-react-website">LCP guide</a> covers loading. Both feed into the wider <a href="/guides/nextjs-seo-checklist">Next.js SEO checklist</a>. If you would rather hand the profiling to someone, Core Web Vitals work is part of my <a href="/hire/nextjs-developer">Next.js development</a> service.</p>
