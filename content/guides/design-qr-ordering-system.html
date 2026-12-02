@@ -6,7 +6,7 @@
   "summary": "A QR ordering system is a small multi-tenant order pipeline with one hard requirement: an order placed at a table must reach the kitchen exactly once, even on bad Wi-Fi. Here is the data model, state machine and real-time design that gets you there.",
   "category": "System design",
   "date": "2026-12-01",
-  "services": ["backend-developer"],
+  "services": ["qr-ordering-system-developer", "backend-developer"],
   "caseStudies": ["table-tap"],
   "faq": [
     { "q": "How does a QR code ordering system work?", "a": "Each table has a QR code that encodes a URL with an opaque table token. The guest's browser loads the menu for that restaurant, submits an order to the backend, and the backend pushes it to a kitchen display and tracks it through a small state machine until it is served and paid." },

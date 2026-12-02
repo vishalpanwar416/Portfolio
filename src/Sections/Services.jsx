@@ -21,7 +21,7 @@ export default function Services() {
       />
 
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {services.services.map((s, i) => {
+        {services.services.filter((s) => s.group !== 'specialist').map((s, i) => {
           const Icon = ICONS[s.slug] || Server
           return (
             <motion.div

@@ -6,7 +6,7 @@
   "summary": "For most B2B SaaS, put every tenant in shared tables with a tenant_id column and let PostgreSQL row-level security enforce it. Give a database of its own only to the tenants who need, and pay for, that isolation.",
   "category": "System design",
   "date": "2026-12-02",
-  "services": ["backend-developer", "go-developer"],
+  "services": ["saas-developer", "backend-developer"],
   "faq": [
     { "q": "Does PostgreSQL row-level security slow queries down?", "a": "Usually very little, if tenant_id leads your indexes: the policy becomes one more indexed condition that the planner applies like a normal WHERE clause. Check with EXPLAIN that the tenant filter appears as an index condition on your hot queries." },
     { "q": "Is schema per tenant a good idea in PostgreSQL?", "a": "Rarely as the default. It multiplies every migration by the number of tenants and bloats the system catalogue, while giving little more isolation than row-level security because tenants still share one server's CPU, memory and connections." },

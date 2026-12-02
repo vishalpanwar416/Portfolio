@@ -25,9 +25,11 @@ message if a file breaks the rules below.
 <h2>First section</h2>
 ```
 
-- `services`: 1 or 2 slugs from `src/data/services.json` (`backend-developer`,
-  `devops-engineer`, `nextjs-developer`, `go-developer`, `ai-developer`). The first one is the
-  page's main call to action.
+- `services`: 1 or 2 slugs from `src/data/services.json` (core: `backend-developer`,
+  `devops-engineer`, `nextjs-developer`, `go-developer`, `ai-developer`; specialist:
+  `mvp-developer`, `saas-developer`, `aws-consultant`, `kubernetes-consultant`,
+  `whatsapp-automation-developer`, `qr-ordering-system-developer`). The first one is the
+  page's main call to action, so use the most specific service that fits.
 - `caseStudies` (optional): slugs from `services.json`, only when the guide is really about
   that kind of system.
 - `faq` (optional): 2 or 3 questions; shown on the page and as FAQPage structured data.

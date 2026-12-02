@@ -6,7 +6,7 @@
   "summary": "A provider-neutral design for subscriptions: what your database owns and what the payment provider owns, the states a subscription moves through, and how webhooks, grace periods, plan changes and admin grants fit together.",
   "category": "Backend",
   "date": "2026-12-01",
-  "services": ["backend-developer"],
+  "services": ["saas-developer", "backend-developer"],
   "caseStudies": ["aarambh"],
   "faq": [
     { "q": "Should subscription status live in my database or in the payment provider?", "a": "Both, with different roles. The provider is the source of truth for charges, invoices and renewal dates. Your database holds a copy of the subscription state plus the entitlements derived from it, so that access checks never depend on a provider API call." },

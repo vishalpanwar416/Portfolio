@@ -6,7 +6,7 @@
   "summary": "How to lay out the repositories, define environments with values files, promote image tags, choose sync policies and handle secrets, with manifests you can apply.",
   "category": "DevOps & cloud",
   "date": "2026-12-01",
-  "services": ["devops-engineer"],
+  "services": ["kubernetes-consultant", "devops-engineer"],
   "faq": [
     { "q": "Should Kubernetes manifests live in the application repo or a separate repo?", "a": "A separate config repo is the better default. It keeps deploy history apart from code history, stops CI commits from triggering more CI, and lets you control who can change production without limiting who can change code." },
     { "q": "How do you roll back with ArgoCD?", "a": "Revert the commit in the config repo and let ArgoCD sync. With automated sync enabled, a rollback done in the ArgoCD UI or CLI is not allowed, and a manual kubectl change would be undone by self-heal, so git revert is the reliable path." },

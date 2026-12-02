@@ -7,7 +7,7 @@ import { usePortfolio } from '../contexts/PortfolioContext'
 import posthog from '../lib/posthog'
 import services from '../data/services.json'
 
-const PROJECT_TYPES = [...services.services.map((s) => s.name), 'Full-time role', 'Something else']
+const PROJECT_TYPES = [...services.services.filter((s) => s.group !== 'specialist').map((s) => s.name), 'Full-time role', 'Something else']
 
 /**
  * Sends the enquiry to the admin's Leads list (api/admin/lead.js), which

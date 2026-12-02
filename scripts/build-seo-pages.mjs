@@ -53,6 +53,22 @@ const ld = (obj) => `<script type="application/ld+json">${JSON.stringify(obj).re
 const svcBy = Object.fromEntries(data.services.map((s) => [s.slug, s]))
 const csBy = Object.fromEntries(data.caseStudies.map((c) => [c.slug, c]))
 const price = (e) => e.priceHint || 'Fixed quote after a free call'
+// Core services (group "core") are the five on the home page; specialist ones
+// (group "specialist") sit under a core service (`parent`) on /hire and its page.
+const core = data.services.filter((s) => s.group !== 'specialist')
+const specialists = data.services.filter((s) => s.group === 'specialist')
+for (const s of data.services) {
+  const bad = (why) => { throw new Error(`services.json ${s.slug}: ${why}`) }
+  if (s.group === 'specialist' && !svcBy[s.parent]) bad(`parent "${s.parent}" is not a service`)
+  for (const r of s.related || []) if (!svcBy[r]) bad(`related "${r}" is not a service`)
+  for (const c of s.caseStudies) if (!csBy[c]) bad(`unknown case study "${c}"`)
+  if (s.title.length > 65) bad(`title is ${s.title.length} characters (max 65)`)
+  if (s.description.length > 160) bad(`description is ${s.description.length} characters (max 160)`)
+}
+for (const k of ['title', 'h1', 'description']) {
+  const seen = new Map()
+  for (const s of data.services) { if (seen.has(s[k])) throw new Error(`services ${seen.get(s[k])} and ${s.slug} share the same ${k}`); seen.set(s[k], s.slug) }
+}
 
 const personLd = { '@type': 'Person', '@id': PERSON_ID, name: 'Vishal Panwar', url: `${SITE}/` }
 const breadcrumb = (items) => ({
@@ -70,9 +86,10 @@ const CSS = `
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
 a{color:inherit}a:hover{color:#fff}p a,.note a{text-decoration:underline;text-underline-offset:3px}
 .wrap{max-width:1080px;margin:0 auto;padding:0 20px}
+.prose p{max-width:780px;margin:0 0 14px;color:#c9c9d1;line-height:1.7}.prose h2{margin-bottom:14px}
 header.top{border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(0,0,0,.85);backdrop-filter:blur(8px);z-index:5}
 header.top .wrap{display:flex;align-items:center;justify-content:space-between;gap:16px;height:60px}
-.brand{font-weight:700;text-decoration:none;letter-spacing:.01em}.brand span{color:var(--accent)}
+.brand{display:flex;align-items:center;text-decoration:none}.brand img{height:36px;width:auto;display:block}
 nav.links{display:flex;gap:18px;align-items:center;font-size:14px}nav.links a{text-decoration:none;color:var(--muted)}
 .btn{display:inline-flex;align-items:center;gap:8px;padding:12px 22px;border-radius:999px;background:#fff;color:#000!important;font-weight:600;font-size:15px;text-decoration:none;border:0;cursor:pointer}
 .btn:hover{background:#e5e7eb}.btn.sm{padding:8px 16px;font-size:14px}
@@ -123,7 +140,8 @@ function idle(){window.requestIdleCallback?requestIdleCallback(go,{timeout:4000}
 const FORM_JS = `<script>(function(){
 var SURFACE=document.body.dataset.surface||'hire-page';
 var ph=function(e,p){try{window.posthog&&window.posthog.capture&&window.posthog.capture(e,p)}catch(_){}};
-document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('[data-cta]');if(a)ph('hire_cta_clicked',{source:a.getAttribute('data-cta'),service:document.body.dataset.service||'',page:location.pathname})});
+document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('[data-cta]');if(a)ph('hire_cta_clicked',{source:a.getAttribute('data-cta'),service:document.body.dataset.service||'',page:location.pathname});
+var h=e.target.closest&&e.target.closest('a[href^="/hire"]');if(h&&SURFACE==='guide')ph('guide_to_hire_clicked',{guide:location.pathname,target:h.getAttribute('href'),source:h.getAttribute('data-cta')||'link'})});
 var f=document.getElementById('enquiry-form');if(!f)return;var started=false,st=document.getElementById('enquiry-status');
 f.addEventListener('input',function(){if(!started){started=true;ph('enquiry_form_started',{surface:SURFACE,service:document.body.dataset.service||''})}});
 f.addEventListener('submit',function(e){e.preventDefault();var d=new FormData(f),q=new URLSearchParams(location.search),b=f.querySelector('button');
@@ -188,14 +206,14 @@ ${head}${posthogSnippet(surface)}
 </head>
 <body data-service="${esc(service)}" data-surface="${esc(surface)}">
 <header class="top"><div class="wrap">
-<a class="brand" href="/">Vishal <span>Panwar</span></a>
+<a class="brand" href="/" aria-label="Vishal Panwar, home"><img src="/logo-mark.png" alt="Vishal Panwar" width="44" height="36"></a>
 <nav class="links" aria-label="Main"><a href="/hire" class="hide-sm">Services</a><a href="/work" class="hide-sm">Case studies</a><a href="/guides" class="hide-sm">Guides</a><a href="/" class="hide-sm">Portfolio</a><a class="btn sm" href="#enquire" data-cta="header">Start a project</a></nav>
 </div></header>
 <main>
 ${body}
 </main>
 <footer class="bottom"><div class="wrap">
-<div><a href="/hire">Hire me</a>${data.services.map((s) => `<a href="/hire/${s.slug}">${esc(s.name)}</a>`).join('')}<a href="/work">Case studies</a><a href="/guides">Guides</a></div>
+<div><a href="/hire">Hire me</a>${core.map((s) => `<a href="/hire/${s.slug}">${esc(s.name)}</a>`).join('')}<a href="/work">Case studies</a><a href="/guides">Guides</a></div>
 <div>© ${new Date().getFullYear()} Vishal Panwar · Hyderabad, India · <a href="mailto:vishalpanwar416@gmail.com">vishalpanwar416@gmail.com</a></div>
 </div></footer>
 ${FORM_JS}
@@ -327,7 +345,8 @@ write('hire', page({
   body: `<section class="hero"><div class="wrap"><p class="eyebrow">Freelance · Remote · India & worldwide</p>
 <h1>${esc(data.hub.h1)}</h1><p class="lead">${esc(data.hub.intro)}</p>
 <div class="ctas"><a class="btn" href="#enquire" data-cta="hire-hero">Start a project</a><a class="btn ghost" href="/work" data-cta="hire-hero-work">See case studies</a></div></div></section>
-<section class="block"><div class="wrap"><h2>Services</h2><div class="grid">${data.services.map(serviceCard).join('')}</div></div></section>
+<section class="block"><div class="wrap"><h2>Services</h2><div class="grid">${core.map(serviceCard).join('')}</div></div></section>
+${specialists.length ? `<section class="block"><div class="wrap"><h2>Specialist work</h2><p class="note" style="margin-bottom:16px">Focused versions of the services above, for when you already know what you need.</p><div class="grid">${specialists.map(serviceCard).join('')}</div></div></section>` : ''}
 ${engagementsBlock()}
 <section class="block"><div class="wrap"><h2>Recent work</h2><div class="grid">${data.caseStudies.map(caseCard).join('')}</div></div></section>
 ${processBlock()}
@@ -336,9 +355,24 @@ ${enquiryForm('')}`,
 }))
 
 // /hire/<service>
+const sectionBlock = (x) => `<section class="block"><div class="wrap prose"><h2>${esc(x.h2)}</h2>${(x.p || []).map((t) => `<p>${esc(t)}</p>`).join('')}${x.list ? `<ul class="ticks" style="margin-top:12px">${x.list.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}</div></section>`
+const fitBlock = (s) => s.goodFit ? `<section class="block"><div class="wrap"><h2>Is this a fit?</h2><div class="grid"><div class="card"><h3>A good fit if</h3><ul class="ticks" style="grid-template-columns:1fr;margin-top:10px">${s.goodFit.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></div>${s.notFit ? `<div class="card"><h3>Probably not a fit if</h3><ul style="margin:10px 0 0;padding-left:20px;color:var(--muted)">${s.notFit.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></div>` : ''}</div></div></section>` : ''
+const projectCard = (p) => `<div class="card"><p class="eyebrow" style="margin-bottom:8px">${esc(p.type || 'Project')}</p><h3>${esc(p.name)}</h3><p>${esc(p.text)}</p>${p.url ? `<a class="more" href="${esc(p.url)}" target="_blank" rel="noopener">Visit ↗</a>` : ''}</div>`
+/** Guides for a service page: its own picks first, then guides tagged with it or its parent. */
+const guidesFor = (s) => {
+  const picked = (s.guides || []).map((slug) => guides.find((g) => g.slug === slug)).filter(Boolean)
+  const tagged = guides.filter((g) => g.services.includes(s.slug) || (s.parent && g.services.includes(s.parent)))
+  return [...new Set([...picked, ...tagged])].slice(0, 6)
+}
+/** Related services: its own list, then its parent and children, then the other core services. */
+const relatedFor = (s) => [...new Set([...(s.related || []), s.parent, ...specialists.filter((x) => x.parent === s.slug).map((x) => x.slug), ...core.map((x) => x.slug)])]
+  .filter((slug) => slug && slug !== s.slug).map((slug) => svcBy[slug]).slice(0, 6)
 for (const s of data.services) {
+  for (const g of s.guides || []) if (!guides.some((x) => x.slug === g)) throw new Error(`services.json ${s.slug}: unknown guide "${g}"`)
   const cases = s.caseStudies.map((slug) => csBy[slug]).filter(Boolean)
   const faq = [...s.faq, ...data.faq.slice(0, 3)]
+  const sg = guidesFor(s)
+  const parentCrumb = s.parent ? [[svcBy[s.parent].name, `/hire/${s.parent}`]] : []
   write(`hire/${s.slug}`, page({
     path: `/hire/${s.slug}`, title: s.title, description: s.description, service: s.slug,
     jsonld: [
@@ -350,19 +384,21 @@ for (const s of data.services) {
         offers: data.engagements.map((e) => ({ '@type': 'Offer', name: e.name, description: e.body })),
       },
       faqLd(faq),
-      breadcrumb([['Home', '/'], ['Hire', '/hire'], [s.name, `/hire/${s.slug}`]]),
+      breadcrumb([['Home', '/'], ['Hire', '/hire'], ...parentCrumb, [s.name, `/hire/${s.slug}`]]),
     ],
-    body: `<section class="hero"><div class="wrap"><p class="eyebrow"><a href="/hire" style="text-decoration:none">Hire</a> / ${esc(s.name)}</p>
+    body: `<section class="hero"><div class="wrap"><p class="eyebrow"><a href="/hire" style="text-decoration:none">Hire</a> / ${s.parent ? `<a href="/hire/${s.parent}" style="text-decoration:none">${esc(svcBy[s.parent].name)}</a> / ` : ''}${esc(s.name)}</p>
 <h1>${esc(s.h1)}</h1><p class="lead">${esc(s.intro)}</p>
 <div class="ctas"><a class="btn" href="#enquire" data-cta="service-hero">Start a project</a><a class="btn ghost" href="/hire" data-cta="service-hero-all">All services</a></div></div></section>
 <section class="block"><div class="wrap"><h2>What you get</h2><ul class="ticks">${s.deliverables.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>
 <h3 style="margin-top:28px">Tools I use</h3><ul class="chips" style="margin-top:10px">${s.stack.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></div></section>
-${cases.length ? `<section class="block"><div class="wrap"><h2>Proof: work I've shipped</h2><div class="grid">${cases.map(caseCard).join('')}</div></div></section>` : ''}
+${(s.sections || []).map(sectionBlock).join('\n')}
+${cases.length || s.projects?.length ? `<section class="block"><div class="wrap"><h2>Proof: work I've shipped</h2><div class="grid">${cases.map(caseCard).join('')}${(s.projects || []).map(projectCard).join('')}</div></div></section>` : ''}
+${fitBlock(s)}
 ${engagementsBlock()}
 ${processBlock()}
 ${faqBlock(faq)}
-${guides.some((g) => g.services.includes(s.slug)) ? `<section class="block"><div class="wrap"><h2>Guides</h2><div class="grid">${guides.filter((g) => g.services.includes(s.slug)).slice(0, 6).map(guideCard).join('')}</div><p class="note" style="margin-top:16px"><a href="/guides">All guides →</a></p></div></section>` : ''}
-<section class="block"><div class="wrap"><h2>Other services</h2><div class="grid">${data.services.filter((x) => x.slug !== s.slug).map(serviceCard).join('')}</div></div></section>
+${sg.length ? `<section class="block"><div class="wrap"><h2>Guides</h2><div class="grid">${sg.map(guideCard).join('')}</div><p class="note" style="margin-top:16px"><a href="/guides">All guides →</a></p></div></section>` : ''}
+<section class="block"><div class="wrap"><h2>Related services</h2><div class="grid">${relatedFor(s).map(serviceCard).join('')}</div></div></section>
 ${enquiryForm(s.name)}`,
   }))
 }

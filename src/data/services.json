@@ -30,8 +30,86 @@
       "caseStudies": ["splink-pro", "aarambh", "table-tap"],
       "keywords": ["freelance backend developer India", "hire backend developer", "Go backend developer", "Node.js API developer"],
       "faq": [
-        { "q": "Which backend languages do you work in?", "a": "Mostly Go and Node.js with TypeScript, on PostgreSQL. I pick based on your team: Go for services that need throughput and simple deployment, TypeScript when your team already writes it." },
-        { "q": "Can you take over an existing codebase?", "a": "Yes. I start with a short review of the code, infrastructure and open issues, then fix the riskiest problems first and keep the system running while I do it." }
+        {
+          "q": "Which backend languages do you work in?",
+          "a": "Mostly Go and Node.js with TypeScript, on PostgreSQL. I pick based on your team: Go for services that need throughput and simple deployment, TypeScript when your team already writes it."
+        },
+        {
+          "q": "Can you take over an existing codebase?",
+          "a": "Yes. I start with a short review of the code, infrastructure and open issues, then fix the riskiest problems first and keep the system running while I do it."
+        },
+        {
+          "q": "Do you write tests?",
+          "a": "Yes, where they pay off: integration tests around the API and database, and focused tests for money, permissions and anything with retries. I would rather have 40 tests that catch real breakage than 400 that test getters."
+        },
+        {
+          "q": "Can you build the backend for our mobile app?",
+          "a": "Yes. Splink Pro and Aarambh both have Flutter apps on backends I built, including offline-first sync for field use in Splink Pro."
+        },
+        {
+          "q": "Which database do you recommend?",
+          "a": "PostgreSQL for almost everything: it handles relational data, JSON, full-text search and even vector search with pgvector. I suggest something else only when the workload clearly needs it."
+        }
+      ],
+      "group": "core",
+      "sections": [
+        {
+          "h2": "What a backend project with me looks like",
+          "p": [
+            "Most backend work starts with one of three situations: a product that needs its first real API, an app whose backend was rushed and now breaks under real users, or a team that needs payments, integrations or background jobs added without slowing everything else down.",
+            "I start from your data and your failure cases, not from a framework. Which records have to be correct to the rupee? What happens when a payment webhook arrives twice, or a third-party API is down for an hour? Those answers decide the schema, the queues and the retries, and they are written down in the proposal before any code.",
+            "Then I build in your repository with small, reviewable pull requests, a staging environment from the first week, and CI that runs the tests and migrations on every merge. You see a working endpoint early, not a big reveal at the end."
+          ]
+        },
+        {
+          "h2": "Go or Node.js?",
+          "p": [
+            "I work in both and pick for your situation. Go suits services that need steady throughput, low memory and a single binary to deploy; my day job is Go REST APIs where I cut p95 latency by about 40% while serving 1K+ requests per second. Node.js with strict TypeScript suits teams that already write TypeScript on the frontend and products that lean on the npm ecosystem; the Aarambh subscriptions and payments backend is Express 5 in strict TypeScript.",
+            "Either way you get PostgreSQL unless there is a clear reason for something else, migrations checked into the repository, and an API contract your frontend or mobile developers can rely on."
+          ]
+        },
+        {
+          "h2": "What I hand over",
+          "list": [
+            "Source code in your repository, with a README that gets a new developer running in minutes",
+            "Database migrations and seed data, not hand-edited tables",
+            "API documentation for every endpoint, with example requests",
+            "CI/CD that deploys on merge, plus a way to roll back",
+            "Logs, health checks and alerts that reach you, not just me",
+            "A handover call and notes on what to watch as you grow"
+          ]
+        }
+      ],
+      "goodFit": [
+        "You need an API for a web or mobile app, built to run in production",
+        "Your current backend is slow, flaky or hard to change",
+        "You need payments, subscriptions, webhooks or third-party integrations done properly",
+        "You want one engineer who also handles deployment and monitoring"
+      ],
+      "notFit": [
+        "You need a large team on a fixed deadline next week",
+        "The work is mainly WordPress or Shopify theme changes",
+        "You want the cheapest possible bid with no tests or monitoring"
+      ],
+      "projects": [
+        {
+          "type": "Day job",
+          "name": "Bluecopa",
+          "text": "Go REST APIs serving 1K+ requests per second, with p95 latency cut by about 40%, and end-to-end Next.js + Go features on bi-weekly production releases."
+        },
+        {
+          "type": "Earlier role",
+          "name": "Cognizant",
+          "text": "Cut API latency by 45% with query optimisation and caching, and shipped full-stack features for 1K+ users."
+        }
+      ],
+      "guides": [
+        "go-vs-nodejs-for-backend",
+        "design-payment-webhook-handler",
+        "api-idempotency-keys",
+        "background-jobs-postgres-queue",
+        "postgresql-indexing-for-api-developers",
+        "zero-downtime-database-migrations"
       ]
     },
     {
@@ -54,8 +132,77 @@
       "caseStudies": ["editiontv", "splink-pro", "table-tap"],
       "keywords": ["hire DevOps freelancer", "freelance SRE", "Kubernetes consultant India", "Terraform freelancer"],
       "faq": [
-        { "q": "Do you work on GCP or AWS?", "a": "Both. My day-to-day production work is Kubernetes on GCP; client projects run on GCP (Cloud Run, Cloud SQL, GKE) and AWS (ECS Fargate, Aurora, KMS, Cognito), all in Terraform." },
-        { "q": "Will my team be able to run it after you leave?", "a": "That is the goal of every engagement: everything is in code in your repositories and cloud accounts, with a written runbook and a handover session." }
+        {
+          "q": "Do you work on GCP or AWS?",
+          "a": "Both. My day-to-day production work is Kubernetes on GCP; client projects run on GCP (Cloud Run, Cloud SQL, GKE) and AWS (ECS Fargate, Aurora, KMS, Cognito), all in Terraform."
+        },
+        {
+          "q": "Will my team be able to run it after you leave?",
+          "a": "That is the goal of every engagement: everything is in code in your repositories and cloud accounts, with a written runbook and a handover session."
+        },
+        {
+          "q": "Can you reduce our cloud bill?",
+          "a": "Often by a lot. The usual wins are idle or oversized instances, missing autoscaling limits, unneeded data transfer and logs kept forever. I start with a review that shows where the money goes before changing anything."
+        },
+        {
+          "q": "Do you set up CI/CD?",
+          "a": "Yes, usually GitHub Actions: tests and builds on every pull request, deploys on merge, and a one-click rollback. Secrets stay in your cloud secret manager, not in the pipeline."
+        },
+        {
+          "q": "Can you help after an outage?",
+          "a": "Yes. I can help stabilise things first, then write a blameless review of what happened and fix the monitoring gaps so the next one is caught early."
+        }
+      ],
+      "group": "core",
+      "sections": [
+        {
+          "h2": "Where I usually start",
+          "p": [
+            "DevOps engagements tend to begin with a specific pain: deployments that only one person knows how to do, a cloud bill that keeps climbing, an outage nobody was alerted about, or a move from a single VM to containers.",
+            "I start with a short review of what you run today: how code gets to production, where the infrastructure is defined (often nowhere), what is monitored and what it costs. You get a written list of what to fix first and why, and we agree on the order before I change anything.",
+            "The work itself happens in your cloud accounts and your repositories. Infrastructure goes into Terraform, deployments go into CI, and every change is a reviewed pull request, so nothing depends on my laptop."
+          ]
+        },
+        {
+          "h2": "Kubernetes is not always the answer",
+          "p": [
+            "I run production Kubernetes on GCP with Helm and ArgoCD, and I am happy to set it up for you. But for many small teams Cloud Run or ECS Fargate is the better choice: no cluster to upgrade, no nodes to patch, and a bill that drops to near zero when traffic does. I will tell you which one fits your team and traffic, and write down why.",
+            "When Kubernetes is the right call, you get GitOps with ArgoCD, Helm charts per service, resource requests that match real usage, and dashboards that show what each service costs and how it behaves."
+          ]
+        },
+        {
+          "h2": "Monitoring that wakes the right person",
+          "p": [
+            "At Implere Tech I set up Prometheus and Grafana observability for microservices on GKE that ran at 99.9% uptime, and cut alert resolution time by 45%. The lesson: fewer, sharper alerts. I alert on what users feel (errors, latency, failed jobs), route alerts to where your team already is, and write a short runbook for each one."
+          ]
+        }
+      ],
+      "goodFit": [
+        "Your deployments are manual, slow or scary",
+        "You want your infrastructure in Terraform and reviewable",
+        "You need monitoring and alerting before your first big customer",
+        "Your cloud bill has grown and nobody knows why"
+      ],
+      "notFit": ["You need 24/7 staffed on-call coverage from day one", "You are looking for on-premise data centre hardware work"],
+      "projects": [
+        {
+          "type": "Earlier role",
+          "name": "Implere Tech",
+          "text": "Microservices on GCP and Kubernetes running at 99.9% uptime, with Prometheus and Grafana observability that cut alert resolution time by 45%."
+        },
+        {
+          "type": "My tooling",
+          "name": "Admin dashboard",
+          "text": "My own control centre for every project: uptime, SSL and PageSpeed checks with WhatsApp and browser-push alerts, deploys and cloud bills in one place."
+        }
+      ],
+      "guides": [
+        "cloud-run-vs-kubernetes",
+        "gitops-kubernetes-argocd-helm",
+        "prometheus-alerts-that-matter",
+        "reduce-gcp-cloud-bill",
+        "github-actions-deploy-cloud-run",
+        "incident-response-small-team"
       ]
     },
     {
@@ -77,8 +224,67 @@
       "caseStudies": ["sanero", "ays-developers", "a-one-movers", "panwar-travels"],
       "keywords": ["Next.js developer for hire", "freelance Next.js developer India", "React developer freelance"],
       "faq": [
-        { "q": "Can you improve the SEO of an existing site?", "a": "Yes. I audit titles, structured data, crawlability and performance, then fix them in code. For client-rendered React apps that usually means prerendering the pages that matter." },
-        { "q": "Do you design the UI too?", "a": "Yes. I have designed and built sites end to end, including for real-estate, e-commerce and services clients. If you already have Figma designs, I build from those." }
+        {
+          "q": "Can you improve the SEO of an existing site?",
+          "a": "Yes. I audit titles, structured data, crawlability and performance, then fix them in code. For client-rendered React apps that usually means prerendering the pages that matter."
+        },
+        {
+          "q": "Do you design the UI too?",
+          "a": "Yes. I have designed and built sites end to end, including for real-estate, e-commerce and services clients. If you already have Figma designs, I build from those."
+        },
+        {
+          "q": "How long until a new site ranks?",
+          "a": "For a new domain, expect weeks to a few months for non-branded searches, depending on competition. I set up Search Console and structured data on launch so you can watch it happen, and I build the pages most likely to rank first."
+        },
+        {
+          "q": "Can I edit the content myself?",
+          "a": "Yes. Depending on how often you change it, that can be a simple admin panel, a headless CMS, or content files I show you how to edit."
+        },
+        {
+          "q": "Where is it hosted?",
+          "a": "Usually Vercel, which is free or cheap for most business sites. I can also self-host Next.js in Docker on your own cloud if you need to."
+        }
+      ],
+      "group": "core",
+      "sections": [
+        {
+          "h2": "Built to be found, not just to look good",
+          "p": [
+            "A business website earns its cost when the right people find it and contact you. So every Next.js site I build starts with the pages people search for: one page per service and location you actually serve, each prerendered so Google sees the full content on the first request.",
+            "Panwar Travels, a travel agency in Saharanpur, has landing pages for cab booking, airport transfers, hill trips and Char Dham packages. Sanero Media has 49 prerendered routes. AYS Developers, a Dubai real-estate developer, has a showcase page per project. In each case the page structure came from what customers search for."
+          ]
+        },
+        {
+          "h2": "Fast on a real phone",
+          "p": [
+            "I check Core Web Vitals on a mid-range Android phone on mobile data, not just a laptop on office Wi-Fi. That means images sized for the screen, fonts that do not block the first paint, and as little JavaScript as the page needs. Panwar Travels uses hand-written CSS with no UI library for exactly this reason."
+          ]
+        },
+        {
+          "h2": "Leads that reach you",
+          "p": [
+            "A contact form that emails a shared inbox nobody checks loses leads. I wire forms and WhatsApp buttons so enquiries reach you immediately, and set up analytics events so you can see which pages and buttons produce enquiries, not just page views."
+          ]
+        }
+      ],
+      "goodFit": [
+        "You need a business site that brings enquiries from Google",
+        "Your current site is slow or does not show up in search",
+        "You need a dashboard or admin panel next to the site",
+        "You want design and development from one person"
+      ],
+      "notFit": [
+        "You need a large e-commerce catalogue with thousands of SKUs on a tight budget (Shopify may suit you better)",
+        "You want a site you will edit daily in a visual page builder"
+      ],
+      "projects": [],
+      "guides": [
+        "nextjs-seo-checklist",
+        "structured-data-for-business-websites",
+        "fix-lcp-react-website",
+        "fix-inp-react-nextjs",
+        "prerender-react-spa-for-seo",
+        "self-host-nextjs-docker"
       ]
     },
     {
@@ -100,8 +306,76 @@
       "caseStudies": ["splink-pro"],
       "keywords": ["Go developer for hire", "Golang freelancer India", "hire Golang developer"],
       "faq": [
-        { "q": "Can you speed up an existing Go service?", "a": "Usually, yes. I profile it, fix the slow queries and hot paths, and add the metrics that show the difference. At Bluecopa I cut p95 latency on Go REST APIs by about 40%." },
-        { "q": "Monolith or microservices?", "a": "For most products, a well-structured modular monolith first. It is faster to build and cheaper to run, and it can be split later where load actually demands it." }
+        {
+          "q": "Can you speed up an existing Go service?",
+          "a": "Usually, yes. I profile it, fix the slow queries and hot paths, and add the metrics that show the difference. At Bluecopa I cut p95 latency on Go REST APIs by about 40%."
+        },
+        {
+          "q": "Monolith or microservices?",
+          "a": "For most products, a well-structured modular monolith first. It is faster to build and cheaper to run, and it can be split later where load actually demands it."
+        },
+        {
+          "q": "Can you review our Go codebase?",
+          "a": "Yes. A code review covers structure, error handling, concurrency bugs, database access and test coverage, and ends with a prioritised list of fixes rather than a style lecture."
+        },
+        {
+          "q": "Do you use frameworks like Gin or Echo?",
+          "a": "I can work in either. For new services I lean towards the standard library with a small router, because it is stable and has fewer surprises, but I follow your team’s conventions on an existing codebase."
+        },
+        {
+          "q": "Can you deploy the Go service too?",
+          "a": "Yes: a small Docker image, CI that builds and tests it, and deployment to Cloud Run, ECS Fargate or Kubernetes with health checks and alerts."
+        }
+      ],
+      "group": "core",
+      "sections": [
+        {
+          "h2": "Go in production, daily",
+          "p": [
+            "Go is my main backend language. At Bluecopa I build Go REST APIs that serve 1K+ requests per second and cut their p95 latency by about 40%. For Splink Pro I built a Go modular-monolith API on PostgreSQL that serves a Next.js console and an offline-first Flutter app on AWS. At Discovr.ai I built Go microservices that ingested 50K+ social posts a day across five platforms.",
+            "That mix matters: I have written Go for request-heavy APIs, for a product with several clients sharing one backend, and for ingestion pipelines that have to keep up with external rate limits."
+          ]
+        },
+        {
+          "h2": "How I structure a Go service",
+          "p": [
+            "Plain net/http or a light router, explicit dependencies passed in rather than global state, sqlc or hand-written SQL over an ORM, and context deadlines on every outbound call. Errors are wrapped with enough detail to debug from a log line. Graceful shutdown, health and readiness endpoints, and structured logs are there from the first commit.",
+            "For most products I start with a modular monolith: one deployable with clear internal packages. It is faster to build and cheaper to run than microservices, and a well-drawn module can be split out later if load really demands it."
+          ]
+        },
+        {
+          "h2": "Making slow Go services fast",
+          "p": [
+            "When an existing Go service is slow, the cause is rarely Go itself. It is usually an N+1 query, a missing index, a lock held too long or an unbounded fan-out. I profile with pprof and traces, fix the top causes, and add the metrics that prove the improvement so it does not quietly regress."
+          ]
+        }
+      ],
+      "goodFit": [
+        "You want a new API or service in Go",
+        "Your existing Go service is slow, leaky or hard to change",
+        "You need a data ingestion or background processing pipeline",
+        "You are moving a Node.js or Python service to Go for cost or speed"
+      ],
+      "notFit": ["You need a Go developer to join a large team full-time for years (I take projects and retainers)"],
+      "projects": [
+        {
+          "type": "Day job",
+          "name": "Bluecopa",
+          "text": "Go REST APIs at 1K+ RPS with about 40% lower p95 latency, shipped with Next.js features on bi-weekly releases."
+        },
+        {
+          "type": "Contract",
+          "name": "Discovr.ai",
+          "text": "Go microservices ingesting 50K+ posts a day across 5+ platforms, with LLM sentiment pipelines on GCP Cloud Run."
+        }
+      ],
+      "guides": [
+        "production-ready-go-http-server",
+        "reduce-go-api-p95-latency",
+        "go-vs-nodejs-for-backend",
+        "modular-monolith-vs-microservices",
+        "terraform-cloud-run-go-api",
+        "optimize-docker-images"
       ]
     },
     {
@@ -123,28 +397,645 @@
       "caseStudies": ["table-tap", "sanero", "splink-pro"],
       "keywords": ["freelance AI developer India", "hire LLM developer", "RAG developer freelance"],
       "faq": [
-        { "q": "Which AI models do you use?", "a": "Whatever fits the job and budget: OpenAI models, Claude on Amazon Bedrock, or open models run on your own servers with Ollama when data has to stay private." },
-        { "q": "How do you keep AI costs under control?", "a": "By caching, using smaller models where they're good enough, and tracking cost per request from day one, so there are no surprises on the bill." }
+        {
+          "q": "Which AI models do you use?",
+          "a": "Whatever fits the job and budget: OpenAI models, Claude on Amazon Bedrock, or open models run on your own servers with Ollama when data has to stay private."
+        },
+        {
+          "q": "How do you keep AI costs under control?",
+          "a": "By caching, using smaller models where they're good enough, and tracking cost per request from day one, so there are no surprises on the bill."
+        },
+        {
+          "q": "Will our data be used to train the model?",
+          "a": "Not with the setups I use: API providers’ business terms exclude training on your data, and self-hosted models never send it anywhere. I document where data goes as part of the build."
+        },
+        {
+          "q": "Can you build a chatbot for our website?",
+          "a": "Yes, grounded in your own content so it answers from your pages and documents and says when it does not know, with a hand-off to a person for anything it cannot answer."
+        },
+        {
+          "q": "How do you test an AI feature?",
+          "a": "With a set of real example inputs and expected outcomes that runs on every change, plus logging in production so bad answers can be found and added to that set."
+        }
+      ],
+      "group": "core",
+      "sections": [
+        {
+          "h2": "AI features that survive real users",
+          "p": [
+            "Most AI demos break on the second day: the model makes something up, the bill spikes, or the answer format changes and the app crashes. I build AI features the way I build backends, with structured outputs that are validated, retries and fallbacks, cost limits and logs of what the model was asked and what it said.",
+            "Table Tap uses GPT-4 with retrieval over restaurant orders to answer an owner’s questions about their sales. Splink Pro generates coaching guidance with Claude on Amazon Bedrock from explainable assessment scores. Sanero Media matches brands to creators. Media-man writes, renders and publishes Instagram posts on a schedule."
+          ]
+        },
+        {
+          "h2": "Picking the model and where it runs",
+          "p": [
+            "I use hosted models from OpenAI, Anthropic (directly or via Bedrock) and Google, and self-hosted open models through Ollama when data must stay private or volume makes per-token pricing expensive. Table Tap runs a private stack: Ollama models behind an OpenAI-compatible API, reached through Cloudflare Tunnel.",
+            "The choice comes down to accuracy on your real data, latency, cost per request and where your data is allowed to go. I test a few options on your examples before committing."
+          ]
+        },
+        {
+          "h2": "Retrieval over your own data",
+          "p": [
+            "For questions over documents, tickets or database records, retrieval-augmented generation (RAG) usually beats fine-tuning. Often PostgreSQL with pgvector is enough, so you do not need a separate vector database to run. I measure answer quality on a set of real questions so changes to prompts or models are checked, not guessed."
+          ]
+        }
+      ],
+      "goodFit": [
+        "You want an AI feature inside an existing product",
+        "You need answers over your own documents or database",
+        "You want to automate a content, support or data-entry workflow",
+        "Your AI prototype works but is too slow, expensive or unreliable"
+      ],
+      "notFit": ["You want to train a large model from scratch", "You need academic ML research rather than a shipped feature"],
+      "projects": [
+        {
+          "type": "My product",
+          "name": "Media-man",
+          "text": "An AI content pipeline: an LLM writes the concept and caption, an image model renders the post, and it publishes to Instagram on a schedule."
+        },
+        {
+          "type": "Contract",
+          "name": "Discovr.ai",
+          "text": "LLM sentiment pipelines over 50K+ social posts a day, with real-time dashboards on GCP Cloud Run."
+        }
+      ],
+      "guides": [
+        "rag-over-postgresql-database",
+        "llm-tool-calling-in-production",
+        "llm-structured-output-extraction",
+        "evaluate-llm-application",
+        "control-llm-api-costs",
+        "self-hosted-llm-ollama-openai-api"
       ]
+    },
+    {
+      "slug": "mvp-developer",
+      "group": "specialist",
+      "parent": "backend-developer",
+      "name": "MVP development for startups",
+      "short": "A first version of your product, built to launch, learn from and grow, not to throw away.",
+      "title": "MVP Developer for Startups: Web & Mobile MVPs, India",
+      "description": "Hire an MVP developer for your startup: a scoped first version with a real backend, admin and analytics, built to launch fast and grow without a rewrite.",
+      "h1": "MVP development for startups that need to launch and learn",
+      "intro": "I build first versions of products: a web or mobile app, the backend behind it, an admin panel for your team, and analytics that tell you whether it is working. I have done this for my own products (Table Tap, Sanero Media, Stacky, Sarai) and for clients, so I know which corners are safe to cut and which ones come back to bite.",
+      "deliverables": [
+        "A scoping session that cuts the idea down to what tests your riskiest assumption",
+        "Web app in Next.js or React, or a mobile app in Flutter or React Native",
+        "Backend and database in Go or Node.js on PostgreSQL or Firebase",
+        "Admin panel so your team can run the product without a developer",
+        "Sign-up, payments and email or WhatsApp notifications where needed",
+        "Product analytics with the events that answer your launch questions"
+      ],
+      "stack": ["Next.js", "React", "Flutter", "React Native", "Go", "Node.js", "PostgreSQL", "Firebase", "PostHog", "Vercel", "GCP"],
+      "caseStudies": ["table-tap", "sanero", "splink-pro"],
+      "keywords": ["MVP development for startups", "hire MVP developer India", "startup app developer", "MVP developer freelance"],
+      "sections": [
+        {
+          "h2": "Scope first, so the MVP stays an MVP",
+          "p": [
+            "The most common way an MVP fails is not bad code. It is building ten features when one would have answered the question. Before any code, we write down what the first version must prove (will restaurants switch from paper menus? will brands pay for creator matching?) and cut everything that does not help prove it.",
+            "You get a written scope with the screens, the data and what is deliberately left out, plus a fixed quote and timeline. Things that come up during the build go on a list for version two instead of quietly stretching version one."
+          ]
+        },
+        {
+          "h2": "Fast to build, cheap to run, easy to change",
+          "p": [
+            "An MVP should launch quickly, cost little while usage is low, and not need a rewrite when it works. That usually means one codebase for the web app, one backend (often a modular monolith), a managed database, and hosting that scales to zero: Vercel, Cloud Run or Firebase.",
+            "Stacky and Sarai, two of my own products, run on React and Firebase because that was the fastest route to something people could use. Table Tap needed a Node.js backend, MongoDB and an AI analytics layer from the start because restaurant owners wanted insight, not just ordering. The stack follows the product."
+          ]
+        },
+        {
+          "h2": "Built to learn from",
+          "p": [
+            "A launch without data is a guess. I add product analytics from day one with the handful of events that answer your launch questions: did people sign up, did they reach the key action, did they come back? Your admin panel shows the same numbers, so you can make decisions without asking a developer to run a query."
+          ]
+        },
+        {
+          "h2": "After launch",
+          "p": [
+            "Once real users arrive you can keep me on a monthly retainer to fix what they find and build what they ask for, or take the code to your own team. Either way everything lives in your accounts and repositories, with documentation good enough for the next developer."
+          ]
+        }
+      ],
+      "goodFit": [
+        "You are a founder with a validated problem and need a first product",
+        "You need web, backend and admin built by one person who talks to you directly",
+        "You want to launch in weeks, not quarters",
+        "You care about owning clean code you can build on"
+      ],
+      "notFit": ["You want a full product with every feature before talking to a single user", "You need a large team for a funded scale-up on day one"],
+      "projects": [
+        {
+          "type": "My product",
+          "name": "Stacky",
+          "text": "A productivity tracker with workspaces, a focused task queue and shared tasks, plus an MCP server so an AI assistant can read and update tasks."
+        },
+        {
+          "type": "My product",
+          "name": "Sarai",
+          "text": "A search-first CRM for PGs, hostels and co-living that replaces an operator’s spreadsheets with live registers fed by public QR forms."
+        }
+      ],
+      "faq": [
+        {
+          "q": "Web app or mobile app first?",
+          "a": "Usually a web app, because it is faster to ship and update and needs no app-store review. Go mobile first when the product depends on the phone: camera, location, offline use or push notifications."
+        },
+        {
+          "q": "Will I have to rewrite the MVP later?",
+          "a": "Not if it is built sensibly. I keep the code in a structure that can grow: a clear API, a real database with migrations and tests around the important parts. Most rewrites happen because an MVP was built as a throwaway prototype."
+        },
+        {
+          "q": "Can you help me decide what to build?",
+          "a": "Yes. The scoping session is exactly that: we go through your idea, your users and your riskiest assumption and cut the first version down to what tests it."
+        },
+        {
+          "q": "Do you sign an NDA before hearing the idea?",
+          "a": "Yes, happily, before the first detailed call."
+        }
+      ],
+      "guides": [
+        "modular-monolith-vs-microservices",
+        "design-multi-tenant-saas",
+        "flutter-app-backend-architecture",
+        "aws-vs-gcp-for-startups",
+        "cloud-run-vs-kubernetes",
+        "jwt-vs-session-authentication"
+      ],
+      "related": ["saas-developer", "backend-developer", "nextjs-developer"]
+    },
+    {
+      "slug": "saas-developer",
+      "group": "specialist",
+      "parent": "backend-developer",
+      "name": "SaaS development",
+      "short": "Multi-tenant SaaS: accounts, roles, subscriptions, admin and the backend that keeps tenants apart.",
+      "title": "SaaS Developer for Hire: Multi-Tenant Apps & Subscriptions",
+      "description": "Hire a freelance SaaS developer for multi-tenant web apps: accounts, roles, subscriptions and billing webhooks, admin tools and a backend built to scale.",
+      "h1": "SaaS development: multi-tenant apps with billing that works",
+      "intro": "A SaaS product is a normal web app plus the hard parts: many customers in one system who must never see each other’s data, plans and subscriptions that change mid-month, roles and invitations, and an admin side for support. I build those parts properly, because they are expensive to fix later.",
+      "deliverables": [
+        "Multi-tenant data model with tenant isolation enforced in the backend",
+        "Accounts, organisations, roles and team invitations",
+        "Subscriptions, trials, upgrades and payment webhooks (Razorpay, Stripe and others)",
+        "An internal admin for support, plan changes and audit logs",
+        "Usage limits, feature flags and per-plan features",
+        "Customer-facing dashboard in Next.js or React"
+      ],
+      "stack": ["Go", "Node.js", "TypeScript", "PostgreSQL", "Next.js", "React", "Redis", "Stripe", "Razorpay", "AWS", "GCP"],
+      "caseStudies": ["splink-pro", "aarambh", "table-tap"],
+      "keywords": ["hire SaaS developer", "SaaS developer freelance", "multi-tenant SaaS development", "SaaS backend developer India"],
+      "sections": [
+        {
+          "h2": "Tenant isolation is a backend job",
+          "p": [
+            "The worst SaaS bug is one customer seeing another customer’s data. Hiding it in the UI is not enough. I enforce tenancy in the backend: every query is scoped to the tenant, the tenant comes from the authenticated session and never from a request parameter, and there are tests that try to read across tenants and must fail. Where the database supports it, row-level security adds a second lock.",
+            "Splink Pro serves schools and academies from one Go API, with separate data per organisation and different roles for administrators, coaches and assessors. That structure was designed in from the first schema, not added later."
+          ]
+        },
+        {
+          "h2": "Billing that matches what customers were promised",
+          "p": [
+            "Subscriptions look simple until a customer upgrades mid-cycle, a card fails, a webhook arrives twice or out of order, or support needs to give someone a free month. For Aarambh I built the subscriptions and payment-webhook backend in strict TypeScript, with an admin that handles complimentary plans and cancellations and an audit log of every change.",
+            "The pattern I follow: the payment provider is the source of truth for payments, your database is the source of truth for access, and webhooks are idempotent, so processing the same event twice changes nothing."
+          ]
+        },
+        {
+          "h2": "The admin side nobody plans for",
+          "p": [
+            "Every SaaS needs an internal tool sooner than expected: look up a customer, change a plan, resend an invite, see what happened to an account. I build a simple admin alongside the product so your team can support customers without a developer or direct database access, and every action there is logged."
+          ]
+        }
+      ],
+      "goodFit": [
+        "You are building a B2B product that many companies will use",
+        "You need subscriptions, plans and roles done properly",
+        "Your SaaS has grown and tenant data or billing has become fragile",
+        "You need a backend engineer who also builds the admin and dashboards"
+      ],
+      "notFit": ["You only need a marketing site for your SaaS (see Next.js development)", "You need a single-customer internal tool with no billing"],
+      "projects": [
+        {
+          "type": "My product",
+          "name": "Sarai",
+          "text": "A CRM for PGs, hostels and co-living operators with live registers, public QR intake forms and per-operator data."
+        }
+      ],
+      "faq": [
+        {
+          "q": "One database per customer or a shared database?",
+          "a": "For most SaaS products, a shared database with a tenant column on every row and strict scoping in the backend. Separate databases make sense for large enterprise customers with contractual isolation needs, and can be added for those few later."
+        },
+        {
+          "q": "Which payment providers do you work with?",
+          "a": "Razorpay for Indian customers, Stripe internationally, and others with a decent API. The webhook handling and access rules work the same way whichever you choose."
+        },
+        {
+          "q": "Can you add SSO or team features to our existing SaaS?",
+          "a": "Yes. Organisations, roles, invitations and SSO are a common addition. I start by reviewing how users and data are modelled today and plan the change so existing customers are migrated safely."
+        }
+      ],
+      "guides": [
+        "design-multi-tenant-saas",
+        "subscription-billing-backend-design",
+        "design-payment-webhook-handler",
+        "api-idempotency-keys",
+        "jwt-vs-session-authentication",
+        "zero-downtime-database-migrations"
+      ],
+      "related": ["mvp-developer", "backend-developer", "go-developer"]
+    },
+    {
+      "slug": "aws-consultant",
+      "group": "specialist",
+      "parent": "devops-engineer",
+      "name": "AWS consulting",
+      "short": "AWS set up properly: ECS Fargate, Aurora, Cognito and KMS, all in Terraform, with costs you can explain.",
+      "title": "Freelance AWS Consultant: ECS, Aurora & Terraform Setup",
+      "description": "Hire a freelance AWS consultant to set up or fix your AWS account: ECS Fargate, Aurora PostgreSQL, Cognito, KMS and IAM in Terraform, with CI/CD and alerts.",
+      "h1": "Freelance AWS consultant for startups and small teams",
+      "intro": "I set up AWS the way it should have been set up the first time: infrastructure in Terraform, containers on ECS Fargate, managed PostgreSQL on Aurora or RDS, secrets in KMS and Secrets Manager, and access through IAM roles instead of long-lived keys. Splink Pro runs this way, and I can do the same for you or fix what you have.",
+      "deliverables": [
+        "AWS account structure, IAM roles and least-privilege access",
+        "Containers on ECS Fargate (or EKS when it is justified) behind a load balancer",
+        "Aurora or RDS PostgreSQL with backups, encryption and safe migrations",
+        "Auth with Cognito, encryption with KMS, secrets in Secrets Manager",
+        "Everything defined in Terraform, reviewed in pull requests",
+        "CI/CD from GitHub, CloudWatch dashboards and alerts"
+      ],
+      "stack": ["AWS", "Terraform", "ECS Fargate", "Aurora PostgreSQL", "RDS", "Cognito", "KMS", "IAM", "CloudWatch", "Bedrock", "GitHub Actions"],
+      "caseStudies": ["splink-pro"],
+      "keywords": ["freelance AWS consultant", "AWS DevOps freelancer", "hire AWS engineer India", "AWS Terraform consultant"],
+      "sections": [
+        {
+          "h2": "A typical AWS setup I build",
+          "p": [
+            "For Splink Pro, an athlete-assessment platform for schools and academies, I built the AWS infrastructure in Terraform: the Go API on ECS Fargate, Aurora PostgreSQL, Cognito for sign-in, KMS for encryption, and Claude on Amazon Bedrock for generated guidance. Environments are separate, and changes go through pull requests.",
+            "That shape (containers on Fargate, managed Postgres, managed auth, everything in Terraform) suits most startups on AWS: there are no servers to patch, it scales with traffic, and a new engineer can read the whole setup in one repository."
+          ]
+        },
+        {
+          "h2": "Fixing an AWS account that grew by hand",
+          "p": [
+            "Many AWS accounts start as a few resources clicked together in the console. A year later nobody knows what is safe to delete, the bill keeps rising and access keys are shared over chat. I start with an audit: what exists, what it costs, who can reach what. Then I bring the important parts into Terraform step by step, without downtime, and remove what is not needed."
+          ]
+        },
+        {
+          "h2": "Keeping the bill sensible",
+          "p": [
+            "The usual AWS cost surprises are NAT gateway data charges, oversized databases, idle environments, unexpired logs and snapshots, and load balancers per service. I look at Cost Explorer with you, fix the biggest items first and set budget alerts so the next surprise is caught in days, not at the end of the month."
+          ]
+        }
+      ],
+      "goodFit": [
+        "You are launching on AWS and want it set up right from the start",
+        "Your AWS account was built by hand and nobody fully understands it",
+        "You need ECS, Aurora or Cognito set up for an existing app",
+        "Your AWS bill is growing faster than your usage"
+      ],
+      "notFit": ["You need a large enterprise landing-zone programme across hundreds of accounts", "You are looking for AWS certification training"],
+      "projects": [],
+      "faq": [
+        {
+          "q": "ECS Fargate or EKS?",
+          "a": "For most small teams, ECS Fargate: no cluster to upgrade and fewer moving parts. EKS makes sense when you already run Kubernetes elsewhere, need its ecosystem, or have enough services to justify a platform team."
+        },
+        {
+          "q": "Can you migrate us from another cloud or a VPS to AWS?",
+          "a": "Yes. I plan the move service by service, set up the AWS side in Terraform first, migrate the database with a tested cut-over plan, and keep the old setup as a fallback until the new one has run cleanly."
+        },
+        {
+          "q": "Do you also work on GCP?",
+          "a": "Yes. My day-to-day production work is on GCP, and I can help you choose between the two if you have not committed yet."
+        }
+      ],
+      "guides": [
+        "deploy-api-ecs-fargate-terraform",
+        "ecs-fargate-vs-eks",
+        "aurora-vs-rds-postgresql",
+        "aws-vs-gcp-for-startups",
+        "optimize-docker-images",
+        "zero-downtime-database-migrations"
+      ],
+      "related": ["kubernetes-consultant", "devops-engineer", "go-developer"]
+    },
+    {
+      "slug": "kubernetes-consultant",
+      "group": "specialist",
+      "parent": "devops-engineer",
+      "name": "Kubernetes consulting",
+      "short": "Production Kubernetes on GKE or EKS with Helm, ArgoCD GitOps, autoscaling and monitoring.",
+      "title": "Kubernetes Consultant for Hire: GKE, EKS, Helm & ArgoCD",
+      "description": "Hire a freelance Kubernetes consultant: production GKE or EKS clusters, Helm charts, ArgoCD GitOps, autoscaling, Prometheus monitoring and cost tuning.",
+      "h1": "Kubernetes consultant for production clusters you can trust",
+      "intro": "I run production Kubernetes on GCP with Terraform, Helm and ArgoCD, and I have run microservices on GKE at 99.9% uptime. I set up clusters that a small team can operate: deployments through Git, sensible resource limits, autoscaling, and monitoring that tells you about problems before your users do.",
+      "deliverables": [
+        "GKE or EKS cluster defined in Terraform, with separate environments",
+        "Helm charts for each service, with health checks and resource limits",
+        "GitOps deployments with ArgoCD: merge to deploy, revert to roll back",
+        "Horizontal autoscaling and node pools sized to real usage",
+        "Prometheus and Grafana dashboards with alerts that matter",
+        "Secrets, network policies and access set up with least privilege"
+      ],
+      "stack": ["Kubernetes", "GKE", "EKS", "Helm", "ArgoCD", "Terraform", "Prometheus", "Grafana", "GitHub Actions", "Docker"],
+      "caseStudies": ["editiontv", "splink-pro"],
+      "keywords": ["Kubernetes consultant", "hire Kubernetes engineer", "freelance Kubernetes India", "GKE consultant"],
+      "sections": [
+        {
+          "h2": "Do you need Kubernetes at all?",
+          "p": [
+            "Honest answer first: many small teams do not. If you run a handful of stateless services, Cloud Run or ECS Fargate gives you most of the benefit with none of the cluster upgrades, node pools and add-ons. I will tell you if that is your case, and set that up instead.",
+            "Kubernetes earns its cost when you have many services, need fine control over networking, scheduling or GPUs, run workloads that do not fit serverless limits, or already have Kubernetes knowledge in the team. Then it is worth doing properly."
+          ]
+        },
+        {
+          "h2": "How I set up a cluster",
+          "p": [
+            "The cluster itself is Terraform. Each service gets a Helm chart with readiness and liveness probes, resource requests based on measured usage and a pod disruption budget. ArgoCD watches a Git repository and keeps the cluster in sync with it, so a deployment is a merged pull request and a rollback is a revert.",
+            "Observability comes with it: Prometheus scraping every service, Grafana dashboards for traffic, errors, latency and saturation, and alerts routed to your team. At Implere Tech this setup ran microservices at 99.9% uptime and cut alert resolution time by 45%."
+          ]
+        },
+        {
+          "h2": "Fixing an existing cluster",
+          "p": [
+            "Common problems I am brought in for: pods restarting under load because limits are wrong, a cluster several versions behind, deployments done by hand with kubectl, no idea what each service costs, and alerts that fire constantly and get ignored. I review the cluster, rank the problems by risk and fix them in order, without taking production down."
+          ]
+        }
+      ],
+      "goodFit": [
+        "You run or plan to run many services and want them on Kubernetes",
+        "Your cluster was set up by hand and deployments are manual",
+        "You see restarts, slow scaling or noisy alerts in production",
+        "You want GitOps with ArgoCD and Helm"
+      ],
+      "notFit": ["You run one or two small services (serverless is likely cheaper and simpler)", "You need someone to staff a 24/7 on-call rota"],
+      "projects": [
+        {
+          "type": "Earlier role",
+          "name": "Implere Tech",
+          "text": "Microservices on GCP and Kubernetes at 99.9% uptime, with Prometheus and Grafana observability that cut alert resolution time by 45%."
+        }
+      ],
+      "faq": [
+        {
+          "q": "GKE or EKS?",
+          "a": "GKE is usually easier to run and upgrade; EKS fits if the rest of your stack is on AWS. I work on both and will suggest the one that matches your cloud and team."
+        },
+        {
+          "q": "Can you move our services from VMs or Docker Compose to Kubernetes?",
+          "a": "Yes. I containerise each service properly, write its Helm chart, and move traffic over one service at a time, with the old setup kept as a fallback until the new one is proven."
+        },
+        {
+          "q": "Can you lower our Kubernetes costs?",
+          "a": "Usually. Right-sizing requests, autoscaling node pools, spot or preemptible nodes for suitable workloads, and removing idle environments are the common wins. I measure before and after."
+        }
+      ],
+      "guides": [
+        "gitops-kubernetes-argocd-helm",
+        "cloud-run-vs-kubernetes",
+        "ecs-fargate-vs-eks",
+        "prometheus-alerts-that-matter",
+        "optimize-docker-images",
+        "reduce-gcp-cloud-bill"
+      ],
+      "related": ["aws-consultant", "devops-engineer", "go-developer"]
+    },
+    {
+      "slug": "whatsapp-automation-developer",
+      "group": "specialist",
+      "parent": "ai-developer",
+      "name": "WhatsApp automation",
+      "short": "WhatsApp notifications, reminders, lead capture and AI replies, wired into your systems.",
+      "title": "WhatsApp Automation Developer: Alerts, Leads & AI Replies",
+      "description": "Hire a WhatsApp automation developer: order and booking alerts, reminders, lead capture and AI replies on the WhatsApp Business API, linked to your systems.",
+      "h1": "WhatsApp automation for businesses that live on WhatsApp",
+      "intro": "In India and the Gulf, customers answer WhatsApp before email. I build WhatsApp automations that plug into your systems: order and booking updates, reminders, lead capture from your website, campaign messages to opted-in contacts, and AI replies that hand over to a person when they should.",
+      "deliverables": [
+        "Order, booking and payment notifications sent from your backend",
+        "Reminders with replies tracked (for example \"done\" or \"reschedule\")",
+        "Website and app lead capture straight into WhatsApp and your CRM",
+        "Template messages and campaigns to opted-in contacts",
+        "AI replies grounded in your own information, with hand-off to a person",
+        "Delivery tracking, retries and a log of every message sent"
+      ],
+      "stack": ["WhatsApp Business API", "Node.js", "Go", "Twilio", "Firebase", "PostgreSQL", "LLMs", "Webhooks"],
+      "caseStudies": ["table-tap"],
+      "keywords": ["WhatsApp automation developer", "WhatsApp API integration developer", "WhatsApp bot developer India", "WhatsApp business automation"],
+      "sections": [
+        {
+          "h2": "What I have built on WhatsApp",
+          "p": [
+            "For Top Selling Properties I built WhatsApp lead capture into their real-estate app and a marketing dashboard for WhatsApp and email outreach, with contact lists, templates and scheduling. Table Tap sends event-driven notifications through Twilio. My own monitoring sends uptime, deploy and job alerts to WhatsApp groups, with a queue that holds messages while WhatsApp is unreachable and delivers them, marked late, when it is back.",
+            "I also run a WhatsApp assistant every day that sends reminders, reads the replies and nudges again when there is no answer. That is the kind of detail that makes an automation useful rather than noisy: knowing whether the message landed and whether the person acted on it."
+          ]
+        },
+        {
+          "h2": "Official API, not a ban waiting to happen",
+          "p": [
+            "For business messaging I build on the official WhatsApp Business Platform (the Cloud API, directly or through a provider such as Twilio). Unofficial libraries that drive a personal WhatsApp account are fine for personal tools, but a business number using them can be banned without warning, taking your customer conversations with it.",
+            "The official API has rules that shape the design: messages you start must use approved templates, free-form replies are allowed inside a 24-hour window after the customer writes, and contacts must have opted in. I design the flows around those rules from the start."
+          ]
+        },
+        {
+          "h2": "Connected to the rest of your business",
+          "p": [
+            "A WhatsApp automation is only as good as the data behind it. I connect it to your booking system, CRM, database or payment provider through webhooks, so a message goes out when something actually happens (an order is paid, a slot opens, a lead fills a form) and replies flow back into the same system."
+          ]
+        }
+      ],
+      "goodFit": [
+        "Your customers prefer WhatsApp to email",
+        "You send order, booking or payment updates by hand today",
+        "You want website leads to reach your team on WhatsApp instantly",
+        "You want AI to answer common questions and pass the rest to a person"
+      ],
+      "notFit": [
+        "You want to message people who have not opted in (that breaks WhatsApp’s rules)",
+        "You need bulk messaging with no connection to your own systems"
+      ],
+      "projects": [
+        {
+          "type": "Client project",
+          "name": "Top Selling Properties",
+          "text": "A real-estate app with WhatsApp lead capture, and a marketing dashboard for WhatsApp and email outreach with templates and scheduling."
+        },
+        {
+          "type": "My tooling",
+          "name": "Alerts and reminders",
+          "text": "Uptime, deploy and job alerts to WhatsApp groups, plus daily reminders that track replies and nudge when nobody answers, with queuing when WhatsApp is down."
+        }
+      ],
+      "faq": [
+        {
+          "q": "Do I need the WhatsApp Business API?",
+          "a": "For automated messages from a business number, yes. The WhatsApp Business app is for people typing by hand. The API needs a verified Meta business account and a phone number; I can set that up with you."
+        },
+        {
+          "q": "What does WhatsApp messaging cost?",
+          "a": "Meta charges per conversation or message depending on its type (marketing, utility, authentication, service) and the customer’s country, and providers may add a margin. I estimate this from your expected volumes during scoping."
+        },
+        {
+          "q": "Can the bot answer questions with AI?",
+          "a": "Yes, grounded in your own information (prices, policies, FAQs, order status) so it does not make things up, with a clear hand-off to a person when it is unsure or the customer asks."
+        },
+        {
+          "q": "Can it work with my existing CRM or booking tool?",
+          "a": "If it has an API or webhooks, almost always. If not, there is usually a workable route through a database, a spreadsheet or an integration tool."
+        }
+      ],
+      "guides": [
+        "design-notification-system",
+        "llm-tool-calling-in-production",
+        "background-jobs-postgres-queue",
+        "api-idempotency-keys",
+        "design-payment-webhook-handler",
+        "control-llm-api-costs"
+      ],
+      "related": ["ai-developer", "backend-developer", "qr-ordering-system-developer"]
+    },
+    {
+      "slug": "qr-ordering-system-developer",
+      "group": "specialist",
+      "parent": "backend-developer",
+      "name": "QR ordering systems for restaurants",
+      "short": "Contactless QR menus and table ordering with a kitchen view, notifications and sales insight.",
+      "title": "QR Ordering System Developer for Restaurants & Cafes",
+      "description": "Hire the developer behind Table Tap to build a QR menu and table-ordering system for your restaurant or cafe: ordering, kitchen view, alerts and analytics.",
+      "h1": "QR menu and table-ordering systems for restaurants",
+      "intro": "I built and run Table Tap, a contactless QR ordering product for restaurants: guests scan the code on the table, order from their phone, and the order reaches the staff instantly. It made order processing about 80% faster and has been used by 10K+ customers. I can build a system like it for your restaurant, cafe or chain, or adapt Table Tap to fit.",
+      "deliverables": [
+        "A QR code per table or room, linked to the right menu and location",
+        "A mobile menu with photos, variants, add-ons and availability",
+        "Orders sent instantly to a kitchen or counter screen, with status updates",
+        "Staff and owner dashboard for menu, tables, orders and timings",
+        "Notifications to staff and guests, including WhatsApp or SMS",
+        "Sales analytics, including plain-language questions answered by AI"
+      ],
+      "stack": ["React", "Node.js", "MongoDB", "PostgreSQL", "Firebase", "Twilio", "OpenAI", "GCP Cloud Run"],
+      "caseStudies": ["table-tap"],
+      "keywords": ["QR ordering system developer", "QR menu developer for restaurants", "restaurant table ordering system", "contactless ordering app India"],
+      "sections": [
+        {
+          "h2": "What Table Tap taught me about restaurant ordering",
+          "p": [
+            "Restaurants are busy, noisy and run on thin margins, so the software has to be faster than the paper it replaces. Guests should be able to order without installing an app or creating an account. Staff need orders to appear instantly and clearly, sorted by table and time. Owners want to change a price or mark a dish unavailable in seconds, from their phone.",
+            "Table Tap is built around those needs: guests order from a QR code on the table, orders arrive on the operator dashboard in real time, and event-driven notifications go out through Twilio. Owners can ask questions like “which dishes sold best on weekends?” and get answers from GPT-4 over their own order data."
+          ]
+        },
+        {
+          "h2": "Built for your restaurant, not a generic template",
+          "p": [
+            "Every restaurant runs differently. A cafe with counter pickup, a fine-dining restaurant with courses, a hotel with room service and a food court with several kitchens need different flows. I start by watching how orders move today, then design the ordering, kitchen and payment flow around that, rather than forcing your staff into someone else’s process.",
+            "If you have a POS or billing system with an API, orders can flow into it so your staff are not entering them twice. If it has no API, we agree on a practical alternative."
+          ]
+        },
+        {
+          "h2": "Run it yourself, or use Table Tap",
+          "p": [
+            "If you want your own branded system that you own outright, I build it in your accounts and hand it over. If you would rather not run software, Table Tap itself may already fit, and we can talk about adapting it for you. Either way you get a straight answer in the first call about which makes more sense."
+          ]
+        }
+      ],
+      "goodFit": [
+        "You run a restaurant, cafe, bar, hotel or food court and want QR ordering",
+        "You want your own branded ordering system rather than a marketplace app",
+        "You want order data and sales insight you actually own",
+        "You run several outlets and need one system across them"
+      ],
+      "notFit": ["You only need a static PDF menu behind a QR code", "You need delivery-aggregator integration as the main feature"],
+      "projects": [
+        {
+          "type": "My product",
+          "name": "Sarai",
+          "text": "Public QR forms that feed live registers for PG and hostel operators: the same scan-to-act pattern applied to visits, enrolment and service requests."
+        }
+      ],
+      "faq": [
+        {
+          "q": "Do guests need to install an app?",
+          "a": "No. They scan the QR code and the menu opens in their phone’s browser. No app and no account needed to order."
+        },
+        {
+          "q": "Can guests pay from the table?",
+          "a": "Yes, with an online payment provider such as Razorpay, or you can keep paying at the counter. Many restaurants start with ordering only and add payment later."
+        },
+        {
+          "q": "Does it work for multiple outlets?",
+          "a": "Yes. Each outlet gets its own menu, tables and staff accounts, and the owner sees all outlets in one dashboard."
+        },
+        {
+          "q": "What happens if the internet drops?",
+          "a": "Orders already placed are kept, and the dashboards reconnect and catch up when the connection returns. For venues with unreliable internet I plan a fallback with you, such as a backup connection for the kitchen screen."
+        }
+      ],
+      "guides": [
+        "design-qr-ordering-system",
+        "design-notification-system",
+        "design-payment-webhook-handler",
+        "rag-over-postgresql-database",
+        "design-multi-tenant-saas",
+        "redis-caching-patterns"
+      ],
+      "related": ["mvp-developer", "whatsapp-automation-developer", "backend-developer"]
     }
   ],
   "engagements": [
-    { "name": "Fixed-scope project", "body": "An MVP, an API, a website or an infrastructure setup with a written scope, a fixed quote and weekly demos.", "priceHint": "" },
-    { "name": "Monthly retainer", "body": "Ongoing backend, DevOps or on-call capacity for a set number of days a month. Good for teams without a full-time engineer for it.", "priceHint": "" },
-    { "name": "Audit & fix", "body": "A review of your infrastructure, performance, cloud bill or SEO, with a prioritised report, then the fixes if you want them.", "priceHint": "" }
+    {
+      "name": "Fixed-scope project",
+      "body": "An MVP, an API, a website or an infrastructure setup with a written scope, a fixed quote and weekly demos.",
+      "priceHint": ""
+    },
+    {
+      "name": "Monthly retainer",
+      "body": "Ongoing backend, DevOps or on-call capacity for a set number of days a month. Good for teams without a full-time engineer for it.",
+      "priceHint": ""
+    },
+    {
+      "name": "Audit & fix",
+      "body": "A review of your infrastructure, performance, cloud bill or SEO, with a prioritised report, then the fixes if you want them.",
+      "priceHint": ""
+    }
   ],
   "process": [
-    { "name": "Free 30-minute call", "body": "You explain the problem; I ask questions and say honestly whether I'm the right fit." },
-    { "name": "Written proposal", "body": "Scope, timeline and a fixed quote, usually within two working days." },
-    { "name": "Build in the open", "body": "Work happens in your repositories and cloud accounts, with weekly demos." },
-    { "name": "Launch and handover", "body": "Monitoring, docs and a handover session, so you own everything." }
+    {
+      "name": "Free 30-minute call",
+      "body": "You explain the problem; I ask questions and say honestly whether I'm the right fit."
+    },
+    {
+      "name": "Written proposal",
+      "body": "Scope, timeline and a fixed quote, usually within two working days."
+    },
+    {
+      "name": "Build in the open",
+      "body": "Work happens in your repositories and cloud accounts, with weekly demos."
+    },
+    {
+      "name": "Launch and handover",
+      "body": "Monitoring, docs and a handover session, so you own everything."
+    }
   ],
   "faq": [
-    { "q": "Do you work with clients outside India?", "a": "Yes. I work remotely with clients in India, the US, Europe and the Gulf. I'm on IST (UTC+5:30) and keep a few hours of overlap with your team." },
-    { "q": "How much does a project cost?", "a": "It depends on scope. After a free 30-minute call I send a written proposal with a fixed quote, so you know the cost before any work starts." },
-    { "q": "Who owns the code?", "a": "You do. I work in your repositories and cloud accounts, and everything is handed over at the end." },
-    { "q": "How quickly do you reply?", "a": "Enquiries sent through this site reach my phone straight away, and I reply within one working day." },
-    { "q": "Can you sign an NDA?", "a": "Yes, happy to sign your NDA before we discuss details." }
+    {
+      "q": "Do you work with clients outside India?",
+      "a": "Yes. I work remotely with clients in India, the US, Europe and the Gulf. I'm on IST (UTC+5:30) and keep a few hours of overlap with your team."
+    },
+    {
+      "q": "How much does a project cost?",
+      "a": "It depends on scope. After a free 30-minute call I send a written proposal with a fixed quote, so you know the cost before any work starts."
+    },
+    {
+      "q": "Who owns the code?",
+      "a": "You do. I work in your repositories and cloud accounts, and everything is handed over at the end."
+    },
+    {
+      "q": "How quickly do you reply?",
+      "a": "Enquiries sent through this site reach my phone straight away, and I reply within one working day."
+    },
+    {
+      "q": "Can you sign an NDA?",
+      "a": "Yes, happy to sign your NDA before we discuss details."
+    }
   ],
   "caseStudies": [
     {
@@ -264,17 +1155,8 @@
         "SEO landing pages"
       ],
       "results": [],
-      "stack": [
-        "Next.js",
-        "React",
-        "TypeScript",
-        "Tailwind CSS",
-        "Framer Motion",
-        "Vercel"
-      ],
-      "services": [
-        "nextjs-developer"
-      ]
+      "stack": ["Next.js", "React", "TypeScript", "Tailwind CSS", "Framer Motion", "Vercel"],
+      "services": ["nextjs-developer"]
     },
     {
       "slug": "a-one-movers",
@@ -293,16 +1175,8 @@
         "SEO-ready Next.js site on Vercel"
       ],
       "results": [],
-      "stack": [
-        "Next.js",
-        "TypeScript",
-        "Tailwind CSS",
-        "Framer Motion",
-        "Vercel"
-      ],
-      "services": [
-        "nextjs-developer"
-      ]
+      "stack": ["Next.js", "TypeScript", "Tailwind CSS", "Framer Motion", "Vercel"],
+      "services": ["nextjs-developer"]
     },
     {
       "slug": "panwar-travels",
@@ -320,14 +1194,8 @@
         "Next.js and TypeScript"
       ],
       "results": [],
-      "stack": [
-        "Next.js",
-        "TypeScript",
-        "Resend"
-      ],
-      "services": [
-        "nextjs-developer"
-      ]
+      "stack": ["Next.js", "TypeScript", "Resend"],
+      "services": ["nextjs-developer"]
     }
   ]
 }
