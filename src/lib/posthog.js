@@ -9,7 +9,11 @@
 // order. Every call site is fire-and-forget, so nothing waits on a return value.
 const posthogKey = process.env.REACT_APP_POSTHOG_KEY
 const posthogHost = process.env.REACT_APP_POSTHOG_HOST
-const isConfigured = Boolean(posthogKey && posthogHost)
+// Local dev servers stay out of the data (they were ~30% of all events).
+const isLocalHost =
+  typeof window !== 'undefined' &&
+  ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
+const isConfigured = Boolean(posthogKey && posthogHost) && !isLocalHost
 
 // admin.vishalpanwar.in is served from this same build (see index.js).
 const isAdminHost =
@@ -17,7 +21,7 @@ const isAdminHost =
   (window.location.hostname.startsWith('admin.') ||
     (window.location.hostname === 'localhost' && new URLSearchParams(window.location.search).has('admin')))
 
-if (!isConfigured && process.env.NODE_ENV !== 'production') {
+if (!(posthogKey && posthogHost) && process.env.NODE_ENV !== 'production') {
   console.warn('PostHog is off: set REACT_APP_POSTHOG_KEY and REACT_APP_POSTHOG_HOST in .env.local to turn it on.')
 }
 
@@ -42,6 +46,20 @@ function start() {
           capture_unhandled_errors: true,
           capture_unhandled_rejections: true,
           capture_console_errors: false,
+        },
+        // Firestore's listen channel cancels its own long-poll requests all the
+        // time; each one surfaced as an unhandled "AbortError: signal is aborted
+        // without reason" (500+ a week from the admin alone). Drop those.
+        before_send: (event) => {
+          if (event?.event !== '$exception') return event
+          const p = event.properties || {}
+          const values = [
+            ...(p.$exception_list || []).map((e) => e?.value),
+            ...(p.$exception_values || []),
+            p.$exception_message,
+          ]
+          const isAbort = values.some((v) => typeof v === 'string' && v.includes('signal is aborted'))
+          return isAbort ? null : event
         },
       })
       posthog.register({ app: 'portfolio', surface: isAdminHost ? 'admin' : 'site' })

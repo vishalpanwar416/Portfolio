@@ -172,7 +172,7 @@ function enquiryForm(defaultService) {
 </form></div></section>`
 }
 
-function page({ path, title, description, body, jsonld = [], service = '', type = 'website', surface = 'hire-page', head = '' }) {
+function page({ path, title, description, body, jsonld = [], service = '', type = 'website', surface = 'hire-page', head = '', noindex = false }) {
   const url = `${SITE}${path}`
   return `<!DOCTYPE html>
 <html lang="en">
@@ -181,8 +181,7 @@ function page({ path, title, description, body, jsonld = [], service = '', type 
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
-<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
-<link rel="canonical" href="${url}">
+${noindex ? '<meta name="robots" content="noindex, follow">' : `<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">\n<link rel="canonical" href="${url}">`}
 <link rel="icon" type="image/png" href="/favicon.png">
 <link rel="apple-touch-icon" href="/logo192.png">
 <meta name="theme-color" content="#000000">
@@ -443,6 +442,18 @@ ${c.results.length ? `<section class="block"><div class="wrap"><h2>Results</h2><
 ${enquiryForm(services[0]?.name || '')}`,
   }))
 }
+
+// 404 page. middleware.js answers unknown page URLs on vishalpanwar.in with it
+// (status 404) instead of the home page, which Vercel's Create React App
+// fallback would serve; Vercel also uses it for missing /static files.
+writeFileSync(join(BUILD, '404.html'), page({
+  path: '/404', noindex: true, surface: 'not-found',
+  title: 'Page not found | Vishal Panwar', description: 'This page does not exist. Try the services, case studies or guides.',
+  body: `<section class="hero"><div class="wrap"><p class="eyebrow">404</p><h1>This page doesn't exist</h1>
+<p class="lead">The link may be old or mistyped. Here's where to go instead.</p>
+<div class="ctas"><a class="btn" href="/">Portfolio</a><a class="btn ghost" href="/hire">Services</a><a class="btn ghost" href="/work">Case studies</a>${guides.length ? '<a class="btn ghost" href="/guides">Guides</a>' : ''}</div></div></section>
+${enquiryForm('')}`,
+}))
 
 // Home: crawlable summary inside #root, plus the business JSON-LD.
 const indexPath = join(BUILD, 'index.html')
