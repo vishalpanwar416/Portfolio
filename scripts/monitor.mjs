@@ -7,8 +7,8 @@
 // Gets the list of things to watch from the dashboard API (/api/admin/monitor,
 // with MONITOR_SECRET; projects and their alert levels live in the dashboard's
 // database), falling back to the host list cached from the last good run:
-//   critical  (own WhatsApp message): a live project's site down, a Supabase
-//             project paused or unhealthy, a domain or certificate < 7 days
+//   critical  (own WhatsApp message): a live project's site down or its
+//             service heartbeat gone quiet, a Supabase project paused or unhealthy, a domain or certificate < 7 days
 //   warning   (no message of its own): other sites down, laptop services
 //             failing, disk nearly full; listed in the morning check instead
 //   digest    (once a day, 9am IST): open warnings, renewals, overdue
@@ -174,6 +174,14 @@ if (laptop && laptop.online) {
       head: /^Report not delivered/.test(j.error || '') ? `${nice(j.name)}: report not delivered` : `${nice(j.name)} failed`,
       sub: [String(j.error || j.status).replace(/^Report not delivered: /, ''), j.lastRun ? `Last run ${istTime(j.lastRun)} IST` : ''].filter(Boolean).join(' · '), backHead: `${nice(j.name)} is working again`, backSub: '' })
   }
+}
+
+// Services that stopped sending their heartbeat (api/admin/_routes/heartbeat.js).
+for (const h of remote?.heartbeats || []) {
+  const label = `${h.projectName} ${h.service}`
+  if (h.silent) problems.push({ key: `hb:${h.id}`, severity: h.critical ? 'critical' : 'warning', text: `${label} stopped sending heartbeats — last one ${dur(h.ageMs)} ago`, back: `${label} is beating again`,
+    head: `${label} went quiet`, sub: `No heartbeat for ${dur(h.ageMs)} (expected every ${dur(h.every * 1000)})`, backHead: `${label} is beating again`, backSub: '' })
+  else if (h.status === 'degraded') problems.push({ key: `hbd:${h.id}`, severity: 'warning', text: `${label} reports degraded${h.message ? `: ${h.message}` : ''}`, back: `${label} is healthy again` })
 }
 
 for (const p of remote?.supabase || []) {

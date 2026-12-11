@@ -9,7 +9,7 @@ import { AlertRouting, JobHealth, Reminders, SenderKeys, groupsFrom } from './Al
 // Test buttons only when running locally, not on the live admin.
 const SHOW_TESTS = process.env.NODE_ENV !== 'production'
 
-const KIND = { site: 'Site', ssl: 'SSL', domain: 'Domain', database: 'Database', laptop: 'Laptop', deploy: 'Deploy', money: 'Money', client: 'Client', app: 'App' }
+const KIND = { site: 'Site', ssl: 'SSL', domain: 'Domain', database: 'Database', laptop: 'Laptop', heartbeat: 'Heartbeat', deploy: 'Deploy', money: 'Money', client: 'Client', app: 'App' }
 
 function Channel({ name, ok, children }) {
   return (

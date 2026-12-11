@@ -60,6 +60,10 @@ const data = {
   supabase: ok({ projects: [{ spec: 'tabletap:vogixryubhpqziivspks', ref: 'vogixryubhpqziivspks', name: 'tt', status: 'INACTIVE', free: { dbBytes: 5e8, storageBytes: 1e9 } }, { spec: 'splink:altpnwfozryqufjbarti', ref: 'a', name: 'sp', status: 'ACTIVE_HEALTHY', health: [{ name: 'db', healthy: true }], dbBytes: 4.8e8, storageBytes: 1e7, requests24h: 1000, free: { dbBytes: 524288000, storageBytes: 1e9 } }] }),
 }
 const go = () => {}
+const beatHour = Math.floor(Date.now() / 3600e3)
+data.docs['hb-aarambh--api'] = { kind: 'heartbeat', project: 'aarambh', service: 'api', type: 'backend', source: 'server', env: 'production', every: 60, status: 'ok', version: 'a1b2c3d', host: 'render', meta: { p95: 120 }, at: new Date().toISOString(), firstAt: new Date(Date.now() - 5 * 3600e3).toISOString(), beats: 300, hours: { [beatHour - 1]: 60, [beatHour - 2]: 30 } }
+data.docs['hb-aarambh--worker'] = { kind: 'heartbeat', project: 'aarambh', service: 'worker', type: 'worker', source: 'server', env: 'production', every: 60, status: 'ok', at: new Date(Date.now() - 3600e3).toISOString(), firstAt: new Date(Date.now() - 86400e3).toISOString(), beats: 40, hours: {} }
+data.docs['hb-sanero--web'] = { kind: 'heartbeat', project: 'sanero', service: 'web', type: 'frontend', source: 'browser', env: 'production', every: 300, status: 'ok', host: 'sanero.in', at: new Date(Date.now() - 7200e3).toISOString(), firstAt: new Date(Date.now() - 86400e3).toISOString(), beats: 12, hours: {} }
 data.docs['lead-1'] = { kind: 'lead', status: 'new', name: 'Asha', email: 'a@x.in', site: 'sanero.in', message: 'Need a site', utm: { source: 'google', campaign: 'diwali' }, createdAt: Date.now() }
 projects.find((p) => p.slug === 'sanero').campaigns = [{ id: 'c1', name: 'Diwali', channel: 'Meta Ads', start: `${m}-01`, end: null, budget: 5000, spent: 3000, utm: 'diwali' }]
 
@@ -70,7 +74,7 @@ test.each([
   ['apps', <AppsView data={data} go={go} />],
   ['money', <MoneyView data={data} go={go} />],
   ['settings', <SettingsView data={data} install={null} />],
-  ...['uptime', 'renewals', 'cloud', 'data', 'laptop'].map((t) => [`infra ${t}`, <InfraView data={data} go={go} tab={t} />]),
+  ...['uptime', 'heartbeats', 'renewals', 'cloud', 'data', 'laptop'].map((t) => [`infra ${t}`, <InfraView data={data} go={go} tab={t} />]),
   ...['traffic', 'instagram', 'posts', 'calendar', 'seo', 'search', 'speed', 'campaigns', 'leads'].map((t) => [`marketing ${t}`, <MarketingView data={data} go={go} tab={t} />]),
   ...['profile', 'projects', 'skills', 'experience', 'education', 'certifications'].map((t) => [`portfolio ${t}`, <PortfolioEditor data={data} go={go} tab={t} />]),
   ...['aarambh', 'table-tap', 'media-man', 'splinkpro'].map((s) => [`project ${s}`, <ProjectView project={projects.find((p) => p.slug === s)} data={data} go={go} />]),
@@ -86,6 +90,20 @@ test('alerts are computed', () => {
   console.log(titles.join('\n'))
   expect(titles.some((t) => t.startsWith('critical:Supabase tt is paused'))).toBe(true)
   expect(titles.some((t) => t.includes('editiontv.com is down'))).toBe(true)
+})
+
+test('heartbeats: a quiet server alerts, a quiet browser does not', () => {
+  const { computeAlerts, heartbeats, heartbeatHours } = require('./alerts')
+  const state = Object.fromEntries(heartbeats(data.docs).map((h) => [h.id, h.state]))
+  expect(state).toEqual({ 'hb-aarambh--api': 'up', 'hb-aarambh--worker': 'silent', 'hb-sanero--web': 'idle' })
+  const hb = computeAlerts(data).filter((x) => x.kind === 'heartbeat')
+  expect(hb.map((x) => x.title)).toEqual([expect.stringMatching(/worker stopped sending heartbeats/)])
+  const { cells, uptime } = heartbeatHours(heartbeats(data.docs).find((h) => h.id === 'hb-aarambh--api'))
+  expect(cells).toHaveLength(24)
+  expect(uptime).toBeGreaterThan(0)
+  expect(uptime).toBeLessThan(100)
+  render(<InfraView data={data} go={go} tab="heartbeats" />)
+  expect(screen.getByText('went quiet · 1h ago')).toBeTruthy()
 })
 
 test('campaign spend counts as a cost, spread over its months', () => {

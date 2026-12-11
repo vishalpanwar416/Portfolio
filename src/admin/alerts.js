@@ -29,6 +29,55 @@ export function laptopHistory(docs, hours) {
     .sort((a, b) => a.t - b.t)
 }
 
+// ── service heartbeats ─────────────────────────────────
+// `hb-<project>--<service>` docs written by api/admin/_routes/heartbeat.js.
+
+/** Quiet for this long = missed. Same rule as graceMs() on the server. */
+export const heartbeatGraceMs = (every) => (Number(every) || 300) * 2500 + 60e3
+
+/**
+ * Every heartbeat with its age and state:
+ *   up        beating on time
+ *   degraded  beating, but the service says something is wrong
+ *   silent    a server stopped beating (this is the alert)
+ *   idle      a browser heartbeat with no recent visitors (not an alert)
+ */
+export function heartbeats(docs) {
+  const now = Date.now()
+  return Object.entries(docs || {})
+    .filter(([id, d]) => id.startsWith('hb-') && d.kind === 'heartbeat' && d.at)
+    .map(([id, d]) => {
+      const ageMs = now - Date.parse(d.at)
+      const late = ageMs > heartbeatGraceMs(d.every)
+      const state = late ? (d.source === 'server' ? 'silent' : 'idle') : d.status === 'degraded' ? 'degraded' : 'up'
+      return { ...d, id, ageMs, state }
+    })
+    .sort((a, b) => a.project.localeCompare(b.project) || a.service.localeCompare(b.service))
+}
+
+/**
+ * Hour-by-hour beats for the last `hours`, oldest first: { t, n, share } where
+ * share is beats received / beats expected (null before the first beat), plus
+ * the overall share. Jobs that beat less than twice an hour get no share.
+ */
+export function heartbeatHours(hb, hours = 24) {
+  const now = Date.now()
+  const nowHour = Math.floor(now / 3600e3)
+  const firstHour = Math.floor(Date.parse(hb.firstAt || hb.at) / 3600e3)
+  const perHour = 3600 / (Number(hb.every) || 300)
+  const cells = []
+  for (let h = nowHour - hours + 1; h <= nowHour; h++) {
+    const n = Number(hb.hours?.[h]) || 0
+    // The hour it started in and the hour we're in are only part-way through.
+    const part = h === nowHour ? (now / 3600e3) - nowHour : h === firstHour ? 1 - (Date.parse(hb.firstAt || hb.at) / 3600e3 - firstHour) : 1
+    const expected = Math.max(1, Math.floor(perHour * part))
+    cells.push({ t: h * 3600e3, n, share: h < firstHour ? null : perHour < 2 ? (n ? 1 : null) : Math.min(1, n / expected) })
+  }
+  const known = cells.filter((c) => c.share !== null)
+  const uptime = perHour < 2 || !known.length ? null : Math.round((known.reduce((t, c) => t + c.share, 0) / known.length) * 1000) / 10
+  return { cells, uptime }
+}
+
 /** Every current problem, most severe first. */
 export function computeAlerts(data) {
   const out = []
@@ -75,6 +124,19 @@ export function computeAlerts(data) {
       if (laptop.disk?.total && laptop.disk.free / laptop.disk.total < 0.1) add('warning', 'laptop', 'Laptop disk almost full', `${Math.round(laptop.disk.free / 1e9)} GB free`, '/infra/laptop')
     } else if (laptop.ageMs > 86400e3) {
       add('info', 'laptop', 'Laptop has not checked in for a day', 'Asleep or off — services are not being watched', '/infra/laptop')
+    }
+  }
+
+  // Heartbeats: a server that stopped beating, or says it's degraded.
+  const bySlug = Object.fromEntries(projects.map((p) => [p.slug, p]))
+  for (const h of heartbeats(data.docs)) {
+    const p = bySlug[h.project]
+    if (h.muted || p?.status === 'decommissioned' || (p && alertLevel(p) === 'off')) continue
+    const label = `${p?.name || h.project} ${h.service}`
+    if (h.state === 'silent') {
+      add(p && alertLevel(p) === 'critical' && h.env === 'production' ? 'critical' : 'warning', 'heartbeat', `${label} stopped sending heartbeats`, `last one ${Math.round(h.ageMs / 60e3)} min ago · expected every ${Math.round(h.every / 60) || 1} min`, '/infra/heartbeats')
+    } else if (h.state === 'degraded') {
+      add('warning', 'heartbeat', `${label} reports degraded`, h.message || 'no detail sent', '/infra/heartbeats')
     }
   }
 

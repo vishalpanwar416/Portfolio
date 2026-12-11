@@ -266,7 +266,7 @@ function Shell({ user }) {
   const alerts = computeAlerts(data)
   const critical = alerts.filter((a) => a.severity === 'critical').length
   const overdue = data.projects.reduce((t, p) => t + projectStats(p).owed.overdueCount, 0)
-  const infraIssues = alerts.filter((a) => ['site', 'ssl', 'domain', 'database', 'laptop'].includes(a.kind)).length
+  const infraIssues = alerts.filter((a) => ['site', 'ssl', 'domain', 'database', 'laptop', 'heartbeat'].includes(a.kind)).length
   const newLeads = leadsFrom(data.docs).filter((l) => l.status === 'new' || followUpDue(l)).length
   const badges = { '/alerts': alerts.filter((a) => a.severity !== 'info').length, critical, '/money': overdue, '/marketing/traffic': newLeads, '/infra/uptime': infraIssues, '/linkedin': linkedinReplies(data.docs.linkedin).length }
 

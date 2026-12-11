@@ -1,14 +1,16 @@
-// Infrastructure, one page with tabs: uptime, renewals, cloud bills,
-// databases, the laptop.
+// Infrastructure, one page with tabs: uptime, service heartbeats, renewals,
+// cloud bills, databases, the laptop.
 import { useEffect, useRef } from 'react'
 import { CloudCosts, FirestoreUsage } from './IntegrationSections'
 import { LaptopPanel, SupabaseCard } from './InfraSections'
+import HeartbeatsView from './HeartbeatsView'
 import RenewalsView from './RenewalsView'
 import SitesView from './SitesView'
 import { ConnectHint, Empty, Section, cx } from './ui'
 
 export const INFRA_TABS = [
   { key: 'uptime', label: 'Uptime' },
+  { key: 'heartbeats', label: 'Heartbeats' },
   { key: 'renewals', label: 'Renewals' },
   { key: 'cloud', label: 'Cloud bills' },
   { key: 'data', label: 'Databases' },
@@ -57,6 +59,7 @@ export default function InfraView({ data, go, tab }) {
         ))}
       </div>
       {current === 'uptime' && <SitesView data={data} />}
+      {current === 'heartbeats' && <HeartbeatsView data={data} go={go} />}
       {current === 'renewals' && <RenewalsView data={data} go={go} />}
       {current === 'cloud' && (cloudSources.length ? <CloudCosts sources={cloudSources} go={go} /> : <Empty>No cloud accounts linked.</Empty>)}
       {current === 'data' && <Databases data={data} go={go} />}

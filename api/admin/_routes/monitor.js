@@ -1,12 +1,13 @@
 // Everything the scheduled monitor (scripts/monitor.mjs in GitHub Actions)
 // needs in one call: hosts to ping (with dashboard edits applied), laptop
-// services, Supabase status, and with ?daily=1 the slower checks (store
+// services, service heartbeats, Supabase status, and with ?daily=1 the slower checks (store
 // listings, cloud bill forecasts, overdue invoices, contract renewals, and
 // the day's Instagram follower counts for the trend chart).
 // Auth: MONITOR_SECRET bearer, or the owner.
 const { requireOwnerOrMonitor } = require('../_auth');
 const { mergedProjects, alertLevel } = require('../_firestore');
 const { loadLaptop } = require('./laptop');
+const { heartbeatsFrom } = require('./heartbeat');
 const { loadProject } = require('./supabase');
 const { loadApp } = require('./apps');
 const { snapshotFollowers } = require('./instagram');
@@ -46,7 +47,7 @@ module.exports = async (req, res) => {
     Promise.all(supabaseSpecs.map(async ([s, name]) => ({ project: name, ...(await loadProject(s)) }))),
   ]);
 
-  const out = { at: new Date().toISOString(), firestore: !!docs, hosts, laptop, supabase };
+  const out = { at: new Date().toISOString(), firestore: !!docs, hosts, laptop, supabase, heartbeats: heartbeatsFrom(docs).filter((h) => h.watched) };
 
   if (req.query.daily === '1') {
     const t = today();

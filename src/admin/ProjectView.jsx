@@ -13,6 +13,7 @@ import { Clients, Expenses, Invoices } from './MoneySections'
 import { CloudCosts, GitHubActivity, StackyTasks, Usage } from './IntegrationSections'
 import { ProjectApps } from './AppsView'
 import { PaymentsSection, ProjectDatabases, ProjectServices } from './InfraSections'
+import { ProjectHeartbeats } from './HeartbeatsView'
 
 const list = (s) => s.split(/[\n,]/).map((x) => x.trim()).filter(Boolean)
 
@@ -347,6 +348,7 @@ export default function ProjectView({ project: p, data, go }) {
         <div className={cx('grid grid-cols-1 gap-5', (p.supabase || []).length > 0 && (p.services || []).length > 0 && 'xl:grid-cols-2')}>
           <ProjectDatabases p={p} supabase={data.supabase} go={go} />
           <ProjectServices p={p} docs={data.docs} />
+          <ProjectHeartbeats p={p} docs={data.docs} go={go} />
         </div>
       )}
 
