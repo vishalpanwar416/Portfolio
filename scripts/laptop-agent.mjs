@@ -10,11 +10,17 @@
 // containers, the busiest processes, CPU load, memory, disk, battery, network.
 // It also forwards the LinkedIn outreach trackers when they change (bottom).
 //
-// Offline? The snapshot's chart point is queued in ~/.config/vp-control/
-// queue.json and sent with the next successful run.
+// Chart points are held in ~/.config/vp-control/queue.json and sent in one go
+// every FLUSH_EVERY runs (and after being offline), so most runs don't touch
+// the history doc.
+//
+// Every call is a Vercel function run, and the Hobby plan's CPU budget is
+// small, so a normal run makes one: the report, whose reply carries the
+// WhatsApp alerts to deliver. The project registry is re-read once an hour.
 //
 // Config: ~/.config/vp-control/agent.json  { "secret": "<MONITOR_SECRET>" }
 // `--dry-run` prints the snapshot instead of sending.
+// `--refresh` re-reads the project registry now.
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync, existsSync, statfsSync, statSync, readdirSync } from 'node:fs'
 import { cpus, hostname } from 'node:os'
@@ -25,6 +31,8 @@ const DIR = join(process.env.HOME, '.config', 'vp-control')
 const CONFIG = join(DIR, 'agent.json')
 const QUEUE = join(DIR, 'queue.json')
 const MAX_QUEUE = 720 // a day at 2-minute intervals
+const FLUSH_EVERY = 5 // runs between history writes: charts lag by up to 10 minutes
+const REGISTRY_TTL_MS = 3600e3
 
 const sh = (cmd, args) => {
   try { return execFileSync(cmd, args, { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch (e) { return (e.stdout || '').toString().trim() }
@@ -34,10 +42,15 @@ const readJson = (f, fallback) => { try { return JSON.parse(readFileSync(f, 'utf
 // ── services ───────────────────────────────────────────
 
 // Which units to watch comes from the project registry in the dashboard's
-// database; the last good copy is kept so the agent works offline.
+// database, re-read once an hour (`--refresh` reads it now); the last good
+// copy is kept so the agent works offline. A service added to a project in
+// the dashboard is picked up within the hour.
 const REGISTRY = join(DIR, 'projects.json')
 async function loadRegistry() {
   const { secret: key } = readJson(CONFIG, {})
+  const cached = readJson(REGISTRY, null)
+  const age = existsSync(REGISTRY) ? Date.now() - statSync(REGISTRY).mtimeMs : Infinity
+  if (Array.isArray(cached) && age < REGISTRY_TTL_MS && !process.argv.includes('--refresh')) return cached
   try {
     const r = await fetch(API.replace(/\/laptop$/, '/registry'), { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20000) })
     if (!r.ok) throw new Error(`HTTP ${r.status}`)
@@ -206,18 +219,25 @@ const localPoint = {
 const { secret } = readJson(CONFIG, {})
 if (!secret) { console.error(`missing secret in ${CONFIG} — run scripts/setup-laptop.sh`); process.exit(1) }
 const queue = readJson(QUEUE, [])
+// History is written every FLUSH_EVERY runs: this run's point plus the held ones.
+const flush = queue.length >= FLUSH_EVERY - 1
+// Alerts waiting for WhatsApp, when the report's reply carried them.
+let waiting = null
 
 try {
   const r = await fetch(API, {
     method: 'POST',
     headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...snapshot, backfill: queue }),
+    body: JSON.stringify(flush ? { ...snapshot, backfill: queue } : { ...snapshot, noHistory: true }),
     signal: AbortSignal.timeout(25000),
   })
   if (!r.ok) throw new Error(`HTTP ${r.status} ${(await r.text()).slice(0, 200)}`)
-  if (queue.length) writeFileSync(QUEUE, '[]')
+  const reply = await r.json().catch(() => ({}))
+  waiting = reply.notify || null
+  // A server that stored this point (a flush, or one that predates noHistory) needs no copy held.
+  writeFileSync(QUEUE, JSON.stringify(reply.stored > 0 ? [] : [...queue, localPoint].slice(-MAX_QUEUE)))
   const bad = snapshot.services.filter((s) => !s.ok && !s.missing)
-  console.log(`sent: ${snapshot.services.length} services (${bad.length} failing${bad.length ? `: ${bad.map((s) => s.unit).join(', ')}` : ''}), ${containers.length} containers${queue.length ? `, ${queue.length} queued points` : ''}`)
+  console.log(`sent: ${snapshot.services.length} services (${bad.length} failing${bad.length ? `: ${bad.map((s) => s.unit).join(', ')}` : ''}), ${containers.length} containers${reply.stored > 0 ? `, ${reply.stored} chart points` : ''}`)
 } catch (e) {
   writeFileSync(QUEUE, JSON.stringify([...queue, localPoint].slice(-MAX_QUEUE)))
   console.error(`offline or server error, queued (${queue.length + 1}): ${e.message}`)
@@ -237,9 +257,14 @@ const WA_CHAT = readJson(CONFIG, {}).whatsappChat || '120363411809952493@g.us'
 const NOTIFY = API.replace(/\/laptop$/, '/notify')
 
 try {
-  const r = await fetch(NOTIFY, { headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(20000) })
-  if (!r.ok) throw new Error(`HTTP ${r.status}`)
-  const { items = [], gateway = false } = await r.json()
+  // Normally already in hand from the report; asked for separately only when
+  // the report failed or the server didn't include them.
+  if (!waiting) {
+    const r = await fetch(NOTIFY, { headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(20000) })
+    if (!r.ok) throw new Error(`HTTP ${r.status}`)
+    waiting = await r.json()
+  }
+  const { items = [], gateway = false } = waiting
   const done = []
   for (const m of items) {
     // Held while the laptop was off: say when it actually happened.

@@ -7,11 +7,16 @@
 //   vp_sites/laptop-h-<YYYY-MM-DD>  that day's history (IST): compact points
 //                                   for charts, kept for HISTORY_DAYS days
 //
-// Snapshots taken while offline are queued on the laptop and arrive later as
-// `backfill` points, so the history has no holes for time the laptop was on.
+// Each call costs function CPU on Vercel, so the agent keeps it to one call
+// per run: the reply carries the WhatsApp alerts waiting for delivery
+// (`notify`, the same as GET /api/admin/notify), and with `noHistory: true`
+// the history doc is left alone. The agent holds those chart points and sends
+// them as `backfill` every few runs, which is also how points taken while
+// offline arrive, so the history has no holes for time the laptop was on.
 // GET returns the latest snapshot with its age (used by the monitor).
 const { requireOwnerOrMonitor } = require('../_auth');
 const { readSites, writeSite, getSite, deleteSite } = require('../_firestore');
+const { waitingForLaptop } = require('./notify');
 
 const STALE_MS = 20 * 60e3;
 const HISTORY_DAYS = 7;
@@ -126,8 +131,11 @@ module.exports = async (req, res) => {
       .map((p) => ({ t: Math.round(p.t), l: num(p.l), m: num(p.m), d: num(p.d), b: num(p.b), x: (p.x || []).slice(0, 20).map((u) => str(u, 100)) }));
     try {
       await writeSite('laptop', status);
-      await appendHistory([...backfill, point(status, now)]);
-      return res.status(200).json({ ok: true, stored: backfill.length + 1 });
+      const points = b.noHistory === true ? [] : [...backfill, point(status, now)];
+      if (points.length) await appendHistory(points);
+      // Alerts are best-effort here: the agent falls back to GET /notify without them.
+      const notify = await waitingForLaptop().catch(() => null);
+      return res.status(200).json({ ok: true, stored: points.length, ...(notify ? { notify } : {}) });
     } catch (e) {
       return res.status(e.status || 502).json({ error: String(e.message || e) });
     }

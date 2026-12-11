@@ -21,6 +21,8 @@
 //
 // Laptop agent (MONITOR_SECRET):
 //   GET                       messages waiting, oldest first, with their chatId
+//                             (also returned by POST /api/admin/laptop, which
+//                             is how the agent normally gets them)
 //   POST { ack: [ids] }       these were delivered (+ discard: true = dropped)
 //   POST { groups: [...] }    the WhatsApp groups the bridge can send to
 //
@@ -290,6 +292,14 @@ async function waiting() {
     .map(([id, d]) => ({ id, text: d.text, at: d.at, chatId: d.chatId || FALLBACK_CHAT, ...(d.holdUntil ? { holdUntil: d.holdUntil } : {}) })).sort((a, b) => a.at - b.at);
 }
 
+/** What the laptop should deliver now, oldest first, trimmed to MAX_WAITING. */
+async function waitingForLaptop() {
+  const items = await waiting();
+  // A laptop off for weeks shouldn't come back to hundreds of messages.
+  for (const old of items.slice(0, Math.max(0, items.length - MAX_WAITING))) await deleteDoc(OUTBOX, old.id);
+  return { items: items.slice(-MAX_WAITING), gateway: true };
+}
+
 // ── handler ────────────────────────────────────────────
 
 module.exports = async (req, res) => {
@@ -327,10 +337,7 @@ module.exports = async (req, res) => {
       return res.status(200).json({ keys: await listKeys() });
     }
     if (req.method === 'GET') {
-      const items = await waiting();
-      // A laptop off for weeks shouldn't come back to hundreds of messages.
-      for (const old of items.slice(0, Math.max(0, items.length - MAX_WAITING))) await deleteDoc(OUTBOX, old.id);
-      return res.status(200).json({ items: items.slice(-MAX_WAITING), gateway: true });
+      return res.status(200).json(await waitingForLaptop());
     }
     if (req.method !== 'POST') return res.status(405).json({ error: 'GET or POST' });
     const body = req.body || {};
@@ -390,6 +397,7 @@ module.exports = async (req, res) => {
   }
 };
 module.exports.sendNotification = sendNotification;
+module.exports.waitingForLaptop = waitingForLaptop;
 module.exports.routeFor = routeFor;
 module.exports.sourceMatches = sourceMatches;
 module.exports.quietUntil = quietUntil;
