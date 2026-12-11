@@ -232,7 +232,7 @@ try {
 // a later run. Once an hour it also tells the gateway which groups the bridge
 // can send to, so the Alerts page can offer them by name.
 
-const BRIDGE = process.env.WHATSAPP_BRIDGE_URL || 'http://127.0.0.1:3000'
+const BRIDGE = process.env.WHATSAPP_BRIDGE_URL || 'http://127.0.0.1:3991'
 const WA_CHAT = readJson(CONFIG, {}).whatsappChat || '120363411809952493@g.us'
 const NOTIFY = API.replace(/\/laptop$/, '/notify')
 

@@ -39,7 +39,19 @@ function start() {
         respect_dnt: true,
         // Strips personal data (e.g. email-like query params) from captured URLs.
         mask_personal_data_properties: true,
-        session_recording: { maskAllInputs: true },
+        session_recording: {
+          maskAllInputs: true,
+          // Replays record the URLs of network requests, and the Firebase SDK
+          // puts its API key in them (?key=AIza…). Redact it before anything is
+          // sent, along with the matching header in case header capture is on.
+          maskCapturedNetworkRequestFn: (request) => {
+            if (typeof request.name === 'string') request.name = request.name.replace(/([?&]key=)[^&#]*/gi, '$1REDACTED')
+            if (request.requestHeaders) {
+              for (const h of Object.keys(request.requestHeaders)) if (h.toLowerCase() === 'x-goog-api-key') request.requestHeaders[h] = 'REDACTED'
+            }
+            return request
+          },
+        },
         // The admin shows leads' contact details and revenue: never record it.
         disable_session_recording: isAdminHost,
         capture_exceptions: {
