@@ -27,3 +27,7 @@ yarn-error.log*
 
 # PostHog wizard working files
 .posthog-wizard-cache/
+
+# Lambda build output (server/deploy-lambda.sh)
+.lambda-build/
+.wrangler/

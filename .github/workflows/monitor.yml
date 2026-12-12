@@ -35,6 +35,9 @@ jobs:
         env:
           MONITOR_SECRET: ${{ secrets.MONITOR_SECRET }}
           MONITOR_EXTRA_HOSTS: ${{ vars.MONITOR_EXTRA_HOSTS }}
+          # Set this repository variable to the copy of the admin API on AWS Lambda
+          # (https://<id>.lambda-url.<region>.on.aws/api/admin); empty uses admin.vishalpanwar.in.
+          VP_API_BASE: ${{ vars.VP_API_BASE }}
       - name: Save state
         if: always()
         uses: actions/cache/save@v4

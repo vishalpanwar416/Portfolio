@@ -54,7 +54,8 @@
     { "source": "/work/:slug", "destination": "/work/:slug/index.html" },
     { "source": "/guides", "destination": "/guides/index.html" },
     { "source": "/guides/:slug", "destination": "/guides/:slug/index.html" },
-    { "source": "/docs/:slug", "destination": "/docs/:slug/index.html" }
+    { "source": "/docs/:slug", "destination": "/docs/:slug/index.html" },
+    { "source": "/:section(hire|work|guides)/:rest+", "destination": "/404.html" }
   ],
   "headers": [
     {

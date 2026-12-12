@@ -1,0 +1,31 @@
+// Cloudflare hosting for the site: the static build plus cloudflare/worker.js.
+//   npm run build && npx wrangler deploy
+{
+  "name": "vp-portfolio",
+  "account_id": "c1d42d888c9dd238beb06a239499c350",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./build",
+    "binding": "ASSETS",
+    // /hire serves hire/index.html and /hire/ redirects to it, as on Vercel.
+    "html_handling": "drop-trailing-slash",
+    // Unknown addresses get build/404.html with a real 404 status.
+    "not_found_handling": "404-page",
+    // Hashed bundles and logos are served without running the Worker.
+    "run_worker_first": ["/*", "!/static/*", "!/logos/*"]
+  },
+  // Every hostname the site answers on; the Worker decides what each one gets.
+  "routes": [
+    { "pattern": "vishalpanwar.in", "custom_domain": true },
+    { "pattern": "www.vishalpanwar.in", "custom_domain": true },
+    { "pattern": "admin.vishalpanwar.in", "custom_domain": true },
+    { "pattern": "learn.vishalpanwar.in", "custom_domain": true },
+    { "pattern": "blog.vishalpanwar.in", "custom_domain": true },
+    { "pattern": "status.vishalpanwar.in", "custom_domain": true },
+    { "pattern": "resume.vishalpanwar.in", "custom_domain": true }
+  ],
+  "vars": {
+    "ADMIN_API": "https://3m455l7nbbvjeipxz56soqyrky0svnsw.lambda-url.ap-southeast-2.on.aws"
+  }
+}

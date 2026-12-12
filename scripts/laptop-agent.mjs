@@ -19,6 +19,8 @@
 // WhatsApp alerts to deliver. The project registry is re-read once an hour.
 //
 // Config: ~/.config/vp-control/agent.json  { "secret": "<MONITOR_SECRET>" }
+//   optional "apiBase": "https://<host>/api/admin" to report somewhere other
+//   than admin.vishalpanwar.in (see server/lambda.js).
 // `--dry-run` prints the snapshot instead of sending.
 // `--refresh` re-reads the project registry now.
 import { execFileSync } from 'node:child_process'
@@ -26,9 +28,17 @@ import { readFileSync, writeFileSync, existsSync, statfsSync, statSync, readdirS
 import { cpus, hostname } from 'node:os'
 import { join } from 'node:path'
 
-const API = process.env.VP_API || 'https://admin.vishalpanwar.in/api/admin/laptop'
 const DIR = join(process.env.HOME, '.config', 'vp-control')
 const CONFIG = join(DIR, 'agent.json')
+// Where the admin API lives. "apiBase" in agent.json (or VP_API_BASE) points
+// the agent straight at the copy on AWS Lambda (server/lambda.js), so its
+// calls skip the Cloudflare Worker in front of the site.
+const apiBase = () => {
+  let base = process.env.VP_API_BASE || ''
+  if (!base) { try { base = JSON.parse(readFileSync(CONFIG, 'utf8')).apiBase || '' } catch { /* default below */ } }
+  return (base || 'https://admin.vishalpanwar.in/api/admin').replace(/\/+$/, '')
+}
+const API = process.env.VP_API || `${apiBase()}/laptop`
 const QUEUE = join(DIR, 'queue.json')
 const MAX_QUEUE = 720 // a day at 2-minute intervals
 const FLUSH_EVERY = 5 // runs between history writes: charts lag by up to 10 minutes

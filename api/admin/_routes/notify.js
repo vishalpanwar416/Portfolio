@@ -43,7 +43,9 @@
 const crypto = require('node:crypto');
 const { requireOwnerOrMonitor } = require('../_auth');
 const { listDocs, mergeDocs, deleteDoc, writeSite, getSite, getSecret, putSecret, getDoc } = require('../_firestore');
-const { sendPush } = require('./push');
+// Loaded when an alert is actually pushed: web-push is the slowest module here
+// to load, and the laptop agent's two-minute report comes through this file.
+const sendPush = (...args) => require('./push').sendPush(...args);
 
 const OUTBOX = 'vp_outbox';
 const MAX_WAITING = 200;

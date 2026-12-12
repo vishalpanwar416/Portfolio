@@ -445,7 +445,9 @@ ${enquiryForm(services[0]?.name || '')}`,
 
 // 404 page. middleware.js answers unknown page URLs on vishalpanwar.in with it
 // (status 404) instead of the home page, which Vercel's Create React App
-// fallback would serve; Vercel also uses it for missing /static files.
+// fallback would serve; Vercel also uses it for missing /static files. A wrong
+// address under /hire, /work or /guides gets it from a vercel.json rewrite
+// (status 200, which is why it must stay noindex).
 writeFileSync(join(BUILD, '404.html'), page({
   path: '/404', noindex: true, surface: 'not-found',
   title: 'Page not found | Vishal Panwar', description: 'This page does not exist. Try the services, case studies or guides.',

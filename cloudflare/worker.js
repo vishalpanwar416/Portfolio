@@ -1,0 +1,67 @@
+// Cloudflare Worker in front of the static build (see wrangler.jsonc).
+//
+// It does what vercel.json and middleware.js did on Vercel and that static
+// hosting alone can't: per-host redirects, the learn subdomain, the admin
+// API and response headers. Pages and files themselves come from the build
+// folder through env.ASSETS, which also gives the /hire (no slash) addresses
+// and a real 404 with build/404.html for anything unknown. Requests under
+// /static and /logos never reach this Worker.
+const APEX = 'https://vishalpanwar.in'
+const TO_HOME = new Set(['blog.vishalpanwar.in', 'status.vishalpanwar.in', 'resume.vishalpanwar.in'])
+
+const withHeaders = (res, extra) => {
+  const out = new Response(res.body, res)
+  out.headers.set('X-Content-Type-Options', 'nosniff')
+  out.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
+  out.headers.set('X-Frame-Options', 'DENY')
+  for (const [k, v] of Object.entries(extra || {})) out.headers.set(k, v)
+  return out
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url)
+    const host = url.hostname
+    const path = url.pathname
+
+    if (host === 'www.vishalpanwar.in') return Response.redirect(APEX + path + url.search, 301)
+    if (TO_HOME.has(host)) return Response.redirect(APEX + '/', 302)
+
+    // The admin API runs on AWS Lambda (server/lambda.js). The dashboard calls
+    // it on its own origin, so pass those requests straight through.
+    if (path.startsWith('/api/')) {
+      if (!path.startsWith('/api/admin/')) return new Response('{"error":"not found"}', { status: 404, headers: { 'content-type': 'application/json' } })
+      const target = new URL(path + url.search, env.ADMIN_API)
+      const headers = new Headers(request.headers)
+      headers.delete('host')
+      const body = request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body
+      return fetch(target, { method: request.method, headers, body, redirect: 'manual' })
+    }
+
+    // learn.vishalpanwar.in is the study checklist (build/sdc) at its root.
+    if (host === 'learn.vishalpanwar.in') {
+      if (path === '/sdc' || path.startsWith('/sdc/')) return Response.redirect(`https://${host}/`, 301)
+      if (path === '/') return withHeaders(await env.ASSETS.fetch(new Request(new URL('/sdc', url), request)))
+    }
+
+    // Permanent, as on Vercel; the assets layer alone answers /hire/ with a 307.
+    if (path.length > 1 && path.endsWith('/')) return Response.redirect(url.origin + path.replace(/\/+$/, '') + url.search, 301)
+
+    let res = await env.ASSETS.fetch(request)
+    const extra = {}
+    // The workers.dev address is a copy of the site: keep it out of search.
+    if (host.endsWith('.workers.dev')) extra['X-Robots-Tag'] = 'noindex, nofollow'
+
+    if (host.startsWith('admin.')) {
+      // The dashboard is a single-page app: any page address is index.html.
+      if (res.status === 404 && !path.split('/').pop().includes('.')) res = await env.ASSETS.fetch(new Request(new URL('/', url), request))
+      extra['X-Robots-Tag'] = 'noindex, nofollow'
+      extra['Cache-Control'] = 'no-store'
+    } else if (path === '/og-image.png') {
+      extra['Cache-Control'] = 'public, max-age=86400, stale-while-revalidate=604800'
+    } else if (path === '/sitemap.xml') {
+      extra['Cache-Control'] = 'public, max-age=3600'
+    }
+    return withHeaders(res, extra)
+  },
+}

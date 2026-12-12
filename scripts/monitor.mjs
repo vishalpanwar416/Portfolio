@@ -22,11 +22,15 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import tls from 'node:tls'
 
-if (!process.env.MONITOR_SECRET && process.env.HOME) {
-  try { process.env.MONITOR_SECRET = JSON.parse(readFileSync(join(process.env.HOME, '.config', 'vp-control', 'agent.json'), 'utf8')).secret || '' } catch { /* logged-only mode */ }
+// The laptop's agent.json supplies the secret and, with "apiBase", the admin
+// API to call directly (server/lambda.js on AWS Lambda).
+let agentConfig = {}
+if (process.env.HOME) {
+  try { agentConfig = JSON.parse(readFileSync(join(process.env.HOME, '.config', 'vp-control', 'agent.json'), 'utf8')) } catch { /* logged-only mode */ }
 }
+if (!process.env.MONITOR_SECRET) process.env.MONITOR_SECRET = agentConfig.secret || ''
 
-const API = 'https://admin.vishalpanwar.in/api/admin'
+const API = (process.env.VP_API_BASE || agentConfig.apiBase || 'https://admin.vishalpanwar.in/api/admin').replace(/\/+$/, '')
 const STATE_FILE = process.env.MONITOR_STATE || '.monitor-state.json'
 const TIMEOUT_MS = 10000
 const REALERT_MS = 6 * 3600e3
