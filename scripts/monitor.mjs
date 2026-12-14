@@ -61,14 +61,18 @@ const digestDue = new Date(now).getUTCHours() >= DIGEST_HOUR_UTC && state.lastDi
 async function fromApi() {
   const secret = process.env.MONITOR_SECRET
   if (!secret) return null
-  try {
-    const r = await fetch(`${API}/monitor${digestDue ? '?daily=1' : ''}`, { headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(45000) })
-    if (!r.ok) throw new Error(`HTTP ${r.status}`)
-    return await r.json()
-  } catch (e) {
-    console.warn('monitor API unavailable, using the cached host list:', e.message)
-    return null
+  // Two tries: a laptop whose Wi-Fi is reconnecting fails the first one fast.
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const r = await fetch(`${API}/monitor${digestDue ? '?daily=1' : ''}`, { headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(45000) })
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      return await r.json()
+    } catch (e) {
+      if (attempt === 2) console.warn('monitor API unavailable, using the cached host list:', e.message)
+      else await new Promise((r) => setTimeout(r, 8000))
+    }
   }
+  return null
 }
 
 const remote = await fromApi()
@@ -229,8 +233,15 @@ for (const p of problems) {
     }
   }
 }
+// Site and SSL checks are made from here; every other problem is reported by
+// the dashboard API. A run that couldn't reach the API knows nothing about
+// those, so it leaves them open instead of announcing them fixed (and then
+// broken again on the next run that does reach it).
+const checkedHere = (key) => key.startsWith('site:') || key.startsWith('ssl:')
+let kept = 0
 for (const [key, prev] of Object.entries(state.open)) {
   if (current.has(key)) continue
+  if (!remote && !checkedHere(key)) { kept++; continue }
   delete state.open[key]
   if (prev.severity === 'critical') {
     messages.push({ area: prev.area || (key.startsWith('job:') ? areaByName(key) : ''), kind: 'resolved', title: prev.backHead || prev.back || `${key} resolved`, text: [prev.backHead ? prev.backSub : '', `Was down for ${dur(now - prev.since)}`].filter(Boolean).join('\n') })
@@ -283,7 +294,7 @@ if (digestDue) {
 
 state.lastRun = { at: new Date(now).toISOString(), hosts: results.length, down: results.filter((r) => !r.up).length, open: Object.keys(state.open).length, source: remote ? 'api' : 'cache' }
 writeFileSync(STATE_FILE, JSON.stringify(state, null, 2))
-console.log(`source: ${remote ? 'dashboard API' : 'cached host list'} · ${results.length} hosts, ${results.filter((r) => !r.up).length} down · ${problems.length} open problems`)
+console.log(`source: ${remote ? 'dashboard API' : 'cached host list'} · ${results.length} hosts, ${results.filter((r) => !r.up).length} down · ${problems.length} open problems${kept ? ` · ${kept} kept open until the API answers` : ''}`)
 
 // ── send ───────────────────────────────────────────────
 // Alerts the gateway couldn't take last time (it was down) go first, then
