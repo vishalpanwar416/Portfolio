@@ -110,7 +110,7 @@ if (process.env.SYNC_MESSAGE_FILE) {
   await writeFile(process.env.SYNC_MESSAGE_FILE, `${title}\n\n${lines.slice(0, 80).join("\n")}\n`);
 }
 
-// The WhatsApp message (via the admin alert gateway, api/admin/_routes/notify.js),
+// The WhatsApp message (via the admin alert gateway, vp-monitor/api/admin/_routes/notify.js),
 // only when there are new lessons: one line per topic, with its new lessons.
 if (process.env.SYNC_NOTIFY_FILE && added.length) {
   const topics = new Map();

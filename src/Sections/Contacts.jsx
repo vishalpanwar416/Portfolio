@@ -10,7 +10,7 @@ import services from '../data/services.json'
 const PROJECT_TYPES = [...services.services.filter((s) => s.group !== 'specialist').map((s) => s.name), 'Full-time role', 'Something else']
 
 /**
- * Sends the enquiry to the admin's Leads list (api/admin/lead.js), which
+ * Sends the enquiry to the admin's Leads list (vp-monitor/api/admin/lead.js), which
  * pushes it to the phone and the Leads WhatsApp group. Resolves when saved.
  */
 async function sendLead({ name, email, message, project }) {

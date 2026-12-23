@@ -53,6 +53,12 @@ A modern, responsive personal portfolio website built with React and Tailwind CS
 - Social media links
 - Availability status
 
+## 🔌 Backend
+
+The admin API (`/api/admin/*`), the uptime monitor and the laptop agent are in the
+private `vp-monitor` repository and run on AWS Lambda; `cloudflare/worker.js`
+passes API requests to it (`ADMIN_API` in `wrangler.jsonc`).
+
 ## 📁 Project Structure
 
 ```

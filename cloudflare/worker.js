@@ -27,7 +27,7 @@ export default {
     if (host === 'www.vishalpanwar.in') return Response.redirect(APEX + path + url.search, 301)
     if (TO_HOME.has(host)) return Response.redirect(APEX + '/', 302)
 
-    // The admin API runs on AWS Lambda (server/lambda.js). The dashboard calls
+    // The admin API runs on AWS Lambda (the vp-monitor repo). The dashboard calls
     // it on its own origin, so pass those requests straight through.
     if (path.startsWith('/api/')) {
       if (!path.startsWith('/api/admin/')) return new Response('{"error":"not found"}', { status: 404, headers: { 'content-type': 'application/json' } })

@@ -126,7 +126,7 @@ export function ProjectServices({ p, docs }) {
   const mine = (laptop?.services || []).filter((s) => s.project === p.slug)
   return (
     <Section title="Runs on the laptop" action={laptop && <span className={cx('text-[11px]', laptop.online ? 'text-zinc-500' : 'text-amber-300')}>{laptop.online ? `checked ${timeAgo(laptop.at)}` : `offline · last seen ${timeAgo(laptop.at)}`}</span>}>
-      {!laptop ? <ConnectHint>The laptop hasn’t reported yet — run scripts/setup.sh once.</ConnectHint> : (
+      {!laptop ? <ConnectHint>The laptop hasn’t reported yet — run vp-monitor/scripts/setup.sh once.</ConnectHint> : (
         <ul className="divide-y divide-white/[0.05]">{mine.map((s) => <ServiceRow key={s.unit} s={s} />)}</ul>
       )}
     </Section>
@@ -187,7 +187,7 @@ export function LaptopPanel({ data, go }) {
   if (!l) {
     return (
       <Section title="Laptop">
-        <ConnectHint>The laptop hasn’t reported yet. Run <code>bash ~/Development/Projects/Portfolio/scripts/setup.sh</code> once — after that it reports every 2 minutes whenever the laptop is on.</ConnectHint>
+        <ConnectHint>The laptop hasn’t reported yet. Run <code>bash ~/Development/Projects/vp-monitor/scripts/setup.sh</code> once — after that it reports every 2 minutes whenever the laptop is on.</ConnectHint>
       </Section>
     )
   }

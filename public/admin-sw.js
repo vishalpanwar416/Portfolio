@@ -1,5 +1,5 @@
 // Service worker for admin.vishalpanwar.in: shows the alert gateway's pushes
-// (api/admin/_routes/push.js) as notifications, even with the admin closed,
+// (vp-monitor/api/admin/_routes/push.js) as notifications, even with the admin closed,
 // and opens the admin on a tap. Registered by the bell in the admin header.
 self.addEventListener('install', () => self.skipWaiting())
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()))

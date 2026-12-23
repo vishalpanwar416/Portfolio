@@ -1,6 +1,6 @@
 // LinkedIn outreach: the two campaigns run by the linkedin-followup-dms
 // scheduled task. Read-only — the trackers live on the laptop and arrive via
-// the laptop agent as vp_sites/linkedin (api/admin/_routes/linkedin.js).
+// the laptop agent as vp_sites/linkedin (vp-monitor/api/admin/_routes/linkedin.js).
 import { useState } from 'react'
 import { ExternalLink, Linkedin, MessageSquareReply, UserPlus, Users } from 'lucide-react'
 import { timeAgo } from './data'

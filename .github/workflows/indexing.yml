@@ -1,6 +1,6 @@
 name: Submit pages for indexing
 
-# Gets vishalpanwar.in's pages into search engines (api/admin/_routes/indexing.js):
+# Gets vishalpanwar.in's pages into search engines (vp-monitor/api/admin/_routes/indexing.js):
 # IndexNow for new or changed sitemap URLs (Bing, Yandex and others), the
 # sitemap resubmitted to Google Search Console, and Google's index status for
 # up to 25 pages per run, saved for the admin and alerted on changes.

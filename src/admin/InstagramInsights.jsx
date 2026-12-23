@@ -1,7 +1,7 @@
 // Instagram → analysis drawn from data the tab already loads: best day and
 // time to post and which formats do best (from each account's last 100
 // posts), per account and combined across accounts, and the follower trend
-// (from the daily snapshots api/admin/_routes/instagram.js keeps in vp_sites
+// (from the daily snapshots vp-monitor/api/admin/_routes/instagram.js keeps in vp_sites
 // igstats-<key>).
 import { useState } from 'react'
 import { Empty, Section, cx } from './ui'

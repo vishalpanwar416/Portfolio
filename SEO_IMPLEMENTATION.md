@@ -34,7 +34,7 @@ Goal: clients searching "freelance backend developer India", "hire DevOps / SRE 
 
 ## Indexing job
 
-`api/admin/_routes/indexing.js`, run by `.github/workflows/indexing.yml` after every successful
+`vp-monitor/api/admin/_routes/indexing.js`, run by `.github/workflows/indexing.yml` after every successful
 production deploy, every day at 9:30 IST, and on demand (Actions → "Submit pages for indexing").
 
 1. Reads the live sitemap.

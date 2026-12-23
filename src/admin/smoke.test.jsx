@@ -19,14 +19,8 @@ import { matchPlan, plansFrom } from './CalendarView'
 
 jest.mock('./firebase', () => ({ auth: { currentUser: { getIdToken: async () => 't' } }, db: {}, SITES_COLLECTION: 'vp_sites', JOBS_COLLECTION: 'vp_jobs' }))
 // Pipeline posts (PostsView) arrive through onSnapshot; one sample per brand.
-// Saved openings (JobsView) also arrive through onSnapshot, already cleaned by api/admin/_routes/jobs.js.
-const FEED = [
-  { id: 1, company: 'Google', title: 'Staff Software Engineer, Search Evals', location: 'Bengaluru, Karnataka, India', url: 'https://www.google.com/about/careers/applications/jobs/results/1', techStack: 'C++, Go, Not specified', minExperienceYears: 8, maxExperienceYears: 8, scrapedAt: '2026-11-13T17:56:06Z', qualifications: '- 8 years of experience' },
-  { id: 2, company: 'Microsoft', title: 'Support Escalation Engineer - CSP', location: 'Hyderabad, TS, IN', url: 'https://apply.careers.microsoft.com/careers/job/2', minExperienceYears: 3, scrapedAt: '2026-11-13T17:56:06Z' },
-  { id: 3, company: 'PhonePe', title: 'Software Engineer, Backend (3-5 years)', location: 'Pune', url: 'javascript:alert(1)', minExperienceYears: 3, maxExperienceYears: 5, scrapedAt: '2026-11-12T10:00:00Z' },
-  { id: 4, company: 'Confluent', title: 'Software Developer - Confluent', location: 'Bangalore', url: 'https://careers.ibm.com/x', minExperienceYears: 6, maxExperienceYears: 1, scrapedAt: '2026-11-11T10:00:00Z' },
-]
-const JOBS = () => FEED.map((j) => require('../../api/admin/_routes/jobs').clean(j)).map((j, i) => ({ id: `fp-${j.sourceId}`, data: () => ({ ...j, ...(i === 3 ? { status: 'applied', appliedOn: '2026-11-14', notes: 'Referral from Riya' } : {}) }) }))
+// Saved openings (JobsView) also arrive through onSnapshot, as vp-monitor's jobs route stores them.
+const JOBS = () => require('./__fixtures__/jobs.json').map((j, i) => ({ id: `fp-${j.sourceId}`, data: () => ({ ...j, ...(i === 3 ? { status: 'applied', appliedOn: '2026-11-14', notes: 'Referral from Riya' } : {}) }) }))
 const POST = (brand) => ({ id: `${brand}-1`, data: () => ({ postId: `${brand}-1`, title: `${brand} sample post`, caption: 'caption', pillar: 'product', state: 'published', createdAt: '2026-11-13T10:00:00.000Z', publishedAt: '2026-11-13T12:00:00.000Z', permalink: 'https://instagram.com/p/x', metrics: { likes: 12, comments: 3, reach: 400 } }) })
 // Pipeline run records (LogsView): one full slot-run log and one failed prepare per brand.
 const RUNS = (name) => [
@@ -158,29 +152,9 @@ test('seo issues flag the basics', () => {
 })
 
 test('linkedin page shows replies, both campaigns and request caps', () => {
-  const { clean } = require('../../api/admin/_routes/linkedin')
+  // As vp-monitor's linkedin route stores it, with its sample day moved to today.
   const day = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10)
-  const li = clean({
-    prospects: {
-      request_log: { [day]: 4, 'not-a-day': 9 },
-      prospects: [
-        { name: 'Sana Khan', profile: 'https://www.linkedin.com/in/sana/', org: 'Solverines', role: 'Cloud Infrastructure Engineer', status: 'requested', note_sent: false, requested_on: `${day}T12:16+05:30` },
-        { name: 'Oleksandra Garshina', profile: 'javascript:alert(1)', role: 'DevOps Engineer', status: 'accepted_messaged', replied: 'Please send your CV', awaiting_vishal_reply: true },
-        { name: 'Chirag K.', role: 'System Engineer', status: 'accepted_messaged', fit_line: 'Helm and ArgoCD match.', messaged_on: `${day}T18:17+05:30` },
-      ],
-      run_notes: [{ at: `${day}T12:15+05:30`, note: 'Scheduled run.' }],
-    },
-    targets: {
-      last_checked: `${day}T12:15:06+05:30`,
-      targets: [
-        { name: 'Pankaj S.', role: 'Senior SRE', messaged: true, replied: 'visa and location??', awaiting_vishal_reply: true },
-        { name: 'Trang Duong', role: 'Senior DevOps', messaged: true, awaiting_reply: true },
-        { name: 'Meet Patel', role: 'Cloud Engineer', messaged: false },
-      ],
-    },
-  }, new Date().toISOString())
-  expect(li.prospects[1].profile).toBeNull()
-  expect(li.requestLog).toEqual([{ day, n: 4 }])
+  const li = JSON.parse(JSON.stringify(require('./__fixtures__/linkedin.json')).replaceAll('2026-01-15', day))
   render(<LinkedInView data={{ ...data, docs: { ...data.docs, linkedin: li } }} />)
   expect(screen.getByText('Needs your reply · 2')).toBeTruthy()
   expect(screen.getByText('Please send your CV')).toBeTruthy()
@@ -205,15 +179,14 @@ test('instagram tab shows the account and its posts', async () => {
 })
 
 test('portfolio content round-trips through the public endpoint into the site', () => {
-  const { clean } = require('../../api/admin/_routes/portfolio')
   const draft = builtInContent()
   expect(draft.projects.length).toBeGreaterThan(5)
   expect(draft.certifications[0].icon).toBe('award')
-  draft.projects[0] = { ...draft.projects[0], title: 'New thing', live: 'javascript:alert(1)', hidden: false }
+  draft.projects[0] = { ...draft.projects[0], title: 'New thing', live: null, hidden: false }
   draft.projects[1] = { ...draft.projects[1], hidden: true }
   draft.skills = [{ category: 'Go stack', skills: ['Go', 'gRPC'] }]
   draft.profile.title = 'SRE | Platform'
-  const site = mergeContent(clean(draft))
+  const site = mergeContent(JSON.parse(JSON.stringify(draft)))
   expect(site.projects[0].title).toBe('New thing')
   expect(site.projects[0].live).toBeNull()
   expect(site.projects).toHaveLength(draft.projects.length - 1)
@@ -317,17 +290,7 @@ test('calendar shows a plan and marks it posted', () => {
   expect(screen.getByText('Posted as planned')).toBeTruthy()
 })
 
-test('jobs are tagged on the server and listed SDE-at-multinationals first', () => {
-  const { clean } = require('../../api/admin/_routes/jobs')
-  const [google, support, phonepe, confluent] = FEED.map(clean)
-  expect([google.sde, google.mnc, google.stack]).toEqual([true, true, ['C++', 'Go']])
-  expect(support.sde).toBe(false)
-  expect([phonepe.sde, phonepe.mnc, phonepe.url]).toEqual([true, false, null])
-  expect([confluent.minYears, confluent.maxYears]).toEqual([6, null])
-  // The morning message: roles asking up to a year more than the owner's 2, and not capped below it.
-  const { fits, emailHtml } = require('../../api/admin/_routes/jobs')
-  expect([{ minYears: null, maxYears: null }, { minYears: 3, maxYears: null }, { minYears: 4, maxYears: 8 }, { minYears: 0, maxYears: 1 }].map(fits)).toEqual([true, true, false, false])
-  expect(emailHtml([{ ...google, title: 'SDE <II>' }])).toContain('SDE &lt;II&gt;')
+test('jobs are listed SDE-at-multinationals first', () => {
   render(<JobsView />)
   expect(screen.getByText('Staff Software Engineer, Search Evals')).toBeTruthy()
   expect(screen.getByText('Software Developer - Confluent')).toBeTruthy()
@@ -408,9 +371,6 @@ test('project logos: own URL, built-in file, or initials', () => {
 })
 
 test('docs admin: people with access, and the Docs page renders', async () => {
-  const { splitPeople, people } = require('../../api/admin/_routes/docs')
-  expect(splitPeople(['A@B.com', '@acme.io', 'x.org'])).toEqual({ emails: ['a@b.com'], domains: ['acme.io', 'x.org'] })
-  expect(() => splitPeople(['nope'])).toThrow()
   const docsData = {
     site: 'https://docs.vishalpanwar.in',
     docs: [{ slug: 'plan', title: 'Plan', visibility: 'protected', workspace: 'team', sharedWith: ['c@x.com'], url: 'https://docs.vishalpanwar.in/plan', photos: 1, files: 0, bytes: 0 },
@@ -420,8 +380,11 @@ test('docs admin: people with access, and the Docs page renders', async () => {
     access: { locked: false, blocked: ['z@q.com'] },
     users: { total: 2, owners: [{ email: 'me@x.com', name: 'Me Owner', role: 'owner', createdAt: 1, lastLoginAt: Date.now() }], withoutAccess: [{ email: 'v@x.com', name: 'Visitor', photo: '', createdAt: 1, lastLoginAt: Date.now(), blocked: false, role: 'admin', apps: ['Sanero admin', 'Learn'], learn: { done: 12 } }] },
   }
-  docsData.people = people(docsData.docs, docsData.workspaces)
-  expect(docsData.people.map((p) => p.who)).toEqual(['@acme.io', 'a@b.com', 'c@x.com'])
+  docsData.people = [
+    { who: '@acme.io', kind: 'domain', workspaces: ['team'], docs: [] },
+    { who: 'a@b.com', kind: 'person', workspaces: ['team'], docs: [] },
+    { who: 'c@x.com', kind: 'person', workspaces: [], docs: ['plan'] },
+  ]
   const dataModule = require('./data')
   const spy = jest.spyOn(dataModule, 'api').mockResolvedValue(docsData)
   const DocsView = require('./DocsView').default

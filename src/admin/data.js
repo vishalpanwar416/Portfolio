@@ -12,7 +12,7 @@ import { auth, db, SITES_COLLECTION } from './firebase'
 export const VERCEL_TEAM_SLUG = 'vishal-panwars-projects'
 export const CHECK_EVERY_MS = 5 * 60e3
 export const SSL_WARN_DAYS = 14
-const CHECK_BATCH = 40 // api/admin/check.js caps a request at 40 hosts
+const CHECK_BATCH = 40 // vp-monitor/api/admin/check.js caps a request at 40 hosts
 
 export const STATUSES = {
   live: { label: 'Live', dot: 'bg-emerald-400', text: 'text-emerald-300' },
@@ -34,7 +34,7 @@ export const GROUPS = [
 
 // Uptime alert level per project: 'critical' messages you straight away,
 // 'digest' waits for the 9am check, 'off' isn't watched. Default: critical
-// for live projects. Same rule as alertLevel() in api/admin/_firestore.js.
+// for live projects. Same rule as alertLevel() in vp-monitor/api/admin/_firestore.js.
 export const ALERT_LEVELS = {
   critical: { label: 'Message me', hint: 'WhatsApp as soon as a site goes down' },
   digest: { label: 'Morning check', hint: 'Listed in the 9am digest' },

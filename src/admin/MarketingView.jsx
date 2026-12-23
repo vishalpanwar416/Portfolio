@@ -2,12 +2,12 @@
 // (with best-time and follower trend, InstagramInsights.jsx), the pipeline's
 // posts (PostsView.jsx), the content calendar (CalendarView.jsx), on-page SEO for
 // every public site, Search Console rankings, PageSpeed scores (saved in the
-// `vitals` doc by api/admin/_routes/vitals.js), campaigns with their spend and
+// `vitals` doc by vp-monitor/api/admin/_routes/vitals.js), campaigns with their spend and
 // a tracked-link builder, and leads from contact forms with follow-up dates.
 //
 // Campaigns live on the project doc (`campaigns`, like expenses) so their
 // spend lands in Money. Leads are `lead-<id>` docs in vp_sites, written by
-// api/admin/_routes/lead.js or added here by hand.
+// vp-monitor/api/admin/_routes/lead.js or added here by hand.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Copy, ExternalLink, Mail, MessageCircle, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import {
@@ -382,7 +382,7 @@ function Seo({ data }) {
 }
 
 // ── Indexing (vishalpanwar.in) ─────────────────────────
-// The `seo-indexing` doc written by api/admin/_routes/indexing.js, which runs
+// The `seo-indexing` doc written by vp-monitor/api/admin/_routes/indexing.js, which runs
 // after every production deploy and daily (.github/workflows/indexing.yml).
 
 const VERDICT = { PASS: ['green', 'Indexed'], NEUTRAL: ['amber', 'Not indexed'], FAIL: ['red', 'Error'], PARTIAL: ['amber', 'Partial'] }

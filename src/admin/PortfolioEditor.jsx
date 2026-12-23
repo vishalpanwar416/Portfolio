@@ -1,7 +1,7 @@
 // Edit vishalpanwar.in: profile line, projects, tech stack, experience,
 // education, certifications, contact details and links, and section text. Edits autosave as a draft on vp_sites/portfolio
 // (`draft`); Publish copies it to `published`, which the site reads through
-// api/admin/_routes/portfolio.js. Starts from the site's built-in src/data.
+// vp-monitor/api/admin/_routes/portfolio.js. Starts from the site's built-in src/data.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Award, ChevronRight, ExternalLink, Plus, RotateCcw, Star, Trash2, Trophy, X } from 'lucide-react'
 import {

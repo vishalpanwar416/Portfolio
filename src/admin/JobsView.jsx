@@ -1,6 +1,6 @@
 // Jobs: openings at product companies and banks in India, pulled from
 // FAANGPlus and kept in vp_jobs, one doc per opening. The server does the sync
-// (api/admin/_routes/jobs.js), every morning on its own and from the Sync
+// (vp-monitor/api/admin/_routes/jobs.js), every morning on its own and from the Sync
 // button: it merges the listing fields in and leaves the status, notes and
 // applied date set here alone; openings FAANGPlus drops are marked `gone`.
 // Defaults to software engineering roles at multinationals.

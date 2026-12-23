@@ -1,6 +1,6 @@
 // The bell in the admin header: recent alerts with an unread count, and the
 // switch that turns browser push on for this device (public/admin-sw.js shows
-// them; api/admin/_routes/push.js stores the device and the gateway pushes).
+// them; vp-monitor/api/admin/_routes/push.js stores the device and the gateway pushes).
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Bell, BellOff, BellRing, Send, X } from 'lucide-react'
 import { api, timeAgo } from './data'

@@ -1,6 +1,6 @@
 // One set of alert rules for the whole dashboard: the sidebar badge, the
 // Alerts page and the Overview's "Needs attention" list all read this.
-// scripts/monitor.mjs applies the same thresholds for phone notifications.
+// vp-monitor/scripts/monitor.mjs applies the same thresholds for phone notifications.
 import { alertLevel, apexDomain, clientRenewals, daysUntil, invoiceState, money } from './data'
 
 export const SEVERITY = {
@@ -30,7 +30,7 @@ export function laptopHistory(docs, hours) {
 }
 
 // ── service heartbeats ─────────────────────────────────
-// `hb-<project>--<service>` docs written by api/admin/_routes/heartbeat.js.
+// `hb-<project>--<service>` docs written by vp-monitor/api/admin/_routes/heartbeat.js.
 
 /** Quiet for this long = missed. Same rule as graceMs() on the server. */
 export const heartbeatGraceMs = (every) => (Number(every) || 300) * 2500 + 60e3

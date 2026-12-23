@@ -1,6 +1,6 @@
 // Alert gateway settings on the Alerts page: which WhatsApp group each
 // sender's alerts go to (vp_sites/alert_routes, read by
-// api/admin/_routes/notify.js), and the keys apps and jobs use to send.
+// vp-monitor/api/admin/_routes/notify.js), and the keys apps and jobs use to send.
 import { useEffect, useState } from 'react'
 import { ArrowRight, Copy, KeyRound, Plus, Route, Trash2 } from 'lucide-react'
 import { api, saveDoc, timeAgo } from './data'

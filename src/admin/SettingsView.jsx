@@ -85,7 +85,7 @@ export default function SettingsView({ data, install }) {
 
             <Integration name="Alerts on WhatsApp" ok={st.monitorSecret && monitorOk && !!data.docs?.whatsapp?.deliveredAt} detail={(lap || mon) && <span className="text-xs text-zinc-500">monitor ran {timeAgo((lap || mon).at)}</span>}>
               One script sets up the Google service account (backend storage), the monitor secret and the laptop agent, which delivers alerts to the WhatsApp ops group through hermes:
-              <Cmd>{`bash ~/Development/Projects/Portfolio/scripts/setup.sh`}</Cmd>
+              <Cmd>{`bash ~/Development/Projects/vp-monitor/scripts/setup.sh`}</Cmd>
               Test it from the <a className="underline" href="#/alerts">Alerts</a> page. Alerts go out while the laptop is on with hermes running; others wait until then.
             </Integration>
 

@@ -1,0 +1,121 @@
+{
+  "kind": "linkedin",
+  "at": "2026-01-15T07:00:00.000Z",
+  "lastChecked": "2026-01-15T12:15:06+05:30",
+  "requestLog": [
+    {
+      "day": "2026-01-15",
+      "n": 4
+    }
+  ],
+  "prospects": [
+    {
+      "name": "Sana Khan",
+      "profile": "https://www.linkedin.com/in/sana/",
+      "headline": null,
+      "org": "Solverines",
+      "role": "Cloud Infrastructure Engineer",
+      "location": null,
+      "experience": null,
+      "stack": null,
+      "post": null,
+      "status": "requested",
+      "noteSent": false,
+      "seenOn": null,
+      "requestedOn": "2026-01-15T12:16+05:30",
+      "acceptedOn": null,
+      "messagedOn": null,
+      "fitLine": null,
+      "replied": null,
+      "awaitingReply": false,
+      "note": null
+    },
+    {
+      "name": "Oleksandra Garshina",
+      "profile": null,
+      "headline": null,
+      "org": null,
+      "role": "DevOps Engineer",
+      "location": null,
+      "experience": null,
+      "stack": null,
+      "post": null,
+      "status": "accepted_messaged",
+      "noteSent": null,
+      "seenOn": null,
+      "requestedOn": null,
+      "acceptedOn": null,
+      "messagedOn": null,
+      "fitLine": null,
+      "replied": "Please send your CV",
+      "awaitingReply": true,
+      "note": null
+    },
+    {
+      "name": "Chirag K.",
+      "profile": null,
+      "headline": null,
+      "org": null,
+      "role": "System Engineer",
+      "location": null,
+      "experience": null,
+      "stack": null,
+      "post": null,
+      "status": "accepted_messaged",
+      "noteSent": null,
+      "seenOn": null,
+      "requestedOn": null,
+      "acceptedOn": null,
+      "messagedOn": "2026-01-15T18:17+05:30",
+      "fitLine": "Helm and ArgoCD match.",
+      "replied": null,
+      "awaitingReply": false,
+      "note": null
+    }
+  ],
+  "targets": [
+    {
+      "name": "Pankaj S.",
+      "profile": null,
+      "org": null,
+      "role": "Senior SRE",
+      "messaged": true,
+      "acceptedOn": null,
+      "note": null,
+      "replied": "visa and location??",
+      "vishalReplied": null,
+      "awaitingReply": true
+    },
+    {
+      "name": "Trang Duong",
+      "profile": null,
+      "org": null,
+      "role": "Senior DevOps",
+      "messaged": true,
+      "acceptedOn": null,
+      "note": null,
+      "replied": null,
+      "vishalReplied": null,
+      "awaitingReply": false
+    },
+    {
+      "name": "Meet Patel",
+      "profile": null,
+      "org": null,
+      "role": "Cloud Engineer",
+      "messaged": false,
+      "acceptedOn": null,
+      "note": null,
+      "replied": null,
+      "vishalReplied": null,
+      "awaitingReply": false
+    }
+  ],
+  "couldNotConnect": [],
+  "runNotes": [
+    {
+      "at": "2026-01-15T12:15+05:30",
+      "note": "Scheduled run."
+    }
+  ]
+}
