@@ -30,6 +30,7 @@ jobs:
           path: .monitor-state.json
           key: monitor-state-${{ github.run_id }}
           restore-keys: monitor-state-
+      # Backup for the monitor on AWS Lambda: skips when that ran in the last 20 minutes.
       - name: Check sites
         run: node scripts/monitor.mjs
         env:

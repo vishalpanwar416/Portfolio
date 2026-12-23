@@ -176,8 +176,8 @@ export default function AlertsView({ data, go }) {
         <Section title="Phone notifications" action={<BellRing size={14} className="text-zinc-500" />}>
           <ul className="divide-y divide-white/[0.05]">
             <Channel name="Uptime monitor" ok={!!st.monitorSecret && (lap ? Date.now() - Date.parse(lap.at) < 30 * 60e3 : mon?.conclusion === 'success')}>
-              The laptop checks every site, certificate and Supabase project every 10 minutes while it’s on. GitHub Actions is the backup for when it’s off, but only runs every few hours.
-              {lap && <> Laptop last checked {timeAgo(lap.at)}: {lap.hosts} sites, {lap.down} down.</>}
+              AWS Lambda checks every site, certificate and Supabase project every 10 minutes. The laptop and GitHub Actions take over if it stops.
+              {lap && <> Last checked {timeAgo(lap.at)}: {lap.hosts} sites, {lap.down} down.</>}
               {mon && <> GitHub last ran {timeAgo(mon.at)} (<a className="underline" href={mon.url} target="_blank" rel="noreferrer">{mon.conclusion || mon.status}</a>).</>}
             </Channel>
             <Channel name="WhatsApp · ops group" ok={!!wa?.deliveredAt && !st.whatsappWaiting}>

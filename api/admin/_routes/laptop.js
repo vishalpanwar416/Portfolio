@@ -15,7 +15,7 @@
 // offline arrive, so the history has no holes for time the laptop was on.
 // GET returns the latest snapshot with its age (used by the monitor).
 const { requireOwnerOrMonitor } = require('../_auth');
-const { readSites, writeSite, getSite, deleteSite } = require('../_firestore');
+const { readSites, writeSite, getSite, deleteSite, mergeDocs } = require('../_firestore');
 const { waitingForLaptop } = require('./notify');
 
 const STALE_MS = 20 * 60e3;
@@ -76,7 +76,6 @@ function clean(b, at) {
         })),
       })),
     })),
-    monitor: b.monitor?.at ? { at: str(b.monitor.at, 40), hosts: num(b.monitor.hosts), down: num(b.monitor.down), open: num(b.monitor.open) } : null,
     processes: (b.processes || []).slice(0, 8).map((p) => ({ name: str(p.name, 60), cpu: num(p.cpu), mem: num(p.mem) })),
     services: (b.services || []).slice(0, MAX_SERVICES).map((s) => ({
       unit: str(s.unit, 100), project: s.project ? str(s.project, 60) : null, description: str(s.description),
@@ -130,7 +129,8 @@ module.exports = async (req, res) => {
       .filter((p) => num(p.t) && p.t * 1000 < now && p.t * 1000 > now - HISTORY_DAYS * 86400e3)
       .map((p) => ({ t: Math.round(p.t), l: num(p.l), m: num(p.m), d: num(p.d), b: num(p.b), x: (p.x || []).slice(0, 20).map((u) => str(u, 100)) }));
     try {
-      await writeSite('laptop', status);
+      // Merged, not replaced: the monitor on Lambda keeps its last run in `monitor`.
+      await mergeDocs('vp_sites', [{ id: 'laptop', data: status }]);
       const points = b.noHistory === true ? [] : [...backfill, point(status, now)];
       if (points.length) await appendHistory(points);
       // Alerts are best-effort here: the agent falls back to GET /notify without them.

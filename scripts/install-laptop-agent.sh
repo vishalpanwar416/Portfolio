@@ -3,7 +3,7 @@
 # minutes while the laptop is on, and straight away after it wakes up
 # (Persistent=true catches up on missed runs). Needs
 # ~/.config/vp-control/agent.json — written by scripts/setup.sh.
-# Also installs vp-monitor.timer: the uptime monitor every 10 minutes.
+# Also installs vp-monitor.timer: the backup for the uptime monitor on Lambda.
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(dirname "$DIR")"
@@ -36,8 +36,8 @@ OnStartupSec=30s
 WantedBy=timers.target
 UNIT
 
-# The uptime monitor: GitHub's scheduler only gets to it every few hours, so
-# the laptop runs it every 10 minutes and GitHub stays as the backup.
+# Backup for the uptime monitor on AWS Lambda: checks in every 10 minutes and
+# only does the run itself when Lambda hasn't for 20 minutes.
 cat > "$UNIT_DIR/vp-monitor.service" <<UNIT
 [Unit]
 Description=VP Control uptime monitor (sites, SSL, Supabase, morning check)

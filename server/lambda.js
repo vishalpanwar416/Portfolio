@@ -3,7 +3,8 @@
 // Same handlers and dispatcher as Vercel (api/admin) and server/admin-api.js;
 // this only translates a Function URL event (payload format 2.0) into the
 // req/res the handlers use, and the result back. Build and deploy with
-// server/deploy-lambda.sh.
+// server/deploy-lambda.sh. The same function also runs the uptime monitor every
+// 10 minutes (server/monitor-job.js).
 const dispatch = require('../api/admin/[route].js');
 const { parseBody } = require('./admin-api.js');
 
@@ -14,6 +15,10 @@ const reply = (statusCode, body, headers = {}) => ({
 });
 
 exports.handler = async (event) => {
+  // The monitor's schedule. Function URL requests always carry requestContext,
+  // so nobody can start a run from the internet.
+  if (event.vpJob === 'monitor' && !event.requestContext) return require('./monitor-job.js')({ apiBase: event.apiBase, state: event.state });
+
   const method = event.requestContext?.http?.method || 'GET';
   const path = event.rawPath || '/';
 

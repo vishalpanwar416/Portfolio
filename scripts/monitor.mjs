@@ -1,8 +1,8 @@
-// VP Control monitor. The laptop runs it every 10 minutes (vp-monitor.timer,
-// installed by scripts/install-laptop-agent.sh, secret from
-// ~/.config/vp-control/agent.json). .github/workflows/monitor.yml is the
-// backup: GitHub only gets round to it every few hours, and it skips its run
-// when the laptop has checked within the last 20 minutes.
+// VP Control monitor. AWS Lambda runs it every 10 minutes (server/monitor-job.js,
+// scheduled by server/deploy-lambda.sh). Two backups skip their run when it
+// checked within the last 20 minutes: the laptop (vp-monitor.timer, installed by
+// scripts/install-laptop-agent.sh, secret from ~/.config/vp-control/agent.json)
+// and .github/workflows/monitor.yml, which GitHub only gets to every few hours.
 //
 // Gets the list of things to watch from the dashboard API (/api/admin/monitor,
 // with MONITOR_SECRET; projects and their alert levels live in the dashboard's
@@ -89,11 +89,16 @@ if (!remote && !state.hosts?.length) {
   console.error('monitor API unavailable and no cached host list yet')
   process.exit(1)
 }
-// GitHub backup run: the laptop already did this recently, so don't double-send.
-const LAPTOP_FRESH_MS = 20 * 60e3
-if (process.env.GITHUB_ACTIONS && remote?.laptop?.monitor?.at && now - Date.parse(remote.laptop.monitor.at) < LAPTOP_FRESH_MS) {
-  console.log(`laptop ran the monitor at ${remote.laptop.monitor.at}; skipping this backup run`)
-  process.exit(0)
+// Lambda is the primary; the laptop and GitHub are backups. A backup stays
+// quiet while the primary ran recently, so nothing is sent twice, and when it
+// can't reach the API: it can't tell, and couldn't send anything anyway.
+const PRIMARY_FRESH_MS = 20 * 60e3
+if (!process.env.MONITOR_PRIMARY) {
+  const last = remote?.laptop?.monitor
+  if (!remote || (last?.at && now - Date.parse(last.at) < PRIMARY_FRESH_MS)) {
+    console.log(remote ? `monitor last ran at ${last.at}; skipping this backup run` : 'dashboard API unreachable; skipping this backup run')
+    process.exit(0)
+  }
 }
 const hosts = remote ? remote.hosts : state.hosts.map((h) => ({ ...h }))
 if (remote) state.hosts = remote.hosts
