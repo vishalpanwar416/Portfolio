@@ -28,6 +28,15 @@ import { readFileSync, writeFileSync, existsSync, statfsSync, statSync, readdirS
 import { cpus, hostname } from 'node:os'
 import { join } from 'node:path'
 
+// A failed fetch() says only "fetch failed"; the reason (ECONNRESET, a TLS or
+// DNS error, a connect timeout) is in e.cause, sometimes an AggregateError of several.
+const why = (e) => {
+  const c = e?.cause
+  if (!c) return e?.message || String(e)
+  const parts = (c.errors?.length ? c.errors : [c]).map((x) => [x.code, x.message].filter(Boolean).join(' '))
+  return `${e.message} (${[...new Set(parts)].join('; ')})`
+}
+
 const DIR = join(process.env.HOME, '.config', 'vp-control')
 const CONFIG = join(DIR, 'agent.json')
 // Where the admin API lives. "apiBase" in agent.json (or VP_API_BASE) points
@@ -68,7 +77,7 @@ async function loadRegistry() {
     writeFileSync(REGISTRY, JSON.stringify(projects))
     return projects
   } catch (e) {
-    console.warn('project registry unavailable, using the cached copy:', e.message)
+    console.warn('project registry unavailable, using the cached copy:', why(e))
     return readJson(REGISTRY, [])
   }
 }
@@ -250,7 +259,7 @@ try {
   console.log(`sent: ${snapshot.services.length} services (${bad.length} failing${bad.length ? `: ${bad.map((s) => s.unit).join(', ')}` : ''}), ${containers.length} containers${reply.stored > 0 ? `, ${reply.stored} chart points` : ''}`)
 } catch (e) {
   writeFileSync(QUEUE, JSON.stringify([...queue, localPoint].slice(-MAX_QUEUE)))
-  console.error(`offline or server error, queued (${queue.length + 1}): ${e.message}`)
+  console.error(`offline or server error, queued (${queue.length + 1}): ${why(e)}`)
   process.exitCode = 0 // not a failure of the agent itself
 }
 
@@ -288,7 +297,7 @@ try {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chatId: m.chatId || WA_CHAT, message: `${m.text}${late}` }),
       signal: AbortSignal.timeout(20000),
-    }).catch((e) => ({ ok: false, status: e.message }))
+    }).catch((e) => ({ ok: false, status: why(e) }))
     if (!sent.ok) { console.error(`whatsapp: bridge ${sent.status}, ${items.length - done.length} left for next run`); break }
     done.push(m.id)
   }
@@ -319,7 +328,7 @@ try {
     }
   }
 } catch (e) {
-  console.error(`whatsapp: not checked, retrying next run: ${e.message}`)
+  console.error(`whatsapp: not checked, retrying next run: ${why(e)}`)
 }
 
 // ── hermes watch ───────────────────────────────────────
@@ -381,7 +390,7 @@ try {
   }
   writeFileSync(WATCH, JSON.stringify(w))
 } catch (e) {
-  console.error(`hermes watch: ${e.message}`)
+  console.error(`hermes watch: ${why(e)}`)
 }
 
 // ── linkedin trackers ──────────────────────────────────
@@ -410,7 +419,7 @@ if (Object.values(LI_FILES).every(existsSync)) {
         writeFileSync(LI_STATE, JSON.stringify({ sig, at: new Date().toISOString() }))
         console.log(`linkedin: sent ${body.prospects.prospects?.length ?? 0} prospects, ${body.targets.targets?.length ?? 0} targets`)
       } catch (e) {
-        console.error(`linkedin: not sent, retrying next run: ${e.message}`)
+        console.error(`linkedin: not sent, retrying next run: ${why(e)}`)
       }
     }
   }

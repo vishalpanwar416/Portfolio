@@ -22,6 +22,15 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import tls from 'node:tls'
 
+// A failed fetch() says only "fetch failed"; the reason (ECONNRESET, a TLS or
+// DNS error, a connect timeout) is in e.cause, sometimes an AggregateError of several.
+const why = (e) => {
+  const c = e?.cause
+  if (!c) return e?.message || String(e)
+  const parts = (c.errors?.length ? c.errors : [c]).map((x) => [x.code, x.message].filter(Boolean).join(' '))
+  return `${e.message} (${[...new Set(parts)].join('; ')})`
+}
+
 // The laptop's agent.json supplies the secret and, with "apiBase", the admin
 // API to call directly (server/lambda.js on AWS Lambda).
 let agentConfig = {}
@@ -68,7 +77,7 @@ async function fromApi() {
       if (!r.ok) throw new Error(`HTTP ${r.status}`)
       return await r.json()
     } catch (e) {
-      if (attempt === 2) console.warn('monitor API unavailable, using the cached host list:', e.message)
+      if (attempt === 2) console.warn('monitor API unavailable, using the cached host list:', why(e))
       else await new Promise((r) => setTimeout(r, 8000))
     }
   }
@@ -238,10 +247,14 @@ for (const p of problems) {
 // those, so it leaves them open instead of announcing them fixed (and then
 // broken again on the next run that does reach it).
 const checkedHere = (key) => key.startsWith('site:') || key.startsWith('ssl:')
+// The same goes for the laptop's own problems while its last report is stale:
+// just after it wakes, this can run before the agent has reported.
+const fromLaptop = (key) => key === 'disk' || key.startsWith('svc:') || key.startsWith('job:')
 let kept = 0
 for (const [key, prev] of Object.entries(state.open)) {
   if (current.has(key)) continue
   if (!remote && !checkedHere(key)) { kept++; continue }
+  if (!laptop?.online && fromLaptop(key)) { kept++; continue }
   delete state.open[key]
   if (prev.severity === 'critical') {
     messages.push({ area: prev.area || (key.startsWith('job:') ? areaByName(key) : ''), kind: 'resolved', title: prev.backHead || prev.back || `${key} resolved`, text: [prev.backHead ? prev.backSub : '', `Was down for ${dur(now - prev.since)}`].filter(Boolean).join('\n') })
@@ -283,7 +296,7 @@ if (digestDue) {
       const { drops = [] } = r.ok ? await r.json() : {}
       for (const d of drops) lines.push(`⚡ ${d.host}: PageSpeed ${d.from} → ${d.to}`)
     } catch (e) {
-      console.warn('PageSpeed run failed:', e.message)
+      console.warn('PageSpeed run failed:', why(e))
     }
   }
   if (lines.length) {
@@ -294,7 +307,7 @@ if (digestDue) {
 
 state.lastRun = { at: new Date(now).toISOString(), hosts: results.length, down: results.filter((r) => !r.up).length, open: Object.keys(state.open).length, source: remote ? 'api' : 'cache' }
 writeFileSync(STATE_FILE, JSON.stringify(state, null, 2))
-console.log(`source: ${remote ? 'dashboard API' : 'cached host list'} · ${results.length} hosts, ${results.filter((r) => !r.up).length} down · ${problems.length} open problems${kept ? ` · ${kept} kept open until the API answers` : ''}`)
+console.log(`source: ${remote ? 'dashboard API' : 'cached host list'} · ${results.length} hosts, ${results.filter((r) => !r.up).length} down · ${problems.length} open problems${kept ? ` · ${kept} kept open until ${remote ? 'the laptop reports' : 'the API answers'}` : ''}`)
 
 // ── send ───────────────────────────────────────────────
 // Alerts the gateway couldn't take last time (it was down) go first, then
@@ -312,7 +325,7 @@ for (const m of outgoing) {
     headers: { Authorization: `Bearer ${process.env.MONITOR_SECRET}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ source: m.area ? `monitor:${m.area}` : 'monitor', kind: m.kind, title: m.title, message: `${m.text}${late}`, url: 'https://admin.vishalpanwar.in/#/alerts' }),
     signal: AbortSignal.timeout(20000),
-  }).catch((e) => ({ ok: false, status: e.message }))
+  }).catch((e) => ({ ok: false, status: why(e) }))
   if (!r.ok) { console.error('queueing message failed, retrying next run:', r.status); unsent.push(m); process.exitCode = 1 }
 }
 state.unsent = unsent.slice(-50)
