@@ -123,7 +123,7 @@ done; unset ID SEC; vercel redeploy admin.vishalpanwar.in --target production`}<
                   <Cmd>{`gcloud config set account editionmedia.tv@gmail.com && bq --project_id=edition-tv mk --dataset --location=US edition-tv:billing_export
 gcloud config set account vishal@splinkpro.ai && bq --project_id=splink-dev-048521 mk --dataset --location=US splink-dev-048521:billing_export
 gcloud config set account admin@table-tap.in && bq --project_id=table-tap-qr mk --dataset --location=US table-tap-qr:billing_export
-gcloud config set account vishal.p@bluecopa.com`}</Cmd>
+gcloud config set account <the account you normally use>`}</Cmd>
                 </li>
                 <li>Turn on <i>Standard usage cost</i> export into that dataset — this step is console-only:{' '}
                   <a className="underline" href="https://console.cloud.google.com/billing/0141EB-74B5DA-B315BE/export" target="_blank" rel="noreferrer">Edition TV billing</a>,{' '}
