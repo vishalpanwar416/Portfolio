@@ -1185,7 +1185,7 @@
       "title": "Panwar Travels Case Study: SEO Landing Pages in Next.js",
       "description": "How I built the Panwar Travels website: SEO landing pages for cabs, airport transfers and Char Dham trips, booking enquiries by email, in Next.js.",
       "type": "Client project",
-      "live": "https://panwar-travels.vercel.app",
+      "live": "https://panwar-travels.vishalpanwar416.workers.dev",
       "problem": "A local travel agency needed to be found for cab, airport-transfer and pilgrimage searches, and to receive bookings without phone tag.",
       "built": [
         "SEO landing pages for cab booking, airport transfers, hill trips and Char Dham packages",

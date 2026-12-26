@@ -93,7 +93,7 @@ export const projects = [
     features: ["SEO landing pages", "Booking enquiries by email", "Editorial design", "No UI framework"],
     image: "/logos/panwar-travels.svg",
     github: null,
-    live: "https://panwar-travels.vercel.app"
+    live: "https://panwar-travels.vishalpanwar416.workers.dev"
   },
   {
     title: "Media-man",
