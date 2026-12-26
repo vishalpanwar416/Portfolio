@@ -16,8 +16,8 @@ export default function Services() {
     <SectionShell id="services">
       <SectionHeader
         label="02 / Services"
-        title="Hire Me for Your Project"
-        subtitle="Freelance backend, DevOps and Gen AI engineering for startups and small teams. One engineer who designs it, builds it, ships it and keeps it running."
+        title="What I Build"
+        subtitle="Backend, DevOps and Gen AI engineering for startups and small teams. One engineer who designs it, builds it, ships it and keeps it running."
       />
 
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">

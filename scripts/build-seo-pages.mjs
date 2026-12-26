@@ -507,9 +507,9 @@ ${enquiryForm('')}`,
 const indexPath = join(BUILD, 'index.html')
 let index = readFileSync(indexPath, 'utf8')
 const homeStatic = `<div class="seo-static"><style>.seo-static{max-width:1080px;margin:0 auto;padding:120px 20px 60px;color:#e5e7eb;font:16px/1.65 Inter,system-ui,sans-serif;background:#000}.seo-static h1{font-size:clamp(2rem,5vw,3.25rem);line-height:1.1;color:#fff;margin:0 0 16px}.seo-static h2{color:#fff;margin:40px 0 12px;font-size:1.4rem}.seo-static p{color:#9ca3af;max-width:720px}.seo-static a{color:#e5e7eb}.seo-static ul{padding-left:20px;color:#9ca3af}</style>
-<h1>Vishal Panwar: freelance backend, DevOps &amp; Gen AI engineer</h1>
-<p>Software engineer in Hyderabad, India, building Go and Next.js services and running them on production Kubernetes on GCP with Terraform, Helm and ArgoCD. Available for freelance projects and contract work, remote for clients in India, the US, Europe and the Gulf.</p>
-<p><a href="/hire">Hire me / start a project</a> · <a href="/work">Case studies</a> · <a href="mailto:vishalpanwar416@gmail.com">vishalpanwar416@gmail.com</a></p>
+<h1>Vishal Panwar: backend, DevOps &amp; Gen AI engineer</h1>
+<p>Software engineer in Hyderabad, India, building Go and Next.js services and running them on production Kubernetes on GCP with Terraform, Helm and ArgoCD. Remote from India, working with teams in India, the US, Europe and the Gulf.</p>
+<p><a href="/hire">Services</a> · <a href="/work">Case studies</a> · <a href="mailto:vishalpanwar416@gmail.com">vishalpanwar416@gmail.com</a></p>
 <h2>Services</h2><ul>${data.services.map((s) => `<li><a href="/hire/${s.slug}">${esc(s.name)}</a>: ${esc(s.short)}</li>`).join('')}</ul>
 <h2>Case studies</h2><ul>${data.caseStudies.map((c) => `<li><a href="/work/${c.slug}">${esc(c.name)}</a>: ${esc(c.tagline)}</li>`).join('')}</ul>
 ${guides.length ? `<h2><a href="/guides">Engineering guides</a></h2><ul>${guides.map((g) => `<li><a href="/guides/${g.slug}">${esc(g.h1)}</a></li>`).join('')}</ul>` : ''}

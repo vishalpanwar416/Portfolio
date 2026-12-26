@@ -59,7 +59,7 @@ export const sectionContent = {
 
   contact: {
     title: "Start a Project",
-    subtitle: "Tell me what you're building. Freelance projects, retainers and full-time roles: remote from India for clients in India, the US, Europe and the Gulf.",
+    subtitle: "Tell me what you're building. I work remotely from India with teams in India, the US, Europe and the Gulf.",
     contactDetails: "Contact Details",
     contactDetailsSubtitle: "Choose your preferred way to reach out",
     sendMessage: "Send an enquiry",
@@ -102,8 +102,8 @@ export const sectionContent = {
 
   meta: {
     siteUrl: "https://vishalpanwar.in",
-    title: "Vishal Panwar | Freelance Backend & DevOps Engineer, India",
-    description: "Freelance backend, DevOps/SRE and Gen AI engineer in India. Go and Next.js APIs, Kubernetes, Terraform and CI/CD on GCP and AWS. Free 30-minute call.",
+    title: "Vishal Panwar | Backend, DevOps & Gen AI Engineer, India",
+    description: "Backend, DevOps/SRE and Gen AI engineer in India. Go and Next.js APIs, Kubernetes, Terraform and CI/CD on GCP and AWS, built and run in production.",
     keywords: "Vishal Panwar, Software Engineer, Backend Engineer, DevOps Engineer, SRE, Site Reliability Engineer, Platform Engineer, Kubernetes, GKE, Terraform, Helm, ArgoCD, GCP, AWS, Prometheus, Grafana, CI/CD, Go, Golang, Next.js, Python, Portfolio, Hyderabad, Remote",
     ogTitle: "Vishal Panwar | Software Engineer · Backend · DevOps",
     ogDescription: "Building Go and Next.js services and running them on production Kubernetes on GCP with Terraform, Helm, ArgoCD, Prometheus and Grafana. 2+ years of experience.",
