@@ -197,7 +197,7 @@ test('portfolio content round-trips through the public endpoint into the site', 
   // Nothing published: the built-in data, unchanged.
   const fallback = mergeContent({})
   expect(fallback.projects.length).toBe(builtInContent().projects.length)
-  expect(fallback.workExperience[0].company).toBe('Bluecopa')
+  expect(fallback.workExperience[0].company).toBe('Full-time role')
 })
 
 test('portfolio editor explains a Firestore read failure instead of loading forever', () => {

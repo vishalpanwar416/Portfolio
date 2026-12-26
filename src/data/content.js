@@ -2,7 +2,7 @@ export const sectionContent = {
   hero: {
     greeting: "Hey, I'm",
     metaYear: "Portfolio / 2026",
-    description: "Software engineer with 2+ years of experience shipping Gen AI products and building AI applications — currently shipping Go + Next.js at Bluecopa.",
+    description: "Software engineer with 2+ years of experience shipping Gen AI products and building AI applications — currently shipping Go + Next.js in production.",
     cta: {
       primary: "View My Work",
       secondary: "Start a Project",
@@ -17,7 +17,7 @@ export const sectionContent = {
     title: "About Me",
     subtitle: "Software engineer focused on shipping Gen AI products",
     content: [
-      "I'm a Software Development Engineer with 2+ years of experience shipping Gen AI products and building scalable AI applications. Currently at Bluecopa, shipping Go and Next.js features to production.",
+      "I'm a Software Development Engineer with 2+ years of experience shipping Gen AI products and building scalable AI applications. Currently shipping Go and Next.js features to production in a full-time role.",
       "I've designed Go REST APIs with 40% p95 latency reduction, deployed microservices on GCP/Kubernetes with 99.9% uptime, and built LLM-powered automation pipelines that process tens of thousands of events daily.",
       "Open to Backend, Full Stack, SRE/DevOps, and Go roles — remote (India), US, or Gulf region. 300+ LeetCode problems solved; promoted at Cognizant within 6 months."
     ]
@@ -106,7 +106,7 @@ export const sectionContent = {
     description: "Freelance backend, DevOps/SRE and Gen AI engineer in India. Go and Next.js APIs, Kubernetes, Terraform and CI/CD on GCP and AWS. Free 30-minute call.",
     keywords: "Vishal Panwar, Software Engineer, Backend Engineer, DevOps Engineer, SRE, Site Reliability Engineer, Platform Engineer, Kubernetes, GKE, Terraform, Helm, ArgoCD, GCP, AWS, Prometheus, Grafana, CI/CD, Go, Golang, Next.js, Python, Portfolio, Hyderabad, Remote",
     ogTitle: "Vishal Panwar | Software Engineer · Backend · DevOps",
-    ogDescription: "Building Go and Next.js services and running them on production Kubernetes on GCP with Terraform, Helm, ArgoCD, Prometheus and Grafana. 2+ years at Bluecopa.",
+    ogDescription: "Building Go and Next.js services and running them on production Kubernetes on GCP with Terraform, Helm, ArgoCD, Prometheus and Grafana. 2+ years of experience.",
     ogImage: "https://vishalpanwar.in/og-image.png",
     twitterCard: "summary_large_image"
   },

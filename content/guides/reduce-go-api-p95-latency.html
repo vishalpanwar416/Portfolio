@@ -16,7 +16,7 @@
 -->
 <p>Short answer: p95 latency in a Go API is rarely fixed by making Go code faster. It is fixed by finding what the slowest 5% of requests are <strong>waiting on</strong>: a database query, a connection from the pool, a lock, a downstream service, or the garbage collector. Measure per route, profile under production-like load, and work through the causes below in order. Most services get their biggest win from the first two.</p>
 
-<p>On the Go REST APIs I work on at Bluecopa, this kind of work cut p95 latency by about 40% at 1K+ RPS. The order of investigation matters more than any single trick.</p>
+<p>On the Go REST APIs I work on in my day job, this kind of work cut p95 latency by about 40% at 1K+ RPS. The order of investigation matters more than any single trick.</p>
 
 <h2>Measure before changing anything</h2>
 

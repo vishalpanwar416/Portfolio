@@ -113,7 +113,7 @@
       "projects": [
         {
           "type": "Day job",
-          "name": "Bluecopa",
+          "name": "Current full-time role",
           "text": "Go REST APIs serving 1K+ requests per second, with p95 latency cut by about 40%, and end-to-end Next.js + Go features on bi-weekly production releases."
         },
         {
@@ -385,7 +385,7 @@
       "faq": [
         {
           "q": "Can you speed up an existing Go service?",
-          "a": "Usually, yes. I profile it, fix the slow queries and hot paths, and add the metrics that show the difference. At Bluecopa I cut p95 latency on Go REST APIs by about 40%."
+          "a": "Usually, yes. I profile it, fix the slow queries and hot paths, and add the metrics that show the difference. In my day job I cut p95 latency on Go REST APIs by about 40%."
         },
         {
           "q": "Monolith or microservices?",
@@ -409,7 +409,7 @@
         {
           "h2": "Go in production, daily",
           "p": [
-            "Go is my main backend language. At Bluecopa I build Go REST APIs that serve 1K+ requests per second and cut their p95 latency by about 40%. For Splink Pro I built a Go modular-monolith API on PostgreSQL that serves a Next.js console and an offline-first Flutter app on AWS. At Discovr.ai I built Go microservices that ingested 50K+ social posts a day across five platforms.",
+            "Go is my main backend language. In my day job I build Go REST APIs that serve 1K+ requests per second and cut their p95 latency by about 40%. For Splink Pro I built a Go modular-monolith API on PostgreSQL that serves a Next.js console and an offline-first Flutter app on AWS. At Discovr.ai I built Go microservices that ingested 50K+ social posts a day across five platforms.",
             "That mix matters: I have written Go for request-heavy APIs, for a product with several clients sharing one backend, and for ingestion pipelines that have to keep up with external rate limits."
           ]
         },
@@ -439,7 +439,7 @@
       "projects": [
         {
           "type": "Day job",
-          "name": "Bluecopa",
+          "name": "Current full-time role",
           "text": "Go REST APIs at 1K+ RPS with about 40% lower p95 latency, shipped with Next.js features on bi-weekly releases."
         },
         {
