@@ -7,7 +7,11 @@
 // and a real 404 with build/404.html for anything unknown. Requests under
 // /static and /logos never reach this Worker.
 const APEX = 'https://vishalpanwar.in'
-const TO_HOME = new Set(['blog.vishalpanwar.in', 'status.vishalpanwar.in', 'resume.vishalpanwar.in'])
+const TO_HOME = new Set(['status.vishalpanwar.in'])
+// Short addresses for sharing. Nothing is published on them: a subdomain ranks
+// as its own site, so the guides stay on the main address.
+const BLOG = 'blog.vishalpanwar.in'
+const RESUME = 'resume.vishalpanwar.in'
 
 const withHeaders = (res, extra) => {
   const out = new Response(res.body, res)
@@ -26,6 +30,12 @@ export default {
 
     if (host === 'www.vishalpanwar.in') return Response.redirect(APEX + path + url.search, 301)
     if (TO_HOME.has(host)) return Response.redirect(APEX + '/', 302)
+    // blog.vishalpanwar.in/<slug> opens that guide; the root opens the list.
+    if (host === BLOG) {
+      const slug = path.replace(/^\/(guides\/?)?/, '').replace(/\/+$/, '')
+      return Response.redirect(APEX + '/guides' + (slug ? '/' + slug : '') + url.search, 301)
+    }
+    if (host === RESUME) return Response.redirect(APEX + '/resume/Vishal_Panwar_Resume.pdf', 302)
 
     // The admin API runs on AWS Lambda (the vp-monitor repo). The dashboard calls
     // it on its own origin, so pass those requests straight through.
