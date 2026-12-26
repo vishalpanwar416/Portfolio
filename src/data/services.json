@@ -1,5 +1,5 @@
 {
-  "_note": "Freelance offer: read by the Services section (src/Sections/Services.jsx) and by scripts/build-seo-pages.mjs, which turns it into the static /hire and /work pages and the sitemap at build time. Edit here, rebuild, and both stay in sync. Leave priceHint empty to show 'Fixed quote after a free call'.",
+  "_note": "Freelance offer: read by the Services section (src/Sections/Services.jsx) and by scripts/build-seo-pages.mjs, which turns it into the static /hire and /work pages and the sitemap at build time. Edit here, rebuild, and both stay in sync. Leave priceHint empty to show 'Fixed quote after a free call'. starter is the fixed-price first step shown on every hire page: leave priceHint empty to show 'Fixed price, confirmed on a free call', or set it (for example '₹25,000 / $299') to show the number; each service's starterFocus says what the review covers there. testimonials is a list of real client quotes, each {quote, name, role, company, services: [hire slugs], caseStudy: work slug}; quote and name are required, an entry without services shows on every hire page, and with none the block is left out. Never add a quote a client did not give.",
   "site": "https://vishalpanwar.in",
   "responseTime": "within one working day",
   "hub": {
@@ -26,9 +26,28 @@
         "Queues, scheduled jobs and third-party integrations",
         "Deployment to GCP or AWS with monitoring and alerts"
       ],
-      "stack": ["Go", "Node.js", "TypeScript", "PostgreSQL", "Redis", "Firebase", "GCP", "AWS", "Docker"],
-      "caseStudies": ["splink-pro", "aarambh", "table-tap"],
-      "keywords": ["freelance backend developer India", "hire backend developer", "Go backend developer", "Node.js API developer"],
+      "stack": [
+        "Go",
+        "Node.js",
+        "TypeScript",
+        "PostgreSQL",
+        "Redis",
+        "Firebase",
+        "GCP",
+        "AWS",
+        "Docker"
+      ],
+      "caseStudies": [
+        "splink-pro",
+        "aarambh",
+        "table-tap"
+      ],
+      "keywords": [
+        "freelance backend developer India",
+        "hire backend developer",
+        "Go backend developer",
+        "Node.js API developer"
+      ],
       "faq": [
         {
           "q": "Which backend languages do you work in?",
@@ -110,7 +129,8 @@
         "background-jobs-postgres-queue",
         "postgresql-indexing-for-api-developers",
         "zero-downtime-database-migrations"
-      ]
+      ],
+      "starterFocus": "your API and database: slow endpoints, schema and indexes, error handling, background jobs and how deploys are done"
     },
     {
       "slug": "devops-engineer",
@@ -128,9 +148,30 @@
         "Cloud cost review and right-sizing",
         "Runbooks and handover so your team can own it"
       ],
-      "stack": ["Kubernetes", "GKE", "Terraform", "Helm", "ArgoCD", "GitHub Actions", "Prometheus", "Grafana", "GCP", "AWS", "Docker"],
-      "caseStudies": ["editiontv", "splink-pro", "table-tap"],
-      "keywords": ["hire DevOps freelancer", "freelance SRE", "Kubernetes consultant India", "Terraform freelancer"],
+      "stack": [
+        "Kubernetes",
+        "GKE",
+        "Terraform",
+        "Helm",
+        "ArgoCD",
+        "GitHub Actions",
+        "Prometheus",
+        "Grafana",
+        "GCP",
+        "AWS",
+        "Docker"
+      ],
+      "caseStudies": [
+        "editiontv",
+        "splink-pro",
+        "table-tap"
+      ],
+      "keywords": [
+        "hire DevOps freelancer",
+        "freelance SRE",
+        "Kubernetes consultant India",
+        "Terraform freelancer"
+      ],
       "faq": [
         {
           "q": "Do you work on GCP or AWS?",
@@ -183,7 +224,10 @@
         "You need monitoring and alerting before your first big customer",
         "Your cloud bill has grown and nobody knows why"
       ],
-      "notFit": ["You need 24/7 staffed on-call coverage from day one", "You are looking for on-premise data centre hardware work"],
+      "notFit": [
+        "You need 24/7 staffed on-call coverage from day one",
+        "You are looking for on-premise data centre hardware work"
+      ],
       "projects": [
         {
           "type": "Earlier role",
@@ -203,7 +247,8 @@
         "reduce-gcp-cloud-bill",
         "github-actions-deploy-cloud-run",
         "incident-response-small-team"
-      ]
+      ],
+      "starterFocus": "your infrastructure and delivery: how deploys, environments, secrets, monitoring, backups and the cloud bill are set up"
     },
     {
       "slug": "nextjs-developer",
@@ -220,9 +265,26 @@
         "Lead capture, analytics and email or WhatsApp notifications",
         "Deployment on Vercel with preview environments"
       ],
-      "stack": ["Next.js", "React", "TypeScript", "Tailwind CSS", "Vercel", "Firebase", "PostgreSQL"],
-      "caseStudies": ["sanero", "ays-developers", "a-one-movers", "panwar-travels"],
-      "keywords": ["Next.js developer for hire", "freelance Next.js developer India", "React developer freelance"],
+      "stack": [
+        "Next.js",
+        "React",
+        "TypeScript",
+        "Tailwind CSS",
+        "Vercel",
+        "Firebase",
+        "PostgreSQL"
+      ],
+      "caseStudies": [
+        "sanero",
+        "ays-developers",
+        "a-one-movers",
+        "panwar-travels"
+      ],
+      "keywords": [
+        "Next.js developer for hire",
+        "freelance Next.js developer India",
+        "React developer freelance"
+      ],
       "faq": [
         {
           "q": "Can you improve the SEO of an existing site?",
@@ -285,7 +347,8 @@
         "fix-inp-react-nextjs",
         "prerender-react-spa-for-seo",
         "self-host-nextjs-docker"
-      ]
+      ],
+      "starterFocus": "your Next.js app: rendering and caching choices, page speed, SEO basics, the build and how it is hosted"
     },
     {
       "slug": "go-developer",
@@ -302,9 +365,23 @@
         "Latency and reliability work on existing Go services",
         "Containerised deployment on Kubernetes, Cloud Run or ECS"
       ],
-      "stack": ["Go", "PostgreSQL", "Docker", "Kubernetes", "Cloud Run", "ECS Fargate", "Terraform"],
-      "caseStudies": ["splink-pro"],
-      "keywords": ["Go developer for hire", "Golang freelancer India", "hire Golang developer"],
+      "stack": [
+        "Go",
+        "PostgreSQL",
+        "Docker",
+        "Kubernetes",
+        "Cloud Run",
+        "ECS Fargate",
+        "Terraform"
+      ],
+      "caseStudies": [
+        "splink-pro"
+      ],
+      "keywords": [
+        "Go developer for hire",
+        "Golang freelancer India",
+        "hire Golang developer"
+      ],
       "faq": [
         {
           "q": "Can you speed up an existing Go service?",
@@ -356,7 +433,9 @@
         "You need a data ingestion or background processing pipeline",
         "You are moving a Node.js or Python service to Go for cost or speed"
       ],
-      "notFit": ["You need a Go developer to join a large team full-time for years (I take projects and retainers)"],
+      "notFit": [
+        "You need a Go developer to join a large team full-time for years (I take projects and retainers)"
+      ],
       "projects": [
         {
           "type": "Day job",
@@ -376,7 +455,8 @@
         "modular-monolith-vs-microservices",
         "terraform-cloud-run-go-api",
         "optimize-docker-images"
-      ]
+      ],
+      "starterFocus": "your Go service: structure, concurrency, error handling, database access, tests and how it behaves under load"
     },
     {
       "slug": "ai-developer",
@@ -393,9 +473,26 @@
         "Self-hosted models behind an OpenAI-compatible API",
         "Evaluation, cost and latency tracking"
       ],
-      "stack": ["OpenAI", "Claude", "Amazon Bedrock", "Ollama", "Python", "Node.js", "Go", "PostgreSQL"],
-      "caseStudies": ["table-tap", "sanero", "splink-pro"],
-      "keywords": ["freelance AI developer India", "hire LLM developer", "RAG developer freelance"],
+      "stack": [
+        "OpenAI",
+        "Claude",
+        "Amazon Bedrock",
+        "Ollama",
+        "Python",
+        "Node.js",
+        "Go",
+        "PostgreSQL"
+      ],
+      "caseStudies": [
+        "table-tap",
+        "sanero",
+        "splink-pro"
+      ],
+      "keywords": [
+        "freelance AI developer India",
+        "hire LLM developer",
+        "RAG developer freelance"
+      ],
       "faq": [
         {
           "q": "Which AI models do you use?",
@@ -447,7 +544,10 @@
         "You want to automate a content, support or data-entry workflow",
         "Your AI prototype works but is too slow, expensive or unreliable"
       ],
-      "notFit": ["You want to train a large model from scratch", "You need academic ML research rather than a shipped feature"],
+      "notFit": [
+        "You want to train a large model from scratch",
+        "You need academic ML research rather than a shipped feature"
+      ],
       "projects": [
         {
           "type": "My product",
@@ -467,7 +567,8 @@
         "evaluate-llm-application",
         "control-llm-api-costs",
         "self-hosted-llm-ollama-openai-api"
-      ]
+      ],
+      "starterFocus": "your AI feature: prompts, retrieval, how answers are checked, cost per request, latency and what happens when the model is wrong or down"
     },
     {
       "slug": "mvp-developer",
@@ -487,9 +588,30 @@
         "Sign-up, payments and email or WhatsApp notifications where needed",
         "Product analytics with the events that answer your launch questions"
       ],
-      "stack": ["Next.js", "React", "Flutter", "React Native", "Go", "Node.js", "PostgreSQL", "Firebase", "PostHog", "Vercel", "GCP"],
-      "caseStudies": ["table-tap", "sanero", "splink-pro"],
-      "keywords": ["MVP development for startups", "hire MVP developer India", "startup app developer", "MVP developer freelance"],
+      "stack": [
+        "Next.js",
+        "React",
+        "Flutter",
+        "React Native",
+        "Go",
+        "Node.js",
+        "PostgreSQL",
+        "Firebase",
+        "PostHog",
+        "Vercel",
+        "GCP"
+      ],
+      "caseStudies": [
+        "table-tap",
+        "sanero",
+        "splink-pro"
+      ],
+      "keywords": [
+        "MVP development for startups",
+        "hire MVP developer India",
+        "startup app developer",
+        "MVP developer freelance"
+      ],
       "sections": [
         {
           "h2": "Scope first, so the MVP stays an MVP",
@@ -524,7 +646,10 @@
         "You want to launch in weeks, not quarters",
         "You care about owning clean code you can build on"
       ],
-      "notFit": ["You want a full product with every feature before talking to a single user", "You need a large team for a funded scale-up on day one"],
+      "notFit": [
+        "You want a full product with every feature before talking to a single user",
+        "You need a large team for a funded scale-up on day one"
+      ],
       "projects": [
         {
           "type": "My product",
@@ -563,7 +688,12 @@
         "cloud-run-vs-kubernetes",
         "jwt-vs-session-authentication"
       ],
-      "related": ["saas-developer", "backend-developer", "nextjs-developer"]
+      "related": [
+        "saas-developer",
+        "backend-developer",
+        "nextjs-developer"
+      ],
+      "starterFocus": "your product idea: the smallest version worth building, the screens and data it needs, a stack that fits, and what to leave out"
     },
     {
       "slug": "saas-developer",
@@ -583,9 +713,30 @@
         "Usage limits, feature flags and per-plan features",
         "Customer-facing dashboard in Next.js or React"
       ],
-      "stack": ["Go", "Node.js", "TypeScript", "PostgreSQL", "Next.js", "React", "Redis", "Stripe", "Razorpay", "AWS", "GCP"],
-      "caseStudies": ["splink-pro", "aarambh", "table-tap"],
-      "keywords": ["hire SaaS developer", "SaaS developer freelance", "multi-tenant SaaS development", "SaaS backend developer India"],
+      "stack": [
+        "Go",
+        "Node.js",
+        "TypeScript",
+        "PostgreSQL",
+        "Next.js",
+        "React",
+        "Redis",
+        "Stripe",
+        "Razorpay",
+        "AWS",
+        "GCP"
+      ],
+      "caseStudies": [
+        "splink-pro",
+        "aarambh",
+        "table-tap"
+      ],
+      "keywords": [
+        "hire SaaS developer",
+        "SaaS developer freelance",
+        "multi-tenant SaaS development",
+        "SaaS backend developer India"
+      ],
       "sections": [
         {
           "h2": "Tenant isolation is a backend job",
@@ -614,7 +765,10 @@
         "Your SaaS has grown and tenant data or billing has become fragile",
         "You need a backend engineer who also builds the admin and dashboards"
       ],
-      "notFit": ["You only need a marketing site for your SaaS (see Next.js development)", "You need a single-customer internal tool with no billing"],
+      "notFit": [
+        "You only need a marketing site for your SaaS (see Next.js development)",
+        "You need a single-customer internal tool with no billing"
+      ],
       "projects": [
         {
           "type": "My product",
@@ -644,7 +798,12 @@
         "jwt-vs-session-authentication",
         "zero-downtime-database-migrations"
       ],
-      "related": ["mvp-developer", "backend-developer", "go-developer"]
+      "related": [
+        "mvp-developer",
+        "backend-developer",
+        "go-developer"
+      ],
+      "starterFocus": "your SaaS product: tenant isolation, billing and subscriptions, auth and roles, and what will hurt first as customers grow"
     },
     {
       "slug": "aws-consultant",
@@ -664,9 +823,28 @@
         "Everything defined in Terraform, reviewed in pull requests",
         "CI/CD from GitHub, CloudWatch dashboards and alerts"
       ],
-      "stack": ["AWS", "Terraform", "ECS Fargate", "Aurora PostgreSQL", "RDS", "Cognito", "KMS", "IAM", "CloudWatch", "Bedrock", "GitHub Actions"],
-      "caseStudies": ["splink-pro"],
-      "keywords": ["freelance AWS consultant", "AWS DevOps freelancer", "hire AWS engineer India", "AWS Terraform consultant"],
+      "stack": [
+        "AWS",
+        "Terraform",
+        "ECS Fargate",
+        "Aurora PostgreSQL",
+        "RDS",
+        "Cognito",
+        "KMS",
+        "IAM",
+        "CloudWatch",
+        "Bedrock",
+        "GitHub Actions"
+      ],
+      "caseStudies": [
+        "splink-pro"
+      ],
+      "keywords": [
+        "freelance AWS consultant",
+        "AWS DevOps freelancer",
+        "hire AWS engineer India",
+        "AWS Terraform consultant"
+      ],
       "sections": [
         {
           "h2": "A typical AWS setup I build",
@@ -694,7 +872,10 @@
         "You need ECS, Aurora or Cognito set up for an existing app",
         "Your AWS bill is growing faster than your usage"
       ],
-      "notFit": ["You need a large enterprise landing-zone programme across hundreds of accounts", "You are looking for AWS certification training"],
+      "notFit": [
+        "You need a large enterprise landing-zone programme across hundreds of accounts",
+        "You are looking for AWS certification training"
+      ],
       "projects": [],
       "faq": [
         {
@@ -718,7 +899,12 @@
         "optimize-docker-images",
         "zero-downtime-database-migrations"
       ],
-      "related": ["kubernetes-consultant", "devops-engineer", "go-developer"]
+      "related": [
+        "kubernetes-consultant",
+        "devops-engineer",
+        "go-developer"
+      ],
+      "starterFocus": "your AWS account: architecture, the bill line by line, IAM and network exposure, backups and what is not in Terraform"
     },
     {
       "slug": "kubernetes-consultant",
@@ -738,9 +924,28 @@
         "Prometheus and Grafana dashboards with alerts that matter",
         "Secrets, network policies and access set up with least privilege"
       ],
-      "stack": ["Kubernetes", "GKE", "EKS", "Helm", "ArgoCD", "Terraform", "Prometheus", "Grafana", "GitHub Actions", "Docker"],
-      "caseStudies": ["editiontv", "splink-pro"],
-      "keywords": ["Kubernetes consultant", "hire Kubernetes engineer", "freelance Kubernetes India", "GKE consultant"],
+      "stack": [
+        "Kubernetes",
+        "GKE",
+        "EKS",
+        "Helm",
+        "ArgoCD",
+        "Terraform",
+        "Prometheus",
+        "Grafana",
+        "GitHub Actions",
+        "Docker"
+      ],
+      "caseStudies": [
+        "editiontv",
+        "splink-pro"
+      ],
+      "keywords": [
+        "Kubernetes consultant",
+        "hire Kubernetes engineer",
+        "freelance Kubernetes India",
+        "GKE consultant"
+      ],
       "sections": [
         {
           "h2": "Do you need Kubernetes at all?",
@@ -769,7 +974,10 @@
         "You see restarts, slow scaling or noisy alerts in production",
         "You want GitOps with ArgoCD and Helm"
       ],
-      "notFit": ["You run one or two small services (serverless is likely cheaper and simpler)", "You need someone to staff a 24/7 on-call rota"],
+      "notFit": [
+        "You run one or two small services (serverless is likely cheaper and simpler)",
+        "You need someone to staff a 24/7 on-call rota"
+      ],
       "projects": [
         {
           "type": "Earlier role",
@@ -799,7 +1007,12 @@
         "optimize-docker-images",
         "reduce-gcp-cloud-bill"
       ],
-      "related": ["aws-consultant", "devops-engineer", "go-developer"]
+      "related": [
+        "aws-consultant",
+        "devops-engineer",
+        "go-developer"
+      ],
+      "starterFocus": "your cluster: requests and limits, autoscaling, deploys and rollbacks, ingress, secrets, monitoring and node costs"
     },
     {
       "slug": "whatsapp-automation-developer",
@@ -819,9 +1032,25 @@
         "AI replies grounded in your own information, with hand-off to a person",
         "Delivery tracking, retries and a log of every message sent"
       ],
-      "stack": ["WhatsApp Business API", "Node.js", "Go", "Twilio", "Firebase", "PostgreSQL", "LLMs", "Webhooks"],
-      "caseStudies": ["table-tap"],
-      "keywords": ["WhatsApp automation developer", "WhatsApp API integration developer", "WhatsApp bot developer India", "WhatsApp business automation"],
+      "stack": [
+        "WhatsApp Business API",
+        "Node.js",
+        "Go",
+        "Twilio",
+        "Firebase",
+        "PostgreSQL",
+        "LLMs",
+        "Webhooks"
+      ],
+      "caseStudies": [
+        "table-tap"
+      ],
+      "keywords": [
+        "WhatsApp automation developer",
+        "WhatsApp API integration developer",
+        "WhatsApp bot developer India",
+        "WhatsApp business automation"
+      ],
       "sections": [
         {
           "h2": "What I have built on WhatsApp",
@@ -892,7 +1121,12 @@
         "design-payment-webhook-handler",
         "control-llm-api-costs"
       ],
-      "related": ["ai-developer", "backend-developer", "qr-ordering-system-developer"]
+      "related": [
+        "ai-developer",
+        "backend-developer",
+        "qr-ordering-system-developer"
+      ],
+      "starterFocus": "the conversations you want to automate: which ones are worth it, what the assistant needs to know, the hand-off to a person and the WhatsApp setup it takes"
     },
     {
       "slug": "qr-ordering-system-developer",
@@ -912,9 +1146,25 @@
         "Notifications to staff and guests, including WhatsApp or SMS",
         "Sales analytics, including plain-language questions answered by AI"
       ],
-      "stack": ["React", "Node.js", "MongoDB", "PostgreSQL", "Firebase", "Twilio", "OpenAI", "GCP Cloud Run"],
-      "caseStudies": ["table-tap"],
-      "keywords": ["QR ordering system developer", "QR menu developer for restaurants", "restaurant table ordering system", "contactless ordering app India"],
+      "stack": [
+        "React",
+        "Node.js",
+        "MongoDB",
+        "PostgreSQL",
+        "Firebase",
+        "Twilio",
+        "OpenAI",
+        "GCP Cloud Run"
+      ],
+      "caseStudies": [
+        "table-tap"
+      ],
+      "keywords": [
+        "QR ordering system developer",
+        "QR menu developer for restaurants",
+        "restaurant table ordering system",
+        "contactless ordering app India"
+      ],
       "sections": [
         {
           "h2": "What Table Tap taught me about restaurant ordering",
@@ -943,7 +1193,10 @@
         "You want order data and sales insight you actually own",
         "You run several outlets and need one system across them"
       ],
-      "notFit": ["You only need a static PDF menu behind a QR code", "You need delivery-aggregator integration as the main feature"],
+      "notFit": [
+        "You only need a static PDF menu behind a QR code",
+        "You need delivery-aggregator integration as the main feature"
+      ],
       "projects": [
         {
           "type": "My product",
@@ -977,7 +1230,12 @@
         "design-multi-tenant-saas",
         "redis-caching-patterns"
       ],
-      "related": ["mvp-developer", "whatsapp-automation-developer", "backend-developer"]
+      "related": [
+        "mvp-developer",
+        "whatsapp-automation-developer",
+        "backend-developer"
+      ],
+      "starterFocus": "how orders move through your restaurant today: menu, tables, kitchen and billing, and what a QR ordering setup would need to fit in"
     }
   ],
   "engagements": [
@@ -997,6 +1255,21 @@
       "priceHint": ""
     }
   ],
+  "starter": {
+    "name": "One-week review",
+    "tagline": "A small, fixed-price first step before a bigger project.",
+    "duration": "5 working days",
+    "priceHint": "",
+    "included": [
+      "A kickoff call to agree what the review covers",
+      "Read access is enough: I change nothing in your systems",
+      "A written report: what I found, ranked by how much it matters, with the fix for each",
+      "A 45-minute call to walk through it with your team",
+      "A fixed quote for the fixes, if you want me to do them"
+    ],
+    "note": "The report is yours either way. Use it with your own team or another developer."
+  },
+  "testimonials": [],
   "process": [
     {
       "name": "Free 30-minute call",
@@ -1054,9 +1327,25 @@
         "A private AI stack: Ollama models behind an OpenAI-compatible /v1 API, reached through Cloudflare Tunnel",
         "Deployment on GCP Cloud Run"
       ],
-      "results": ["80% faster order processing", "Used by 10K+ customers"],
-      "stack": ["React", "Node.js", "MongoDB", "OpenAI", "Ollama", "GCP", "Twilio", "Cloudflare Tunnel"],
-      "services": ["backend-developer", "ai-developer", "devops-engineer"]
+      "results": [
+        "80% faster order processing",
+        "Used by 10K+ customers"
+      ],
+      "stack": [
+        "React",
+        "Node.js",
+        "MongoDB",
+        "OpenAI",
+        "Ollama",
+        "GCP",
+        "Twilio",
+        "Cloudflare Tunnel"
+      ],
+      "services": [
+        "backend-developer",
+        "ai-developer",
+        "devops-engineer"
+      ]
     },
     {
       "slug": "sanero",
@@ -1074,9 +1363,20 @@
         "Campaign proposals that brands approve by link",
         "Automated Instagram posting"
       ],
-      "results": ["49 prerendered SEO routes"],
-      "stack": ["Next.js", "TypeScript", "Firebase", "Vercel", "LLM"],
-      "services": ["nextjs-developer", "ai-developer"]
+      "results": [
+        "49 prerendered SEO routes"
+      ],
+      "stack": [
+        "Next.js",
+        "TypeScript",
+        "Firebase",
+        "Vercel",
+        "LLM"
+      ],
+      "services": [
+        "nextjs-developer",
+        "ai-developer"
+      ]
     },
     {
       "slug": "splink-pro",
@@ -1096,8 +1396,21 @@
         "AWS infrastructure in Terraform: ECS Fargate, Aurora, KMS, Cognito"
       ],
       "results": [],
-      "stack": ["Go", "PostgreSQL", "Next.js", "Flutter", "Python", "AWS", "Terraform"],
-      "services": ["go-developer", "backend-developer", "devops-engineer", "ai-developer"]
+      "stack": [
+        "Go",
+        "PostgreSQL",
+        "Next.js",
+        "Flutter",
+        "Python",
+        "AWS",
+        "Terraform"
+      ],
+      "services": [
+        "go-developer",
+        "backend-developer",
+        "devops-engineer",
+        "ai-developer"
+      ]
     },
     {
       "slug": "aarambh",
@@ -1115,8 +1428,18 @@
         "React + TanStack Query admin: comp plans, cancellations and an audit log"
       ],
       "results": [],
-      "stack": ["Flutter", "Node.js", "TypeScript", "PostgreSQL", "Firebase", "Azure", "React"],
-      "services": ["backend-developer"]
+      "stack": [
+        "Flutter",
+        "Node.js",
+        "TypeScript",
+        "PostgreSQL",
+        "Firebase",
+        "Azure",
+        "React"
+      ],
+      "services": [
+        "backend-developer"
+      ]
     },
     {
       "slug": "editiontv",
@@ -1135,8 +1458,17 @@
         "GCP infrastructure in Terraform with Cloud SQL"
       ],
       "results": [],
-      "stack": ["Flutter", "Node.js", "GCP", "Cloud SQL", "Terraform"],
-      "services": ["devops-engineer", "backend-developer"]
+      "stack": [
+        "Flutter",
+        "Node.js",
+        "GCP",
+        "Cloud SQL",
+        "Terraform"
+      ],
+      "services": [
+        "devops-engineer",
+        "backend-developer"
+      ]
     },
     {
       "slug": "ays-developers",
@@ -1155,8 +1487,17 @@
         "SEO landing pages"
       ],
       "results": [],
-      "stack": ["Next.js", "React", "TypeScript", "Tailwind CSS", "Framer Motion", "Vercel"],
-      "services": ["nextjs-developer"]
+      "stack": [
+        "Next.js",
+        "React",
+        "TypeScript",
+        "Tailwind CSS",
+        "Framer Motion",
+        "Vercel"
+      ],
+      "services": [
+        "nextjs-developer"
+      ]
     },
     {
       "slug": "a-one-movers",
@@ -1175,8 +1516,16 @@
         "SEO-ready Next.js site on Vercel"
       ],
       "results": [],
-      "stack": ["Next.js", "TypeScript", "Tailwind CSS", "Framer Motion", "Vercel"],
-      "services": ["nextjs-developer"]
+      "stack": [
+        "Next.js",
+        "TypeScript",
+        "Tailwind CSS",
+        "Framer Motion",
+        "Vercel"
+      ],
+      "services": [
+        "nextjs-developer"
+      ]
     },
     {
       "slug": "panwar-travels",
@@ -1194,8 +1543,14 @@
         "Next.js and TypeScript"
       ],
       "results": [],
-      "stack": ["Next.js", "TypeScript", "Resend"],
-      "services": ["nextjs-developer"]
+      "stack": [
+        "Next.js",
+        "TypeScript",
+        "Resend"
+      ],
+      "services": [
+        "nextjs-developer"
+      ]
     }
   ]
 }

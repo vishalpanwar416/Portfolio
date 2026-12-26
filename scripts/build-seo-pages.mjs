@@ -53,6 +53,11 @@ const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').
 const ld = (obj) => `<script type="application/ld+json">${JSON.stringify(obj).replace(/</g, '\\u003c')}</script>`
 const svcBy = Object.fromEntries(data.services.map((s) => [s.slug, s]))
 const csBy = Object.fromEntries(data.caseStudies.map((c) => [c.slug, c]))
+for (const t of data.testimonials || []) {
+  if (!t.quote || !t.name) throw new Error('services.json testimonials: each entry needs a quote and a name')
+  for (const slug of t.services || []) if (!data.services.some((x) => x.slug === slug)) throw new Error(`services.json testimonials: unknown service "${slug}"`)
+  if (t.caseStudy && !csBy[t.caseStudy]) throw new Error(`services.json testimonials: unknown case study "${t.caseStudy}"`)
+}
 const price = (e) => e.priceHint || 'Fixed quote after a free call'
 // Core services (group "core") are the five on the home page; specialist ones
 // (group "specialist") sit under a core service (`parent`) on /hire and its page.
@@ -124,6 +129,8 @@ footer.bottom a{color:var(--muted);text-decoration:none;margin-right:16px}
 pre{background:#0b0b0b;border:1px solid var(--line);border-radius:12px;padding:16px;overflow-x:auto;font-size:13.5px;line-height:1.55;color:#d4d4d8}code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}p code,li code,td code{background:#161616;padding:2px 6px;border-radius:6px}
 .tablewrap{overflow-x:auto;margin:16px 0}table{width:100%;border-collapse:collapse;font-size:15px}th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top;color:#c9c9d1}th{color:#fff}
 .byline{font-size:14px;color:var(--dim);margin-top:16px}.byline a{color:var(--muted)}
+.starter{border:1px solid rgba(249,115,22,.35);background:rgba(249,115,22,.05);border-radius:16px;padding:26px}.starter .meta{display:flex;flex-wrap:wrap;gap:8px 22px;margin:14px 0 18px;font-size:14px;color:var(--text)}.starter .meta b{color:#fff}.starter ul.ticks{grid-template-columns:1fr;margin-bottom:18px}
+figure.quote{margin:0;display:flex;flex-direction:column;gap:14px}figure.quote blockquote{margin:0;color:var(--text);font-size:15.5px;line-height:1.65}figure.quote figcaption{font-size:14px;color:var(--muted);margin-top:auto}figure.quote figcaption b{color:#fff;font-weight:600}
 .cta-box{border:1px solid rgba(249,115,22,.35);background:rgba(249,115,22,.06);border-radius:16px;padding:22px;margin-top:8px}.cta-box p{margin:0 0 14px;color:var(--text)}
 h2.cat{font-size:1.15rem;margin:34px 0 14px;color:var(--muted);letter-spacing:.02em}
 @media (max-width:640px){nav.links a.hide-sm{display:none}.hero{padding:48px 0 28px}}
@@ -151,6 +158,7 @@ var SURFACE=document.body.dataset.surface||'hire-page';
 var ph=function(e,p){try{window.posthog&&window.posthog.capture&&window.posthog.capture(e,p)}catch(_){}};
 document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('[data-cta]');if(a)ph('hire_cta_clicked',{source:a.getAttribute('data-cta'),service:document.body.dataset.service||'',page:location.pathname});
 var h=e.target.closest&&e.target.closest('a[href^="/hire"]');if(h&&SURFACE==='guide')ph('guide_to_hire_clicked',{guide:location.pathname,target:h.getAttribute('href'),source:h.getAttribute('data-cta')||'link'})});
+document.addEventListener('click',function(e){var k=e.target.closest&&e.target.closest('[data-pick]');var sel=document.getElementById('f-project');if(k&&sel)sel.value=k.getAttribute('data-pick')});
 var f=document.getElementById('enquiry-form');if(!f)return;var started=false,st=document.getElementById('enquiry-status');
 f.addEventListener('input',function(){if(!started){started=true;ph('enquiry_form_started',{surface:SURFACE,service:document.body.dataset.service||''})}});
 f.addEventListener('submit',function(e){e.preventDefault();var d=new FormData(f),q=new URLSearchParams(location.search),b=f.querySelector('button');
@@ -165,7 +173,7 @@ fetch('/api/admin/lead',{method:'POST',headers:{'Content-Type':'text/plain'},bod
 })();</script>`
 
 function enquiryForm(defaultService) {
-  const options = [...data.services.map((s) => s.name), 'Something else']
+  const options = [...data.services.map((s) => s.name), ...(data.starter ? [data.starter.name] : []), 'Something else']
   return `<section class="block" id="enquire"><div class="wrap">
 <h2>Start a project</h2>
 <p class="lead" style="margin-top:-6px">Tell me what you're building. The message goes straight to my phone, and I reply ${esc(data.responseTime)}.</p>
@@ -234,6 +242,31 @@ const caseCard = (c) => `<a class="card" href="/work/${c.slug}"><p class="eyebro
 const serviceCard = (s) => `<a class="card" href="/hire/${s.slug}"><h3>${esc(s.name)}</h3><p>${esc(s.short)}</p><span class="more">See how I work →</span></a>`
 const faqBlock = (faq) => `<section class="block"><div class="wrap"><h2>Questions</h2>${faq.map((f) => `<details><summary>${esc(f.q)}</summary><p>${esc(f.a)}</p></details>`).join('')}</div></section>`
 const engagementsBlock = () => `<section class="block"><div class="wrap"><h2>Ways to work together</h2><div class="grid">${data.engagements.map((e) => `<div class="card"><h3>${esc(e.name)}</h3><p>${esc(e.body)}</p><p class="price">${esc(price(e))}</p></div>`).join('')}</div></div></section>`
+// The fixed-price first step (data.starter). \`focus\` is the service's own
+// starterFocus; the hub page passes none.
+const starterPrice = () => data.starter.priceHint || 'Fixed price, confirmed on a free call'
+const starterBlock = (focus) => {
+  const st = data.starter
+  if (!st) return ''
+  return `<section class="block" id="starter"><div class="wrap"><div class="starter"><p class="eyebrow">Start small</p>
+<h2 style="margin-top:10px">${esc(st.name)}</h2><p class="lead" style="margin:0">${esc(st.tagline)}${focus ? ` I look at ${esc(focus)}.` : ''}</p>
+<p class="meta"><span><b>Time:</b> ${esc(st.duration)}</span><span><b>Price:</b> ${esc(starterPrice())}</span></p>
+<ul class="ticks">${st.included.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>
+<a class="btn" href="#enquire" data-cta="starter-offer" data-pick="${esc(st.name)}">Book the review</a>
+${st.note ? `<p class="note" style="margin:14px 0 0">${esc(st.note)}</p>` : ''}</div></div></section>`
+}
+// Client quotes (data.testimonials). Only real ones: with none for this page
+// the section is left out. An entry without \`services\` shows everywhere.
+const testimonialsFor = (slug) => (data.testimonials || []).filter((t) => t.quote && t.name && (!slug || !t.services?.length || t.services.includes(slug)))
+const testimonialsBlock = (slug) => {
+  const list = testimonialsFor(slug)
+  if (!list.length) return ''
+  return `<section class="block" id="clients"><div class="wrap"><h2>What clients say</h2><div class="grid">${list.map((t) => {
+    const who = [t.role, t.company].filter(Boolean).join(', ')
+    const cs = t.caseStudy && csBy[t.caseStudy]
+    return `<figure class="card quote"><blockquote>“${esc(t.quote)}”</blockquote><figcaption><b>${esc(t.name)}</b>${who ? `<br>${esc(who)}` : ''}${cs ? `<br><a class="more" href="/work/${cs.slug}">Read the case study →</a>` : ''}</figcaption></figure>`
+  }).join('')}</div></div></section>`
+}
 const processBlock = () => `<section class="block"><div class="wrap"><h2>How it works</h2><ol class="steps">${data.process.map((p) => `<li><h3>${esc(p.name)}</h3><p class="note" style="font-size:15px;color:var(--muted)">${esc(p.body)}</p></li>`).join('')}</ol></div></section>`
 
 const offerCatalog = {
@@ -354,6 +387,8 @@ write('hire', page({
 <h1>${esc(data.hub.h1)}</h1><p class="lead">${esc(data.hub.intro)}</p>
 <div class="ctas"><a class="btn" href="#enquire" data-cta="hire-hero">Start a project</a><a class="btn ghost" href="/work" data-cta="hire-hero-work">See case studies</a></div></div></section>
 <section class="block"><div class="wrap"><h2>Services</h2><div class="grid">${core.map(serviceCard).join('')}</div></div></section>
+${starterBlock()}
+${testimonialsBlock()}
 ${specialists.length ? `<section class="block"><div class="wrap"><h2>Specialist work</h2><p class="note" style="margin-bottom:16px">Focused versions of the services above, for when you already know what you need.</p><div class="grid">${specialists.map(serviceCard).join('')}</div></div></section>` : ''}
 ${engagementsBlock()}
 <section class="block"><div class="wrap"><h2>Recent work</h2><div class="grid">${data.caseStudies.map(caseCard).join('')}</div></div></section>
@@ -389,7 +424,7 @@ for (const s of data.services) {
         name: s.name, serviceType: s.name, description: s.description, url: `${SITE}/hire/${s.slug}`,
         provider: { '@id': BUSINESS_ID, '@type': 'ProfessionalService', name: businessLd.name, url: `${SITE}/hire` },
         areaServed: businessLd.areaServed,
-        offers: data.engagements.map((e) => ({ '@type': 'Offer', name: e.name, description: e.body })),
+        offers: [...(data.starter ? [{ '@type': 'Offer', name: data.starter.name, description: `${data.starter.tagline} I look at ${s.starterFocus}.` }] : []), ...data.engagements.map((e) => ({ '@type': 'Offer', name: e.name, description: e.body }))],
       },
       faqLd(faq),
       breadcrumb([['Home', '/'], ['Hire', '/hire'], ...parentCrumb, [s.name, `/hire/${s.slug}`]]),
@@ -399,8 +434,10 @@ for (const s of data.services) {
 <div class="ctas"><a class="btn" href="#enquire" data-cta="service-hero">Start a project</a><a class="btn ghost" href="/hire" data-cta="service-hero-all">All services</a></div></div></section>
 <section class="block"><div class="wrap"><h2>What you get</h2><ul class="ticks">${s.deliverables.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>
 <h3 style="margin-top:28px">Tools I use</h3><ul class="chips" style="margin-top:10px">${s.stack.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></div></section>
+${starterBlock(s.starterFocus)}
 ${(s.sections || []).map(sectionBlock).join('\n')}
 ${cases.length || s.projects?.length ? `<section class="block"><div class="wrap"><h2>Proof: work I've shipped</h2><div class="grid">${cases.map(caseCard).join('')}${(s.projects || []).map(projectCard).join('')}</div></div></section>` : ''}
+${testimonialsBlock(s.slug)}
 ${fitBlock(s)}
 ${engagementsBlock()}
 ${processBlock()}
