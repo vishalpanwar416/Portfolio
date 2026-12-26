@@ -327,7 +327,10 @@ export function useAdminData() {
       setVercel((await api('/api/admin/projects')).projects)
       setVercelError(null)
     } catch (e) {
-      setVercelError(e.message)
+      // 503 means the server has no Vercel token: Vercel is simply not
+      // connected, which is fine now that the sites run elsewhere. The
+      // dashboard carries on with the projects saved in vp_sites.
+      if (e.status === 503) { setVercel([]); setVercelError(null) } else setVercelError(e.message)
     }
   }, [])
 

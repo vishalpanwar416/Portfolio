@@ -117,7 +117,7 @@ export function Usage({ p, traffic, go }) {
       <div className="space-y-5">
         <div>
           <div className="mb-1.5 text-xs text-zinc-500">Page views · last 30 days</div>
-          {traffic.notConfigured ? <ConnectHint go={go}>Needs the Vercel token.</ConnectHint>
+          {traffic.notConfigured ? <div className="text-sm text-zinc-600">Vercel isn't connected — no page views here.</div>
             : traffic.error ? <div className="text-xs text-zinc-500">{traffic.error}</div>
               : !p.vercelProjects.length ? <div className="text-sm text-zinc-600">Not on Vercel — no analytics.</div>
                 : !t.tracked ? <div className="text-sm text-zinc-600">No page views recorded. Turn on Web Analytics for {p.vercelProjects.map((v) => v.name).join(', ')} in Vercel.</div>

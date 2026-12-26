@@ -80,7 +80,7 @@ export default function SettingsView({ data, install }) {
         {data.integrations.error ? <div className="text-sm text-zinc-500">{data.integrations.error}</div> : (
           <ul className="divide-y divide-white/[0.05]">
             <Integration name="Vercel — projects, deploys, traffic" ok={st.vercel && !data.vercelError} detail={data.vercelError && <span className="text-xs text-red-300">{data.vercelError}</span>}>
-              Uses <code>VERCEL_TOKEN</code> and <code>VERCEL_TEAM_ID</code>. Traffic needs Web Analytics switched on per project in Vercel (Project → Analytics → Enable).
+              Optional: the dashboard works without it. Uses <code>VERCEL_TOKEN</code> and <code>VERCEL_TEAM_ID</code>. Traffic needs Web Analytics switched on per project in Vercel (Project → Analytics → Enable).
             </Integration>
 
             <Integration name="Alerts on WhatsApp" ok={st.monitorSecret && monitorOk && !!data.docs?.whatsapp?.deliveredAt} detail={(lap || mon) && <span className="text-xs text-zinc-500">monitor ran {timeAgo((lap || mon).at)}</span>}>

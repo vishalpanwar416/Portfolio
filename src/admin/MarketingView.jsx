@@ -103,7 +103,7 @@ function Traffic({ data, go, leads }) {
         </div>
       </div>
 
-      {res.notConfigured ? <ConnectHint go={go}>Traffic needs the Vercel token.</ConnectHint>
+      {res.notConfigured ? <div className="text-sm text-zinc-600">Vercel isn't connected — no page views here.</div>
         : res.error ? <Empty>{res.error}</Empty>
           : !res.data ? <div className="text-sm text-zinc-500">Loading…</div> : (
             <>
