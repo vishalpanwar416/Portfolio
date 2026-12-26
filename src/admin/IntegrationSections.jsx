@@ -2,7 +2,7 @@
 // Firebase usage, GitHub activity. Each shows a "connect" hint when its
 // server key isn't configured.
 import { ExternalLink, GitPullRequest } from 'lucide-react'
-import { timeAgo, useApi } from './data'
+import { siteHosts, timeAgo, useApi } from './data'
 import { Badge, ConnectHint, Empty, Section, Sparkline, cx } from './ui'
 
 // ── Stacky ─────────────────────────────────────────────
@@ -64,14 +64,16 @@ export function StackyTasks({ p, stacky, go }) {
 
 const compact = new Intl.NumberFormat('en-IN', { notation: 'compact', maximumFractionDigits: 1 })
 
-/** Last-30-day daily page views for a project's Vercel projects, oldest first. */
+/** Last-30-day daily page views for a project, oldest first: PostHog by host plus Vercel by project. */
 export function trafficFor(p, traffic) {
   const byId = traffic?.data?.projects || {}
+  const byHost = traffic?.data?.hosts || {}
+  const parts = [...p.vercelProjects.map((v) => byId[v.id]), ...siteHosts(p).map((h) => byHost[h])].filter(Boolean)
   const days = []
   const d = new Date()
   for (let i = 29; i >= 0; i--) days.push(new Date(d.getTime() - i * 86400e3).toISOString().slice(0, 10))
-  const daily = days.map((day) => p.vercelProjects.reduce((t, v) => t + (byId[v.id]?.daily?.[day] || 0), 0))
-  return { total: daily.reduce((a, b) => a + b, 0), daily, tracked: p.vercelProjects.some((v) => byId[v.id]) }
+  const daily = days.map((day) => parts.reduce((t, x) => t + (x.daily?.[day] || 0), 0))
+  return { total: daily.reduce((a, b) => a + b, 0), daily, tracked: parts.length > 0 }
 }
 
 export function FirestoreUsage({ ids }) {
@@ -117,10 +119,9 @@ export function Usage({ p, traffic, go }) {
       <div className="space-y-5">
         <div>
           <div className="mb-1.5 text-xs text-zinc-500">Page views · last 30 days</div>
-          {traffic.notConfigured ? <div className="text-sm text-zinc-600">Vercel isn't connected — no page views here.</div>
+          {traffic.notConfigured ? <ConnectHint go={go}>Page views need a PostHog key.</ConnectHint>
             : traffic.error ? <div className="text-xs text-zinc-500">{traffic.error}</div>
-              : !p.vercelProjects.length ? <div className="text-sm text-zinc-600">Not on Vercel — no analytics.</div>
-                : !t.tracked ? <div className="text-sm text-zinc-600">No page views recorded. Turn on Web Analytics for {p.vercelProjects.map((v) => v.name).join(', ')} in Vercel.</div>
+              : !t.tracked ? <div className="text-sm text-zinc-600">{siteHosts(p).length ? `No page views recorded for ${siteHosts(p).join(', ')} in the last 30 days.` : 'Add a domain to this project to see its page views.'}</div>
                   : (
                     <div className="flex items-end justify-between gap-4">
                       <div>

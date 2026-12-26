@@ -103,6 +103,10 @@ export const monthLabel = (key) => {
 // www.* is almost always a redirect to the apex, so it isn't checked separately.
 export const checkable = (hosts) => (hosts || []).filter((h) => !h.startsWith('www.'))
 
+// A project's hostnames as the traffic and deploy routes key them: PostHog
+// page views and Cloudflare deploys are looked up by host, not by project.
+export const siteHosts = (p) => [...new Set(checkable(p.domains).map((h) => String(h).trim().toLowerCase()).filter(Boolean))]
+
 // ── money ──────────────────────────────────────────────
 //
 // Revenue for a month = hand-logged revenue entries + invoices marked paid

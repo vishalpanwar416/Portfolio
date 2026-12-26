@@ -4,7 +4,7 @@ import {
 } from 'lucide-react'
 import {
   ALERT_LEVELS, CATEGORIES, STATUSES, VERCEL_TEAM_SLUG, alertLevel, api, daysUntil, lastMonths, money, moneyShort, monthKey,
-  monthLabel, newId, projectStats, removeDoc, revenueByMonth, saveDoc, SSL_WARN_DAYS, timeAgo, today,
+  monthLabel, newId, projectStats, removeDoc, revenueByMonth, saveDoc, siteHosts, SSL_WARN_DAYS, timeAgo, today,
 } from './data'
 import {
   BarChart, Button, Empty, FIELD_MAIN, Input, Section, Select, Stat, StatusPill, Tag, Textarea, UpDot, cx, formRow, ProjectLogo,
@@ -69,15 +69,16 @@ function Updates({ p, save }) {
   const [date, setDate] = useState(today())
   const [deploys, setDeploys] = useState([])
   const ids = p.vercelProjects.map((v) => v.id).join(',')
+  const hosts = siteHosts(p).join(',')
 
   useEffect(() => {
-    if (!ids) { setDeploys([]); return }
+    if (!ids && !hosts) { setDeploys([]); return }
     let live = true
-    api(`/api/admin/deploys?projects=${encodeURIComponent(ids)}`)
+    api(`/api/admin/deploys?projects=${encodeURIComponent(ids)}&hosts=${encodeURIComponent(hosts)}`)
       .then((r) => live && setDeploys(r.deploys))
       .catch(() => live && setDeploys([]))
     return () => { live = false }
-  }, [ids])
+  }, [ids, hosts])
 
   const add = () => {
     if (!text.trim()) return
@@ -98,7 +99,7 @@ function Updates({ p, save }) {
         <Button variant="glass" onClick={add} className="sm:order-3"><Plus size={14} /> Log</Button>
       </div>
       {items.length === 0 ? (
-        <div className="mt-4"><Empty>No updates yet{p.vercelProjects.length ? '' : ' — link a Vercel project to see deploys here'}.</Empty></div>
+        <div className="mt-4"><Empty>No updates yet. Deploys of this project's sites show up here too.</Empty></div>
       ) : (
         <ol className="relative mt-5 space-y-3 border-l border-white/[0.08] pl-5">
           {items.map((it) => (
@@ -107,7 +108,7 @@ function Updates({ p, save }) {
               <div className="flex items-baseline gap-2">
                 <span className="w-24 shrink-0 text-xs text-zinc-500">{it.label}</span>
                 <span className="min-w-0 flex-1 text-zinc-200">
-                  {it.deploy && <span className="mr-1.5 text-xs text-zinc-500">▲ {it.deploy.project} · {it.deploy.target}</span>}
+                  {it.deploy && <span className="mr-1.5 text-xs text-zinc-500">{it.deploy.source === 'cloudflare' ? '☁' : '▲'} {it.deploy.project} · {it.deploy.target}</span>}
                   {it.text}
                 </span>
                 {it.update && (

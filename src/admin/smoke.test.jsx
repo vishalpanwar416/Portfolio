@@ -460,3 +460,12 @@ test('Indexing panel lists pages, not-indexed first', () => {
   screen.getByText('1/3')
   screen.getByText('Discovered - currently not indexed')
 })
+
+test('page views are matched to a project by its domains', () => {
+  const { trafficFor } = require('./IntegrationSections')
+  const day = new Date().toISOString().slice(0, 10)
+  const traffic = { data: { projects: { prj_1: { daily: { [day]: 2 } } }, hosts: { 'site.in': { daily: { [day]: 5 } }, 'other.in': { daily: { [day]: 9 } } } } }
+  const t = trafficFor({ domains: ['Site.in', 'www.site.in'], vercelProjects: [{ id: 'prj_1' }] }, traffic)
+  expect([t.total, t.tracked, t.daily[29]]).toEqual([7, true, 7])
+  expect(trafficFor({ domains: ['none.in'], vercelProjects: [] }, traffic).tracked).toBe(false)
+})

@@ -79,8 +79,16 @@ export default function SettingsView({ data, install }) {
       <Section title="Connections">
         {data.integrations.error ? <div className="text-sm text-zinc-500">{data.integrations.error}</div> : (
           <ul className="divide-y divide-white/[0.05]">
-            <Integration name="Vercel — projects, deploys, traffic" ok={st.vercel && !data.vercelError} detail={data.vercelError && <span className="text-xs text-red-300">{data.vercelError}</span>}>
+            <Integration name="Vercel — projects, deploys, traffic (optional)" ok={st.vercel && !data.vercelError} detail={data.vercelError && <span className="text-xs text-red-300">{data.vercelError}</span>}>
               Optional: the dashboard works without it. Uses <code>VERCEL_TOKEN</code> and <code>VERCEL_TEAM_ID</code>. Traffic needs Web Analytics switched on per project in Vercel (Project → Analytics → Enable).
+            </Integration>
+
+            <Integration name="PostHog — page views per site" ok={st.posthog}>
+              In PostHog, create a personal API key with the <b>Query: Read</b> scope for the project the sites report to. In the Lambda console, set <code>POSTHOG_PERSONAL_API_KEY</code> and <code>POSTHOG_PROJECT_ID</code> on <code>vp-admin-api</code>. Page views are matched to a project by its domains.
+            </Integration>
+
+            <Integration name="Cloudflare — deploy history" ok={st.cloudflare}>
+              In Cloudflare, create an API token with <b>Workers Scripts: Read</b> on the account. In the Lambda console, set <code>CLOUDFLARE_API_TOKEN</code> and <code>CLOUDFLARE_ACCOUNT_ID</code> on <code>vp-admin-api</code>. Deploys are matched to a project by the Worker serving its domains.
             </Integration>
 
             <Integration name="Alerts on WhatsApp" ok={st.monitorSecret && monitorOk && !!data.docs?.whatsapp?.deliveredAt} detail={(lap || mon) && <span className="text-xs text-zinc-500">monitor ran {timeAgo((lap || mon).at)}</span>}>

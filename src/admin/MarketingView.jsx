@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Copy, ExternalLink, Mail, MessageCircle, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import {
   CHANNELS, LEAD_STATUSES, api, campaignLeads, campaignMonths, checkable, leadProject, leadsFrom, money, moneyShort,
-  monthKey, newId, removeDoc, saveDoc, timeAgo, today, useApi,
+  monthKey, newId, removeDoc, saveDoc, siteHosts, timeAgo, today, useApi,
 } from './data'
 import { trafficFor } from './IntegrationSections'
 import CalendarView from './CalendarView'
@@ -55,7 +55,7 @@ function TopList({ title, rows }) {
   )
 }
 
-/** Sum breakdown lists across several Vercel projects. */
+/** Sum breakdown lists across a project's sites. */
 function merge(lists) {
   const by = {}
   for (const l of lists) for (const r of l || []) by[r.key] = (by[r.key] || 0) + r.count
@@ -66,11 +66,12 @@ function Traffic({ data, go, leads }) {
   const [days, setDays] = useState(30)
   const res = useApi(`/api/admin/marketing?days=${days}`)
   const byId = res.data?.projects || {}
+  const byHost = res.data?.hosts || {}
   const since = Date.now() - days * 86400e3
 
   const rows = data.projects
     .map((p) => {
-      const parts = p.vercelProjects.map((v) => byId[v.id]).filter(Boolean)
+      const parts = [...p.vercelProjects.map((v) => byId[v.id]), ...siteHosts(p).map((h) => byHost[h])].filter(Boolean)
       if (!parts.length) return null
       return {
         p,
@@ -95,7 +96,7 @@ function Traffic({ data, go, leads }) {
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between gap-3">
-        <div className="text-xs text-zinc-500">Vercel Web Analytics · last {days} days</div>
+        <div className="text-xs text-zinc-500">Page views from PostHog · last {days} days</div>
         <div className="flex gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] p-0.5">
           {RANGES.map((d) => (
             <button key={d} onClick={() => setDays(d)} className={cx('rounded-md px-2.5 py-1 text-xs', d === days ? 'bg-white/[0.1] text-white' : 'text-zinc-400 hover:text-zinc-100')}>{d}d</button>
@@ -103,7 +104,7 @@ function Traffic({ data, go, leads }) {
         </div>
       </div>
 
-      {res.notConfigured ? <div className="text-sm text-zinc-600">Vercel isn't connected — no page views here.</div>
+      {res.notConfigured ? <ConnectHint go={go}>Traffic needs a PostHog key.</ConnectHint>
         : res.error ? <Empty>{res.error}</Empty>
           : !res.data ? <div className="text-sm text-zinc-500">Loading…</div> : (
             <>
@@ -120,7 +121,7 @@ function Traffic({ data, go, leads }) {
                 </Section>
               )}
 
-              {rows.length === 0 ? <Empty>No page views yet. Turn on Web Analytics in a Vercel project to see it here.</Empty> : rows.map((r) => (
+              {rows.length === 0 ? <Empty>No page views yet for any project's domains.</Empty> : rows.map((r) => (
                 <Section
                   key={r.p.slug}
                   title={<button onClick={() => go(`/p/${r.p.slug}`)} className="inline-flex items-center gap-2 hover:text-white"><ProjectLogo project={r.p} status={false} /> {r.p.name}</button>}
@@ -142,7 +143,7 @@ function Traffic({ data, go, leads }) {
 
               {untracked.length > 0 && (
                 <div className="text-xs text-zinc-500">
-                  No analytics for {untracked.map((p) => p.name).join(', ')} — enable Web Analytics on their Vercel projects, or they aren’t on Vercel.
+                  No analytics for {untracked.map((p) => p.name).join(', ')} — nothing recorded for their domains in this range.
                 </div>
               )}
             </>
