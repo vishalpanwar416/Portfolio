@@ -9,7 +9,7 @@ export const workExperience = [
     ]
   },
   {
-    position: "Freelance Software Engineer",
+    position: "Software Engineer, independent projects",
     company: "Client work · Splink Pro, EditionTV, Aarambh, Top Selling Properties",
     duration: "Dec 2025 – Present · Remote",
     highlights: [
