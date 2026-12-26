@@ -2,7 +2,7 @@ export const sectionContent = {
   hero: {
     greeting: "Hey, I'm",
     metaYear: "Portfolio / 2026",
-    description: "Software engineer with 2+ years of experience shipping Gen AI products and building AI applications — currently shipping Go + Next.js in production.",
+    description: "Software engineer with 2+ years of experience shipping Gen AI products and building AI applications — currently shipping Go + Next.js at Bluecopa.",
     cta: {
       primary: "View My Work",
       secondary: "Start a Project",
@@ -17,7 +17,7 @@ export const sectionContent = {
     title: "About Me",
     subtitle: "Software engineer focused on shipping Gen AI products",
     content: [
-      "I'm a Software Development Engineer with 2+ years of experience shipping Gen AI products and building scalable AI applications. Currently shipping Go and Next.js features to production in a full-time role.",
+      "I'm a Software Development Engineer with 2+ years of experience shipping Gen AI products and building scalable AI applications. Currently at Bluecopa, shipping Go and Next.js features to production.",
       "I've designed Go REST APIs with 40% p95 latency reduction, deployed microservices on GCP/Kubernetes with 99.9% uptime, and built LLM-powered automation pipelines that process tens of thousands of events daily.",
       "Open to Backend, Full Stack, SRE/DevOps, and Go roles — remote (India), US, or Gulf region. 300+ LeetCode problems solved; promoted at Cognizant within 6 months."
     ]

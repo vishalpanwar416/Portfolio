@@ -1,7 +1,7 @@
 export const workExperience = [
   {
     position: "Software Development Engineer",
-    company: "Full-time role",
+    company: "Bluecopa",
     duration: "Mar 2026 – Present · Remote, India",
     highlights: [
       "Go REST APIs with 40% p95 latency reduction and 1K+ RPS",

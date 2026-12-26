@@ -83,7 +83,7 @@
         {
           "h2": "Go or Node.js?",
           "p": [
-            "I work in both and pick for your situation. Go suits services that need steady throughput, low memory and a single binary to deploy; my day job is Go REST APIs where I cut p95 latency by about 40% while serving 1K+ requests per second. Node.js with strict TypeScript suits teams that already write TypeScript on the frontend and products that lean on the npm ecosystem; the Aarambh subscriptions and payments backend is Express 5 in strict TypeScript.",
+            "I work in both and pick for your situation. Go suits services that need steady throughput, low memory and a single binary to deploy; I work on Go REST APIs where I cut p95 latency by about 40% while serving 1K+ requests per second. Node.js with strict TypeScript suits teams that already write TypeScript on the frontend and products that lean on the npm ecosystem; the Aarambh subscriptions and payments backend is Express 5 in strict TypeScript.",
             "Either way you get PostgreSQL unless there is a clear reason for something else, migrations checked into the repository, and an API contract your frontend or mobile developers can rely on."
           ]
         },
@@ -112,8 +112,8 @@
       ],
       "projects": [
         {
-          "type": "Day job",
-          "name": "Current full-time role",
+          "type": "Current role",
+          "name": "Bluecopa",
           "text": "Go REST APIs serving 1K+ requests per second, with p95 latency cut by about 40%, and end-to-end Next.js + Go features on bi-weekly production releases."
         },
         {
@@ -139,7 +139,7 @@
       "title": "Freelance DevOps & SRE Engineer (Kubernetes, Terraform)",
       "description": "Freelance DevOps and SRE engineer in India: Kubernetes, Terraform, Helm, ArgoCD, CI/CD, Prometheus and Grafana, and cloud cost cleanup.",
       "h1": "Freelance DevOps & SRE engineer for Kubernetes, Terraform and CI/CD",
-      "intro": "I run production Kubernetes on GCP with Terraform, Helm and ArgoCD in my day job, and I set up the same for clients: infrastructure as code, CI/CD that deploys on merge, dashboards and alerts that catch problems before users do, and a cloud bill you understand.",
+      "intro": "I run production Kubernetes on GCP with Terraform, Helm and ArgoCD, and I set up the same for clients: infrastructure as code, CI/CD that deploys on merge, dashboards and alerts that catch problems before users do, and a cloud bill you understand.",
       "deliverables": [
         "Infrastructure as code with Terraform on GCP or AWS",
         "Kubernetes (GKE) or serverless (Cloud Run, ECS Fargate) setups",
@@ -385,7 +385,7 @@
       "faq": [
         {
           "q": "Can you speed up an existing Go service?",
-          "a": "Usually, yes. I profile it, fix the slow queries and hot paths, and add the metrics that show the difference. In my day job I cut p95 latency on Go REST APIs by about 40%."
+          "a": "Usually, yes. I profile it, fix the slow queries and hot paths, and add the metrics that show the difference. At Bluecopa I cut p95 latency on Go REST APIs by about 40%."
         },
         {
           "q": "Monolith or microservices?",
@@ -409,7 +409,7 @@
         {
           "h2": "Go in production, daily",
           "p": [
-            "Go is my main backend language. In my day job I build Go REST APIs that serve 1K+ requests per second and cut their p95 latency by about 40%. For Splink Pro I built a Go modular-monolith API on PostgreSQL that serves a Next.js console and an offline-first Flutter app on AWS. At Discovr.ai I built Go microservices that ingested 50K+ social posts a day across five platforms.",
+            "Go is my main backend language. At Bluecopa I build Go REST APIs that serve 1K+ requests per second and cut their p95 latency by about 40%. For Splink Pro I built a Go modular-monolith API on PostgreSQL that serves a Next.js console and an offline-first Flutter app on AWS. At Discovr.ai I built Go microservices that ingested 50K+ social posts a day across five platforms.",
             "That mix matters: I have written Go for request-heavy APIs, for a product with several clients sharing one backend, and for ingestion pipelines that have to keep up with external rate limits."
           ]
         },
@@ -438,8 +438,8 @@
       ],
       "projects": [
         {
-          "type": "Day job",
-          "name": "Current full-time role",
+          "type": "Current role",
+          "name": "Bluecopa",
           "text": "Go REST APIs at 1K+ RPS with about 40% lower p95 latency, shipped with Next.js features on bi-weekly releases."
         },
         {
