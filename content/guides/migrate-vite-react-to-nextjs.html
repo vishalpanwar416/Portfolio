@@ -1,0 +1,171 @@
+<!--meta
+{
+  "title": "Vite to Next.js Conversion: Migrate a React SPA Step by Step",
+  "description": "Convert a Vite + React SPA to the Next.js App Router in two stages: steps, routing, env variables, data fetching and what breaks along the way.",
+  "h1": "Converting a Vite + React app to Next.js (App Router)",
+  "summary": "Do it in two stages: first run the whole single-page app inside Next.js unchanged, then move routes to the App Router one at a time. Here are the steps, the Vite-to-Next.js mapping and the things that break.",
+  "category": "Next.js & SEO",
+  "date": "2026-12-27",
+  "services": ["nextjs-developer"],
+  "faq": [
+    { "q": "Should I convert my Vite React app to Next.js?", "a": "Convert when pages need to be found on Google, shared with link previews, or rendered fast on first load, and the content is public. If the app sits entirely behind a login, a Vite single-page app is simpler to build and host, and Next.js adds little." },
+    { "q": "Can I keep React Router when moving to Next.js?", "a": "Yes, as a first step. Mount the existing app in a client-only catch-all route and React Router keeps handling navigation. Then move routes into the app directory one at a time and remove React Router when the last one is gone." },
+    { "q": "What replaces VITE_ environment variables in Next.js?", "a": "Variables the browser needs are renamed from VITE_ to NEXT_PUBLIC_ and read as process.env.NEXT_PUBLIC_NAME instead of import.meta.env.VITE_NAME. Variables without the prefix are available only on the server, which is where secrets belong." }
+  ]
+}
+-->
+<p>Short answer: convert in two stages. <strong>Stage one</strong> swaps the build tool only: your whole single-page app runs inside Next.js as one client-only route, still using React Router, still deployed as static files. <strong>Stage two</strong> moves routes into the App Router one at a time, starting with the pages that need server rendering. The app works after every step, and you can stop at any point.</p>
+
+<p>Do this only if you need what Next.js adds: server-rendered HTML for search and link previews, per-page metadata, or server-side data fetching. An app that lives behind a login gains little. If you are still on Create React App and deciding where to go, read <a href="/guides/migrate-create-react-app">migrating off Create React App</a> first; this page assumes you are on Vite and have chosen Next.js.</p>
+
+<h2>What maps to what</h2>
+
+<table>
+<thead><tr><th>Vite + React Router</th><th>Next.js App Router</th></tr></thead>
+<tbody>
+<tr><td><code>index.html</code></td><td><code>app/layout.tsx</code> and the <code>metadata</code> export</td></tr>
+<tr><td><code>src/main.tsx</code> with <code>createRoot</code></td><td>Removed; Next.js mounts the app</td></tr>
+<tr><td><code>vite.config.ts</code></td><td><code>next.config.mjs</code></td></tr>
+<tr><td><code>import.meta.env.VITE_API_URL</code></td><td><code>process.env.NEXT_PUBLIC_API_URL</code></td></tr>
+<tr><td><code>import.meta.env.MODE</code>, <code>DEV</code>, <code>PROD</code></td><td><code>process.env.NODE_ENV</code></td></tr>
+<tr><td><code>&lt;Route path="/products/:id"&gt;</code></td><td><code>app/products/[id]/page.tsx</code></td></tr>
+<tr><td><code>useNavigate</code>, <code>useParams</code>, <code>useLocation</code></td><td><code>useRouter</code>, <code>useParams</code>, <code>usePathname</code>, <code>useSearchParams</code> from <code>next/navigation</code></td></tr>
+<tr><td><code>&lt;Link to="/x"&gt;</code></td><td><code>&lt;Link href="/x"&gt;</code> from <code>next/link</code></td></tr>
+<tr><td><code>React.lazy</code> per route</td><td>Automatic per route; <code>next/dynamic</code> for single components</td></tr>
+<tr><td><code>server.proxy</code></td><td><code>rewrites()</code> in the config</td></tr>
+<tr><td><code>import logo from "./logo.png"</code> (a URL string)</td><td>An object; use <code>logo.src</code> or <code>next/image</code></td></tr>
+<tr><td><code>public/</code></td><td><code>public/</code>, unchanged</td></tr>
+</tbody>
+</table>
+
+<h2>Stage one: run the SPA inside Next.js</h2>
+
+<p>Install Next.js next to Vite (<code>npm install next@latest</code>) and add a config that keeps the output static:</p>
+
+<pre><code>// next.config.mjs
+/** @type {import('next').NextConfig} */
+const nextConfig = {
+  output: "export", // static files only, same as a Vite build
+  distDir: "./dist", // keep the folder your host already serves
+};
+
+export default nextConfig;</code></pre>
+
+<p>Move what was in <code>index.html</code> into a root layout. Title, description and icons go in <code>metadata</code>; the global stylesheet is imported here:</p>
+
+<pre><code>// app/layout.tsx
+import type { Metadata } from "next";
+import "../src/index.css";
+
+export const metadata: Metadata = {
+  title: "My App",
+  description: "What used to live in index.html",
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    &lt;html lang="en"&gt;
+      &lt;body&gt;
+        &lt;div id="root"&gt;{children}&lt;/div&gt;
+      &lt;/body&gt;
+    &lt;/html&gt;
+  );
+}</code></pre>
+
+<p>Then mount the existing <code>App</code> component in an optional catch-all route, with server rendering switched off so that code using <code>window</code> or <code>BrowserRouter</code> keeps working:</p>
+
+<pre><code>// app/[[...slug]]/client.tsx
+"use client";
+
+import dynamic from "next/dynamic";
+
+const App = dynamic(() =&gt; import("../../src/App"), { ssr: false });
+
+export function ClientOnly() {
+  return &lt;App /&gt;;
+}
+
+// app/[[...slug]]/page.tsx
+import { ClientOnly } from "./client";
+
+export function generateStaticParams() {
+  return [{ slug: [""] }];
+}
+
+export default function Page() {
+  return &lt;ClientOnly /&gt;;
+}</code></pre>
+
+<p>Finish the swap:</p>
+
+<ol>
+<li>Rename <code>VITE_</code> variables to <code>NEXT_PUBLIC_</code> in the <code>.env</code> files and in the code (see the next section).</li>
+<li>Fix static image imports: add <code>.src</code> where the code expects a URL string.</li>
+<li>Change the scripts to <code>next dev</code>, <code>next build</code> and <code>next start</code>.</li>
+<li>Delete <code>index.html</code>, <code>src/main.tsx</code>, <code>vite.config.ts</code> and <code>vite-env.d.ts</code>, remove <code>vite/client</code> from the <code>types</code> in <code>tsconfig.json</code>, and let Next.js add its own settings on the first run.</li>
+<li>Add <code>.next</code> and <code>next-env.d.ts</code> to <code>.gitignore</code>, then uninstall Vite and its plugins.</li>
+</ol>
+
+<p>The build writes static files to <code>dist</code> as before. The export contains one <code>index.html</code> for the catch-all, so keep your host's "serve index.html for unknown paths" rule; deep links depend on it exactly as they did with Vite.</p>
+
+<h2>Environment variables</h2>
+
+<ul>
+<li>Only variables that start with <code>NEXT_PUBLIC_</code> reach the browser. They are inlined at build time, so changing one means rebuilding, the same as with Vite.</li>
+<li>Write the full name every time. <code>process.env.NEXT_PUBLIC_API_URL</code> is replaced at build; <code>process.env[name]</code> and destructuring are not, and come out <code>undefined</code> in the browser.</li>
+<li>Variables without the prefix exist only on the server. API keys that the SPA used to expose through a proxy can now stay in server code.</li>
+<li>Vite's <code>--mode staging</code> has no equivalent. Next.js loads <code>.env.development</code>, <code>.env.production</code> or <code>.env.test</code> by <code>NODE_ENV</code>, plus <code>.env</code> and <code>.env.local</code>. For staging, set the variables in the build environment instead of a mode file.</li>
+</ul>
+
+<h2>Stage two: move routes to the App Router</h2>
+
+<p>First remove <code>output: "export"</code> if any page needs rendering per request. From then on the app needs a Node.js server or a platform that runs Next.js, not a static host, so plan hosting before this step. If every page can be built ahead of time, you can keep the export and add <code>generateStaticParams</code> to dynamic routes.</p>
+
+<p>Then take one route, delete it from the React Router config and create it as a folder. A specific folder wins over the catch-all, so <code>/products/42</code> is served by the new page while every other URL still falls through to the old app:</p>
+
+<pre><code>// app/products/[id]/page.tsx (a Server Component: no "use client")
+import { notFound } from "next/navigation";
+
+type Product = { id: string; name: string; price: number };
+
+export default async function ProductPage({ params }: { params: Promise&lt;{ id: string }&gt; }) {
+  const { id } = await params;
+  const res = await fetch(`${process.env.API_URL}/products/${id}`, {
+    next: { revalidate: 60 }, // opt in to caching for 60 seconds
+  });
+  if (res.status === 404) notFound();
+  if (!res.ok) throw new Error(`Product API returned ${res.status}`);
+  const product: Product = await res.json();
+
+  return (
+    &lt;main&gt;
+      &lt;h1&gt;{product.name}&lt;/h1&gt;
+      &lt;p&gt;{product.price}&lt;/p&gt;
+    &lt;/main&gt;
+  );
+}</code></pre>
+
+<p>Points that catch people here:</p>
+
+<ul>
+<li><strong>Links between the two worlds.</strong> Inside the old app, a React Router <code>&lt;Link&gt;</code> to a migrated route stays in the client router and shows its not-found page. Change those links to plain <code>&lt;a href&gt;</code> or <code>next/link</code>.</li>
+<li><strong><code>params</code> is a Promise</strong> in current Next.js versions, so await it, as above.</li>
+<li><strong>Data fetching moves, but does not have to.</strong> <code>useEffect</code> with <code>fetch</code>, or TanStack Query, still works in a Client Component. Move a fetch into a Server Component when the page needs the data in its HTML. Caching defaults for <code>fetch</code> have changed between major versions, so state the behaviour you want explicitly and check the docs for your version.</li>
+<li><strong>The dev proxy becomes a rewrite.</strong> <code>{ source: "/api/:path*", destination: `${process.env.API_URL}/:path*` }</code> in <code>rewrites()</code> does what <code>server.proxy</code> did, and it also works in production. Rewrites do not run in a static export.</li>
+</ul>
+
+<h2>What breaks</h2>
+
+<ul>
+<li><strong>Browser globals during render.</strong> Once a component is no longer behind <code>ssr: false</code>, it is rendered on the server first, even with <code>"use client"</code>. Reading <code>window</code>, <code>document</code> or <code>localStorage</code> at module level or in the render body throws "window is not defined". Move the access into <code>useEffect</code> or an event handler.</li>
+<li><strong>Hydration mismatches.</strong> <code>Date.now()</code>, <code>Math.random()</code>, locale-dependent formatting and "is the user logged in" checks that differ between server and browser produce warnings and flicker.</li>
+<li><strong>Missing <code>"use client"</code>.</strong> Any file that uses state, effects, context or event handlers needs it at the top. Context providers go into one client <code>providers.tsx</code> that the layout wraps around <code>children</code>.</li>
+<li><strong>Libraries that touch <code>window</code> on import.</strong> Some chart, map and editor packages do. Load them with <code>next/dynamic</code> and <code>ssr: false</code> from a Client Component.</li>
+<li><strong>Vite-only features.</strong> <code>import.meta.glob</code>, <code>?raw</code> and <code>?url</code> imports, and SVG-as-component plugins have no direct equivalent. Replace them with explicit imports, files in <code>public/</code>, or bundler configuration for the bundler your Next.js version uses.</li>
+<li><strong>Auth stored in <code>localStorage</code>.</strong> The server cannot read it, so server-rendered pages cannot know who the user is. Pages that render private data on the server need the session in an <code>httpOnly</code> cookie. Pages that stay client-rendered can keep the current approach.</li>
+<li><strong>Tests.</strong> Vitest keeps working with its own small config; it does not need Vite to be your app's bundler.</li>
+</ul>
+
+<h2>When you are done</h2>
+
+<p>The migration is finished when the catch-all route and React Router are deleted. Before that, the public pages you moved first already get server-rendered HTML and their own metadata, which is usually the reason for the project. Go through the <a href="/guides/nextjs-seo-checklist">Next.js SEO checklist</a> for those pages (metadata, canonical URLs, sitemap), and keep old URLs identical so existing links and rankings carry over. If you would rather hand the conversion over, it is part of my <a href="/hire/nextjs-developer">Next.js development</a> work.</p>

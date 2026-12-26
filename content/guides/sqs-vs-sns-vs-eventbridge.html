@@ -1,0 +1,154 @@
+<!--meta
+{
+  "title": "SQS vs SNS vs EventBridge: Which AWS Service to Use",
+  "description": "Amazon SQS vs SNS vs EventBridge: queue, pub/sub or event bus. How each delivers messages, what they guarantee, and how to combine them, with Terraform.",
+  "h1": "Amazon SQS vs SNS vs EventBridge: which messaging service to use",
+  "summary": "SQS is a queue: one consumer group works through messages at its own pace. SNS is pub/sub: one message is pushed to many subscribers. EventBridge is an event bus that routes by content. Reliable designs usually put an SQS queue behind either of the other two.",
+  "category": "DevOps & cloud",
+  "date": "2026-12-27",
+  "services": ["aws-consultant", "backend-developer"],
+  "faq": [
+    { "q": "What is the difference between SQS and SNS?", "a": "SQS is a queue that stores messages until a consumer polls and deletes them, so each message is processed by one worker. SNS is a topic that pushes a copy of each message to every subscriber immediately and does not keep it for later. They are often used together: SNS fans out to several SQS queues." },
+    { "q": "Should I use SNS or EventBridge for events?", "a": "Use SNS for simple, high-volume fan-out to a known set of subscribers. Use EventBridge when you need to route on the content of the event, receive events from AWS services or SaaS partners, send to targets in other accounts, or archive and replay events." },
+    { "q": "Does SQS guarantee exactly-once delivery?", "a": "Standard queues deliver at least once, so a message can arrive twice and consumers must be idempotent. FIFO queues add ordering within a message group and deduplication of sends within a short window, but a consumer that fails before deleting a message will still see it again." }
+  ]
+}
+-->
+<p>Short answer: use <strong>SQS</strong> when one service hands work to another and the work must not be lost: a queue that buffers messages until a worker has processed them. Use <strong>SNS</strong> when one event needs to reach several subscribers at once. Use <strong>EventBridge</strong> when events need routing by their content, come from AWS services or SaaS tools, or cross team and account boundaries. They are not competitors so much as layers: the common production design is SNS or EventBridge for routing, with an SQS queue in front of every consumer.</p>
+
+<h2>Side by side</h2>
+
+<table>
+<thead><tr><th></th><th>SQS</th><th>SNS</th><th>EventBridge</th></tr></thead>
+<tbody>
+<tr><td>Model</td><td>Queue</td><td>Pub/sub topic</td><td>Event bus with rules</td></tr>
+<tr><td>Delivery</td><td>Consumers pull (poll)</td><td>Pushed to every subscriber</td><td>Pushed to the targets of matching rules</td></tr>
+<tr><td>Who gets a message</td><td>One consumer</td><td>Every subscription, optionally filtered</td><td>Every rule whose pattern matches</td></tr>
+<tr><td>Stores messages</td><td>Yes, until deleted or retention expires (up to 14 days)</td><td>No; retries delivery, then drops or dead-letters</td><td>No; retries delivery, then drops or dead-letters. Optional archive for replay</td></tr>
+<tr><td>Filtering</td><td>None; the consumer gets everything</td><td>Filter policy per subscription</td><td>Pattern matching on any field of the event</td></tr>
+<tr><td>Ordering</td><td>FIFO queues, per message group</td><td>FIFO topics, to FIFO queues</td><td>Not guaranteed</td></tr>
+<tr><td>Typical targets</td><td>Your workers, Lambda</td><td>SQS, Lambda, HTTPS, email, SMS, mobile push</td><td>Lambda, SQS, SNS, Step Functions, ECS tasks, API destinations, other buses</td></tr>
+<tr><td>Sources</td><td>Your code</td><td>Your code, some AWS services</td><td>Your code, most AWS services, SaaS partners, schedules</td></tr>
+</tbody>
+</table>
+
+<h2>SQS: a buffer between a producer and its workers</h2>
+
+<p>A producer sends a message; it sits in the queue until a consumer receives it, does the work and deletes it. While a consumer holds a message it is hidden from others for the <strong>visibility timeout</strong>. If the consumer crashes or runs out of time, the message reappears and another worker picks it up. After a configured number of failed receives it moves to a dead-letter queue.</p>
+
+<p>This gives you three things nothing else on this page does: the consumer sets the pace, a backlog during a spike or an outage is kept safely, and you scale by adding workers. The trade-offs to design for:</p>
+
+<ul>
+<li><strong>At-least-once delivery.</strong> A standard queue can deliver a message twice, and a slow worker whose visibility timeout expires guarantees it. Make consumers idempotent; the technique in <a href="/guides/api-idempotency-keys">idempotency keys</a> applies directly.</li>
+<li><strong>One logical consumer.</strong> Two different services reading one queue will steal each other's messages. Each consumer needs its own queue.</li>
+<li><strong>FIFO only when needed.</strong> FIFO queues keep order within a message group and deduplicate sends, in exchange for lower throughput and a higher price. Use them when order matters for correctness, such as updates to one account, not by default.</li>
+</ul>
+
+<h2>SNS: fan-out</h2>
+
+<p>A publisher sends one message to a topic and SNS pushes a copy to every subscription. The publisher does not know who is listening, so adding a consumer needs no change to it. SNS is fast, simple and handles very high volume. It also reaches endpoints the others do not: SMS, email and mobile push.</p>
+
+<p>What it does not do is hold messages for a subscriber that is down. It retries, and once the retry policy is exhausted the message is gone unless the subscription has a dead-letter queue. That is why the standard pattern is to subscribe an SQS queue per consumer rather than the consumer itself:</p>
+
+<pre><code>resource "aws_sns_topic" "orders" {
+  name = "orders"
+}
+
+resource "aws_sqs_queue" "billing_dlq" {
+  name = "billing-dlq"
+}
+
+resource "aws_sqs_queue" "billing" {
+  name                       = "billing"
+  visibility_timeout_seconds = 120
+
+  redrive_policy = jsonencode({
+    deadLetterTargetArn = aws_sqs_queue.billing_dlq.arn
+    maxReceiveCount     = 5
+  })
+}
+
+resource "aws_sns_topic_subscription" "billing" {
+  topic_arn            = aws_sns_topic.orders.arn
+  protocol             = "sqs"
+  endpoint             = aws_sqs_queue.billing.arn
+  raw_message_delivery = true
+
+  filter_policy = jsonencode({
+    event_type = ["order.paid", "order.refunded"]
+  })
+}
+
+resource "aws_sqs_queue_policy" "billing" {
+  queue_url = aws_sqs_queue.billing.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "sns.amazonaws.com" }
+      Action    = "sqs:SendMessage"
+      Resource  = aws_sqs_queue.billing.arn
+      Condition = { ArnEquals = { "aws:SourceArn" = aws_sns_topic.orders.arn } }
+    }]
+  })
+}</code></pre>
+
+<p>The filter policy here matches a message attribute named <code>event_type</code>, so the billing queue only receives the events it cares about. The queue policy is the piece people forget: without it SNS is not allowed to send to the queue and messages vanish silently. Repeat the queue, subscription and policy for each consumer: shipping, email, analytics.</p>
+
+<h2>EventBridge: routing by content</h2>
+
+<p>EventBridge is a bus. Producers put events on it as JSON with a <code>source</code>, a <code>detail-type</code> and a <code>detail</code> body. Rules match events against a pattern and send them to targets. The pattern can look at any field in the body:</p>
+
+<pre><code>{
+  "source": ["app.orders"],
+  "detail-type": ["OrderPaid"],
+  "detail": {
+    "country": ["IN"],
+    "amount": [{ "numeric": ["&gt;=", 10000] }]
+  }
+}</code></pre>
+
+<p>That rule receives paid orders from India of at least 10,000, and nothing else, without the producer or consumer writing filter code. Beyond routing, EventBridge has things the other two lack:</p>
+
+<ul>
+<li><strong>Events from AWS itself.</strong> An ECS task stopped, an S3 object was created, a CodePipeline run failed: these arrive on the default bus and you write rules for them.</li>
+<li><strong>SaaS sources and HTTP targets.</strong> Partner integrations deliver third-party events to a bus, and API destinations call an external HTTP API with retries and rate limiting.</li>
+<li><strong>Cross-account routing.</strong> A rule can forward to a bus in another account, which suits an organisation where each team owns an account.</li>
+<li><strong>Archive and replay.</strong> Keep events and send them through the bus again after fixing a consumer bug.</li>
+<li><strong>Scheduling.</strong> EventBridge Scheduler triggers targets on a cron or one-off schedule.</li>
+</ul>
+
+<p>The costs: it is typically priced higher per event than SNS, delivery latency is usually a little higher, ordering is not guaranteed, and each rule has a small limit on targets. For a plain "tell these four queues" fan-out at high volume, SNS is the simpler and cheaper tool. Check the current pricing pages with your own volume, since the difference only matters at scale.</p>
+
+<p>Like SNS, EventBridge does not buffer for a slow consumer. Target an SQS queue and let the consumer read from that.</p>
+
+<h2>How they combine</h2>
+
+<table>
+<thead><tr><th>Need</th><th>Design</th></tr></thead>
+<tbody>
+<tr><td>Run a job in the background</td><td>API &rarr; SQS &rarr; worker</td></tr>
+<tr><td>One event, several internal consumers</td><td>Service &rarr; SNS topic &rarr; one SQS queue per consumer</td></tr>
+<tr><td>Many event types, consumers that want subsets</td><td>Services &rarr; EventBridge bus &rarr; rules &rarr; one SQS queue per consumer</td></tr>
+<tr><td>React to something that happened in AWS</td><td>Default bus &rarr; rule &rarr; Lambda or SQS</td></tr>
+<tr><td>Text or push a user</td><td>SNS directly, or a provider behind a queue</td></tr>
+<tr><td>Run something every night</td><td>EventBridge Scheduler &rarr; Lambda or ECS task</td></tr>
+</tbody>
+</table>
+
+<p>In every row where work must not be lost, a queue sits in front of the consumer. The router decides who should hear about an event; the queue makes sure they do, even if they are down for an hour. A full example of this shape is in <a href="/guides/design-notification-system">designing a notification system</a>.</p>
+
+<p>One caution on scale of ambition: if you have a single service and a PostgreSQL database, you may not need any of these yet. A jobs table gives you transactional enqueueing with nothing new to operate; see <a href="/guides/background-jobs-postgres-queue">background jobs with a PostgreSQL queue</a>.</p>
+
+<h2>The decision rule</h2>
+
+<ul>
+<li>Pick <strong>SQS</strong> when there is one consumer for the work, the consumer must control its own pace, and messages must survive the consumer being down. Add a dead-letter queue every time.</li>
+<li>Pick <strong>SNS</strong> when one message goes to several subscribers, filtering on a few attributes is enough, volume is high or latency matters, or you need SMS, email or mobile push. Put SQS behind it for anything important.</li>
+<li>Pick <strong>EventBridge</strong> when routing depends on the event body, the events come from AWS services or SaaS partners, consumers live in other accounts, or you want archive and replay. Put SQS behind it as well.</li>
+<li>If strict ordering is a requirement, that decides it: SQS FIFO, optionally fed by an SNS FIFO topic.</li>
+<li>Unsure between SNS and EventBridge for your own application events? Start with SNS to SQS if you have a few event types and consumers; choose EventBridge if you expect many event types and consumers you do not control.</li>
+</ul>
+
+<p>If you want an event-driven setup on AWS designed and written in Terraform, with retries and dead-letter queues that someone actually monitors, <a href="/hire/aws-consultant">I take that on as a freelance AWS consultant</a>.</p>

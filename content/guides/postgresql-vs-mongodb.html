@@ -1,0 +1,115 @@
+<!--meta
+{
+  "title": "PostgreSQL vs MongoDB: Which Database for a New Product?",
+  "description": "PostgreSQL or MongoDB for a new product: data model, transactions, flexible fields with JSONB, scaling and operations, with a clear rule for choosing.",
+  "h1": "PostgreSQL vs MongoDB for a new product",
+  "summary": "Most products have relational data, and PostgreSQL handles it plus flexible JSON fields in one database. MongoDB fits when the data really is self-contained documents or you need built-in sharding early.",
+  "category": "Backend",
+  "date": "2026-12-27",
+  "services": ["backend-developer", "saas-developer"],
+  "faq": [
+    { "q": "Is MongoDB faster than PostgreSQL?", "a": "Neither is faster in general. Reading one self-contained document by id is very fast in MongoDB; queries that join, aggregate or filter across entities usually favour PostgreSQL. Indexes and data model matter far more than the engine, so test your own queries." },
+    { "q": "Can PostgreSQL store JSON like MongoDB?", "a": "Yes. A jsonb column stores a document, a GIN index makes it searchable, and you can mix it with normal typed columns and foreign keys in the same table. It covers most reasons teams reach for a document database." },
+    { "q": "Does MongoDB support transactions?", "a": "Yes, multi-document ACID transactions work on replica sets and sharded clusters. They cost more than single-document writes and have time limits, so a MongoDB model should keep data that changes together in one document where it can." }
+  ]
+}
+-->
+<p>Short answer: for a new product, <strong>pick PostgreSQL unless you can name the reason you need MongoDB</strong>. Users, orders, subscriptions, invoices and permissions are related records, and a relational database with constraints and transactions keeps them correct with the least code. PostgreSQL's <code>jsonb</code> type covers the "some fields vary per record" case. Pick <strong>MongoDB</strong> when your core data is self-contained documents read and written whole, when the shape varies widely by record, or when you know you need to shard writes across machines early.</p>
+
+<p>"We don't know the schema yet" is not a reason to choose a document database. You will have a schema either way; the choice is whether the database enforces it or every piece of application code does.</p>
+
+<h2>Side by side</h2>
+
+<table>
+<thead><tr><th></th><th>PostgreSQL</th><th>MongoDB</th></tr></thead>
+<tbody>
+<tr><td>Data model</td><td>Tables, rows, foreign keys; <code>jsonb</code> for flexible parts</td><td>Collections of BSON documents, nested as deep as you like</td></tr>
+<tr><td>Schema</td><td>Enforced by the database; changed with migrations</td><td>Flexible by default; optional validation rules per collection</td></tr>
+<tr><td>Relations</td><td>Joins are the normal case and well optimised</td><td>Embed related data, or reference and use <code>$lookup</code></td></tr>
+<tr><td>Transactions</td><td>Across any rows and tables, the default way of working</td><td>Atomic per document; multi-document transactions available at extra cost</td></tr>
+<tr><td>Integrity</td><td>Foreign keys, unique and check constraints</td><td>Unique indexes; references are not checked</td></tr>
+<tr><td>Scaling writes</td><td>One primary; sharding needs an extension or application logic</td><td>Sharding built in, chosen by a shard key</td></tr>
+<tr><td>High availability</td><td>Replicas plus failover from your managed service or a tool you run</td><td>Replica sets with automatic failover built in</td></tr>
+<tr><td>Extras in the same database</td><td>Full-text search, PostGIS, pgvector, many extensions</td><td>Aggregation pipeline, change streams, search and vectors on Atlas</td></tr>
+<tr><td>Licence and hosting</td><td>Open source; managed by every major cloud</td><td>Server Side Public License; Atlas, or run it yourself</td></tr>
+</tbody>
+</table>
+
+<h2>Why relational fits most products</h2>
+
+<p>Consider the first feature that touches two entities: placing an order reduces stock. In PostgreSQL the stock check, the stock change and the new order succeed or fail together, and the database refuses an order that points at a product that does not exist:</p>
+
+<pre><code>BEGIN;
+UPDATE products SET stock = stock - 1 WHERE id = 1 AND stock &gt;= 1;
+-- 0 rows updated means sold out: ROLLBACK instead of inserting
+INSERT INTO orders (product_id, qty) VALUES (1, 1);
+COMMIT;</code></pre>
+
+<p>In MongoDB you either embed everything that changes together in one document, which works when it has one natural owner, or you use a multi-document transaction and accept its overhead, or you write compensation code for the half-finished case. Each is workable. None is free, and the bugs they cause are the quiet kind: an order for a deleted product, a counter that drifts.</p>
+
+<p>The second pressure is questions you did not plan for. "Revenue per plan per month for customers who joined through a referral" is one SQL query over tables you already have. In a document model shaped around how the app reads data, a new question often means an aggregation pipeline across collections that were not designed to be joined, or a data migration.</p>
+
+<h2>Flexible fields without leaving PostgreSQL</h2>
+
+<p>The usual argument for MongoDB is that records differ: a T-shirt has a size and colour, a mug has a capacity. PostgreSQL handles that with a <code>jsonb</code> column beside the typed ones:</p>
+
+<pre><code>CREATE TABLE products (
+  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  sku         text NOT NULL UNIQUE,
+  name        text NOT NULL,
+  price_cents integer NOT NULL CHECK (price_cents &gt;= 0),
+  stock       integer NOT NULL CHECK (stock &gt;= 0),
+  attrs       jsonb NOT NULL DEFAULT '{}'
+);
+
+CREATE INDEX products_attrs_idx ON products USING gin (attrs jsonb_path_ops);
+
+SELECT id, name, attrs-&gt;&gt;'size' AS size
+FROM products
+WHERE attrs @&gt; '{"color": "red"}';</code></pre>
+
+<p>The containment query uses the GIN index. The fields every product has stay typed and constrained; only the variable part is free-form. The same query in MongoDB is shorter, and every field is flexible:</p>
+
+<pre><code>db.products.find({ "attrs.color": "red" }, { name: 1, "attrs.size": 1 })</code></pre>
+
+<p>Keep <code>jsonb</code> for data that really varies. If you filter or join on a key in every query, promote it to a column. More on that in <a href="/guides/postgresql-indexing-for-api-developers">PostgreSQL indexing for API developers</a>.</p>
+
+<h2>Where MongoDB is the better fit</h2>
+
+<ul>
+<li><strong>Self-contained documents.</strong> Content with nested blocks, product catalogues with deep per-category structure, form builders, game state, device configurations: each record is loaded and saved whole and rarely joined to others. One read returns everything, with no joins to assemble.</li>
+<li><strong>Widely varying shapes.</strong> When ingesting events or records from many sources whose fields you do not control, a document store accepts them as they come.</li>
+<li><strong>Write volume beyond one machine.</strong> MongoDB shards natively. You choose a shard key and the cluster spreads data and routes queries. Doing the same in PostgreSQL means an extension such as Citus, a distributed PostgreSQL-compatible service, or sharding in the application. Be honest about whether you are near this: a single well-indexed PostgreSQL primary carries most products for years.</li>
+<li><strong>A team that already knows it.</strong> People who model well in MongoDB, with embedding decided by access pattern and indexes planned, will ship sooner than the same people learning SQL under deadline.</li>
+</ul>
+
+<p>Two limits to design around: a single document has a maximum size of 16 MB, so arrays that grow without bound (comments on a post, events on a device) must go in their own collection; and embedded copies of shared data, such as a customer's name inside each order, have to be updated everywhere when the source changes.</p>
+
+<h2>Operations and cost</h2>
+
+<p>PostgreSQL is available as a managed service from AWS, Google Cloud, Azure and many smaller providers, and the skills transfer between them. The work it asks of you is connection pooling, watching vacuum on busy tables, and careful schema changes; see <a href="/guides/zero-downtime-database-migrations">zero-downtime database migrations</a>.</p>
+
+<p>MongoDB is easiest on Atlas, its own managed service. Other "MongoDB-compatible" cloud databases implement the API to varying degrees, so test your queries before assuming they are interchangeable. Schema changes are not free either: without migrations, old and new document shapes live side by side and the code must handle both until you backfill.</p>
+
+<p>Prices for both depend on instance size, storage and region, so compare the providers' current pricing pages for your expected data size, not a blog post's figure.</p>
+
+<h2>How to choose</h2>
+
+<p>Pick <strong>PostgreSQL</strong> when:</p>
+<ul>
+<li>the product has users, accounts, payments, bookings or anything else where records refer to each other;</li>
+<li>money or stock is involved and partial writes are not acceptable;</li>
+<li>you will want reports and ad-hoc questions over the data;</li>
+<li>only part of each record is free-form, which <code>jsonb</code> covers;</li>
+<li>you want search, geo or vector queries without a second system.</li>
+</ul>
+
+<p>Pick <strong>MongoDB</strong> when:</p>
+<ul>
+<li>the main entity is a document read and written as a unit, with few cross-document rules;</li>
+<li>record shapes vary too much for columns plus one JSON field;</li>
+<li>you have a concrete, near-term need to shard writes;</li>
+<li>the team has real MongoDB modelling experience.</li>
+</ul>
+
+<p>If both lists partly apply, start with PostgreSQL: moving a few document-shaped tables out later is easier than adding relations and transactions to a document model. If you want help with a data model for a new product, see my <a href="/hire/backend-developer">backend development</a> work.</p>

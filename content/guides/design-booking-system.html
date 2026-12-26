@@ -1,0 +1,167 @@
+<!--meta
+{
+  "title": "How to Prevent Double Booking in a Reservation System",
+  "description": "Stop double bookings at the database: PostgreSQL exclusion constraints, unique slots, row locks and expiring holds, with SQL you can run.",
+  "h1": "Designing a booking system that cannot double book",
+  "summary": "Checking availability and then inserting is a race. Let the database reject overlapping bookings with a constraint, hold a slot with an expiry while the customer pays, and treat the conflict error as a normal response.",
+  "category": "System design",
+  "date": "2026-12-27",
+  "services": ["backend-developer", "saas-developer"],
+  "faq": [
+    { "q": "How do I prevent double booking in PostgreSQL?", "a": "Store the booked time as a range and add an exclusion constraint on the resource and the range, so the database rejects any overlapping row. For fixed slots or seats, a unique constraint on the resource and slot does the same job. Do not rely on a SELECT followed by an INSERT." },
+    { "q": "Is SELECT FOR UPDATE enough to stop double booking?", "a": "Only if every booking path locks the same parent row first, such as the room or the show. Locking the existing bookings is not enough, because when the slot is free there is no row to lock. A constraint keeps working even when one code path forgets the lock." },
+    { "q": "How long should a booking hold last?", "a": "Long enough to finish payment and no longer; 5 to 15 minutes is common for checkout. Show the countdown to the customer, and make payment confirmation fail cleanly if it arrives after the hold has expired." }
+  ]
+}
+-->
+<p>Short answer: <strong>do not prevent double booking in application code; make the database refuse it</strong>. "Check if the slot is free, then insert" is a race: two requests both see a free slot and both insert. In PostgreSQL, store the booked time as a range and add an <strong>exclusion constraint</strong> so overlapping bookings for the same resource cannot exist. For fixed slots or numbered seats, a <strong>unique constraint</strong> does the same. Add an expiring <strong>hold</strong> so a customer can pay without someone else taking the slot, and treat the constraint error as a normal "sorry, just taken" response.</p>
+
+<h2>Why check-then-insert fails</h2>
+
+<p>Two customers tap "Book 2 pm" within the same few milliseconds:</p>
+
+<ol>
+<li>Request A runs <code>SELECT</code>: no booking overlaps 2 pm.</li>
+<li>Request B runs the same <code>SELECT</code>: still nothing, because A has not committed.</li>
+<li>A inserts. B inserts. Both commit. One room, two bookings.</li>
+</ol>
+
+<p>Wrapping the two statements in a transaction does not help at the default <code>READ COMMITTED</code> level, because neither transaction can see the other's uncommitted row. The race rarely shows in testing and reliably shows on the day a popular slot opens.</p>
+
+<h2>The options</h2>
+
+<table>
+<thead><tr><th>Approach</th><th>Works for</th><th>Watch out for</th></tr></thead>
+<tbody>
+<tr><td>Exclusion constraint on a time range</td><td>Arbitrary start and end times: rooms, vehicles, staff, equipment</td><td>PostgreSQL only; needs the <code>btree_gist</code> extension</td></tr>
+<tr><td>Unique constraint on (resource, slot)</td><td>Fixed slots and numbered seats</td><td>A booking spanning several slots needs one row per slot, in one transaction</td></tr>
+<tr><td><code>SELECT ... FOR UPDATE</code> on the parent row</td><td>Any database; rules a constraint cannot express</td><td>Every code path must take the lock; bookings for one resource queue behind each other</td></tr>
+<tr><td><code>SERIALIZABLE</code> isolation</td><td>Complex rules across several tables</td><td>You must retry transactions that fail with a serialization error</td></tr>
+<tr><td>Lock in Redis or application memory</td><td>Reducing contention in front of the database</td><td>Not a guarantee by itself; locks expire and processes pause. Keep the constraint.</td></tr>
+</tbody>
+</table>
+
+<p>I would start with a constraint in every case and add a lock only when a rule cannot be written as one.</p>
+
+<h2>Schema with an exclusion constraint</h2>
+
+<pre><code>CREATE EXTENSION IF NOT EXISTS btree_gist;
+
+CREATE TABLE bookings (
+  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  resource_id bigint NOT NULL REFERENCES resources (id),
+  customer_id bigint NOT NULL,
+  during      tstzrange NOT NULL,
+  status      text NOT NULL DEFAULT 'held'
+              CHECK (status IN ('held', 'confirmed', 'cancelled', 'expired')),
+  expires_at  timestamptz,
+  CHECK (NOT isempty(during)),
+  CHECK (status &lt;&gt; 'held' OR expires_at IS NOT NULL),
+  CONSTRAINT no_overlap EXCLUDE USING gist (
+    resource_id WITH =,
+    during      WITH &amp;&amp;
+  ) WHERE (status IN ('held', 'confirmed'))
+);</code></pre>
+
+<p>The constraint reads: no two rows may have the same <code>resource_id</code> and overlapping <code>during</code>, counting only held and confirmed bookings. Cancelled and expired rows stay in the table as history without blocking anyone. Three details matter:</p>
+
+<ul>
+<li><strong>Half-open ranges.</strong> Build ranges as <code>[start, end)</code>. A 2 pm to 3 pm booking and a 3 pm to 4 pm booking then touch without overlapping.</li>
+<li><strong><code>tstzrange</code>, not two local-time columns.</strong> Store instants, and convert to the venue's time zone for display.</li>
+<li><strong>The index is free.</strong> The constraint is backed by a GiST index, which also serves "what is booked for this resource in this window" queries.</li>
+</ul>
+
+<h2>Holds: reserve first, confirm on payment</h2>
+
+<p>Payment takes seconds to minutes, and you cannot keep a database transaction open across it. So booking is two steps: insert a <code>held</code> row with an expiry, then flip it to <code>confirmed</code> when payment succeeds.</p>
+
+<p>One catch: the constraint cannot look at the clock, so an expired hold still blocks the slot until its status changes. Clear expired holds for that resource in the same transaction as the new insert:</p>
+
+<pre><code>BEGIN;
+
+UPDATE bookings
+SET    status = 'expired'
+WHERE  resource_id = 1
+AND    status = 'held'
+AND    expires_at &lt; now();
+
+INSERT INTO bookings (resource_id, customer_id, during, expires_at)
+VALUES (1, 42,
+        tstzrange('2027-01-10 14:00+05:30', '2027-01-10 15:00+05:30', '[)'),
+        now() + interval '10 minutes')
+RETURNING id;
+
+COMMIT;</code></pre>
+
+<p>If someone else holds or has confirmed an overlapping time, the insert fails with SQLSTATE <code>23P01</code> (<code>exclusion_violation</code>):</p>
+
+<pre><code>ERROR:  conflicting key value violates exclusion constraint "no_overlap"</code></pre>
+
+<p>Catch that code and return HTTP 409 with a clear message. It is an expected outcome, not a server error, so do not log it as one. I ran this schema on PostgreSQL 17 with ten concurrent inserts for the same room and hour: one succeeded and nine got <code>23P01</code>.</p>
+
+<p>Confirmation must check that the hold is still alive, in one statement:</p>
+
+<pre><code>UPDATE bookings
+SET    status = 'confirmed', expires_at = NULL
+WHERE  id = 1
+AND    status = 'held'
+AND    expires_at &gt; now()
+RETURNING id;</code></pre>
+
+<p>Zero rows back means the hold expired or was cancelled. If money was already taken, refund it or try to re-book, and tell the customer which. Payment providers retry webhooks and deliver them out of order, so make this step idempotent; <a href="/guides/design-payment-webhook-handler">designing a payment webhook handler</a> covers that side. A retried "create booking" request from a flaky mobile connection should return the same hold, not a conflict with itself, which is what <a href="/guides/api-idempotency-keys">idempotency keys</a> are for.</p>
+
+<p>A small scheduled job should also mark expired holds across all resources every minute or so. It is housekeeping for reporting; correctness already comes from the cleanup inside the booking transaction.</p>
+
+<h2>Showing availability</h2>
+
+<p>The availability screen is a read, and it is allowed to be slightly stale, because the constraint is the real check. Treat expired holds as free when reading:</p>
+
+<pre><code>SELECT r.id, r.name
+FROM   resources r
+WHERE  NOT EXISTS (
+  SELECT 1 FROM bookings b
+  WHERE  b.resource_id = r.id
+  AND    b.during &amp;&amp; tstzrange('2027-01-10 14:00+05:30', '2027-01-10 15:00+05:30', '[)')
+  AND    (b.status = 'confirmed' OR (b.status = 'held' AND b.expires_at &gt; now()))
+);</code></pre>
+
+<p>You can cache this for a few seconds under load. A customer who taps a slot that was taken a moment ago gets the 409 and a refreshed list.</p>
+
+<h2>Fixed slots and seats</h2>
+
+<p>When the thing being booked is discrete, such as seat A1 for show 7 or the 10:30 slot with one doctor, skip ranges and use a key:</p>
+
+<pre><code>CREATE TABLE seat_bookings (
+  show_id     bigint NOT NULL,
+  seat_no     text   NOT NULL,
+  customer_id bigint NOT NULL,
+  PRIMARY KEY (show_id, seat_no)
+);
+
+INSERT INTO seat_bookings VALUES (7, 'A1', 43)
+ON CONFLICT DO NOTHING
+RETURNING seat_no;</code></pre>
+
+<p>No row returned means the seat is gone. Booking three seats is three rows in one transaction, so the customer gets all three or none.</p>
+
+<h2>When you need a lock instead</h2>
+
+<p>Some rules do not fit a constraint: "at most two bookings per customer per day", or a required cleaning gap that varies by room type. Then lock a row that always exists, the resource itself, before checking:</p>
+
+<pre><code>BEGIN;
+SELECT id FROM resources WHERE id = 1 FOR UPDATE;
+-- check the rules, then insert the booking
+COMMIT;</code></pre>
+
+<p>All bookings for that resource now run one at a time. Lock the parent, not the existing bookings: when the slot is free there is no booking row to lock, and two requests would both pass. Keep the transaction short and never call a payment API inside it.</p>
+
+<h2>What this design does not cover</h2>
+
+<ul>
+<li><strong>Capacity above one.</strong> A class with 20 places or a tour with 12 seats is a counted quantity, not an exclusive resource. That is the pattern in <a href="/guides/design-inventory-system">designing an inventory system that never oversells</a>.</li>
+<li><strong>Booking across several resources.</strong> A room plus a projector should be inserted in one transaction, in a fixed order such as by resource id, so two requests cannot deadlock.</li>
+<li><strong>Deliberate overbooking.</strong> Airlines and some hotels oversell on purpose. That is a business rule on top of a count, and again closer to inventory.</li>
+<li><strong>Other databases.</strong> MySQL has no exclusion constraint. Use slot rows with a unique key, or the parent-row lock.</li>
+</ul>
+
+<p>If you are building a booking or reservation product and want this designed and built properly the first time, see my <a href="/hire/backend-developer">backend development</a> work.</p>

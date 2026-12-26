@@ -1,0 +1,171 @@
+<!--meta
+{
+  "title": "WebSockets vs SSE vs Long Polling: Which One to Use",
+  "description": "WebSockets, Server-Sent Events or long polling for real-time updates: how each works, what breaks in production, and a clear rule for choosing.",
+  "h1": "WebSockets vs Server-Sent Events vs long polling for real-time updates",
+  "summary": "Use Server-Sent Events when the server pushes and the client only listens, WebSockets when both sides talk often, and long polling as the fallback that works everywhere. Here is what each costs to run.",
+  "category": "Backend",
+  "date": "2026-12-27",
+  "services": ["backend-developer", "nextjs-developer"],
+  "faq": [
+    { "q": "Is SSE better than WebSockets?", "a": "For one-way updates such as notifications, live scores, progress bars and streamed AI responses, yes: it is plain HTTP, reconnects by itself and passes through proxies easily. For chat with typing indicators, collaborative editing or games, WebSockets are the right tool because the client sends as often as the server." },
+    { "q": "Do WebSockets work behind a load balancer?", "a": "Yes, if the load balancer supports the HTTP upgrade and its idle timeout is longer than your heartbeat interval. With several application instances you also need a shared pub/sub layer, such as Redis, so a message reaches users connected to other instances." },
+    { "q": "Is long polling still used?", "a": "Yes, as a fallback when a network blocks long-lived connections, and for updates that arrive rarely. It works over any HTTP stack, at the cost of a new request per message and more work per connected user." }
+  ]
+}
+-->
+<p>Short answer: if the server pushes updates and the client only listens, use <strong>Server-Sent Events (SSE)</strong>. That covers notifications, dashboards, order status, progress bars and streamed AI responses, which is most "real-time" features. Use <strong>WebSockets</strong> when the client also sends frequently and latency matters in both directions: chat with typing indicators, collaborative editing, multiplayer games. Use <strong>long polling</strong> as a fallback for networks that break long-lived connections, or when updates are rare and you want nothing beyond ordinary HTTP requests.</p>
+
+<p>Many teams reach for WebSockets first because the name is familiar. For one-way updates that is extra work: a second protocol, your own reconnect logic and your own heartbeat, to carry messages a plain HTTP response could have streamed.</p>
+
+<h2>Side by side</h2>
+
+<table>
+<thead><tr><th></th><th>Long polling</th><th>Server-Sent Events</th><th>WebSockets</th></tr></thead>
+<tbody>
+<tr><td>Direction</td><td>Server to client, one response per request</td><td>Server to client, one long response</td><td>Both ways on one connection</td></tr>
+<tr><td>Protocol</td><td>Plain HTTP</td><td>Plain HTTP, <code>text/event-stream</code></td><td>HTTP upgrade, then its own framing</td></tr>
+<tr><td>Data</td><td>Anything</td><td>UTF-8 text</td><td>Text or binary</td></tr>
+<tr><td>Reconnect</td><td>Built into the loop</td><td>Automatic in the browser, with <code>Last-Event-ID</code></td><td>You write it</td></tr>
+<tr><td>Client sends data by</td><td>A normal HTTP request</td><td>A normal HTTP request</td><td>The same connection</td></tr>
+<tr><td>Custom headers from the browser</td><td>Yes</td><td>Not with <code>EventSource</code>; use cookies or a fetch-based stream</td><td>No; use cookies or send a token as the first message</td></tr>
+<tr><td>Proxies and firewalls</td><td>Always works</td><td>Works when response buffering is off</td><td>Needs upgrade support and long idle timeouts</td></tr>
+<tr><td>Overhead per message</td><td>A full request and response</td><td>A few bytes of framing</td><td>A few bytes of framing</td></tr>
+</tbody>
+</table>
+
+<h2>Server-Sent Events: one-way push over plain HTTP</h2>
+
+<p>The client makes one GET request and the server keeps the response open, writing an event whenever something happens. A complete server in Node.js needs no library:</p>
+
+<pre><code>import http from "node:http";
+
+const clients = new Set();
+
+http.createServer((req, res) =&gt; {
+  if (req.url !== "/events") return res.writeHead(404).end();
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache",
+    "X-Accel-Buffering": "no", // tell nginx not to buffer this response
+  });
+  res.write("retry: 3000\n\n"); // reconnect delay for the browser, in ms
+  clients.add(res);
+  const ping = setInterval(() =&gt; res.write(": ping\n\n"), 25_000);
+  req.on("close", () =&gt; {
+    clearInterval(ping);
+    clients.delete(res);
+  });
+}).listen(8080);
+
+let id = 0;
+export function publish(event, data) {
+  const frame = `id: ${++id}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const res of clients) res.write(frame);
+}</code></pre>
+
+<p>The browser side is a few lines, and it reconnects by itself when the connection drops:</p>
+
+<pre><code>const es = new EventSource("/events");
+es.addEventListener("order", (e) =&gt; {
+  const order = JSON.parse(e.data);
+  console.log(e.lastEventId, order.status);
+});</code></pre>
+
+<p>On reconnect the browser sends the last <code>id</code> it saw in a <code>Last-Event-ID</code> header. If the server keeps recent events, in memory or in a Redis stream, it can replay what the client missed. The example above does not do that; a production version should, or the client should refetch current state after every reconnect.</p>
+
+<p>What to watch for:</p>
+
+<ul>
+<li><strong>Connection limit on HTTP/1.1.</strong> Browsers allow about six connections per origin, shared across tabs, and each SSE stream holds one. Serve SSE over HTTP/2, where streams share one connection, and the problem goes away.</li>
+<li><strong>Buffering.</strong> A proxy that buffers responses will hold your events until the buffer fills. Turn it off for the stream path; the same goes for compression middleware that waits for a full chunk.</li>
+<li><strong>Authentication.</strong> <code>EventSource</code> cannot set an <code>Authorization</code> header. Use a cookie, or read the stream with <code>fetch</code> if you need a bearer token. Do not put tokens in the query string, where they end up in logs.</li>
+<li><strong>Idle timeouts.</strong> Send a comment line as a heartbeat, as above, so load balancers do not close a quiet stream.</li>
+</ul>
+
+<h2>WebSockets: when the client talks as much as the server</h2>
+
+<p>A WebSocket starts as an HTTP request with an <code>Upgrade</code> header and then becomes a two-way channel with its own framing. Either side can send at any time, in text or binary, with very little overhead per message. That is what chat, shared cursors and games need.</p>
+
+<p>You pay for it with things the protocol leaves to you:</p>
+
+<ul>
+<li><strong>Reconnecting.</strong> The browser does not retry. Write a reconnect loop with backoff and jitter, and resync state after it; do not assume the missed messages will arrive.</li>
+<li><strong>Heartbeats.</strong> A connection can be dead for minutes without either side noticing. Send ping frames from the server and close connections that do not answer.</li>
+<li><strong>Proxies.</strong> Every hop must pass the upgrade and tolerate a long-lived connection. In nginx that looks like this:</li>
+</ul>
+
+<pre><code>location /ws {
+    proxy_pass http://app;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_read_timeout 1h;
+}</code></pre>
+
+<ul>
+<li><strong>Slow clients.</strong> If you write faster than a client reads, messages queue in server memory. Cap the queue per connection and drop or disconnect when it fills.</li>
+<li><strong>Tooling.</strong> Access logs, rate limiters, caches and API gateways are built around requests. One connection carrying thousands of messages is invisible to most of them, so you add your own metrics and limits.</li>
+</ul>
+
+<p>If you are building chat, the transport is the small part; message ordering, delivery receipts and offline sync are the rest, covered in <a href="/guides/design-chat-application">designing a chat application</a>.</p>
+
+<h2>Long polling: the fallback that always works</h2>
+
+<p>The client asks for updates after a cursor. The server holds the request until something new exists or a timeout passes, answers, and the client asks again at once:</p>
+
+<pre><code>async function poll(cursor) {
+  for (;;) {
+    try {
+      const res = await fetch(`/updates?after=${cursor}`, {
+        signal: AbortSignal.timeout(35_000),
+      });
+      if (res.status === 200) {
+        const body = await res.json();
+        body.events.forEach(handle);
+        cursor = body.cursor;
+      }
+      // 204 means the server's wait ran out with nothing new: ask again
+    } catch {
+      await new Promise((r) =&gt; setTimeout(r, 2000)); // back off on errors
+    }
+  }
+}</code></pre>
+
+<p>Keep the server's wait shorter than the client's timeout and than any proxy timeout in between. Because every request carries a cursor, nothing is lost across reconnects, and ordinary auth, logging and rate limiting apply. The costs are a full set of headers per message and a short gap after each response when new events have to wait for the next request. For a status that changes a few times an hour that is fine. For a busy feed it is wasteful.</p>
+
+<h2>What all three need on the server</h2>
+
+<ul>
+<li><strong>A way to reach users on other instances.</strong> With two or more application instances, the event is produced on one and the user is connected to another. Publish events to a shared channel, such as Redis pub/sub, and have every instance forward to its own connections.</li>
+<li><strong>A runtime that holds many idle connections cheaply.</strong> Node.js and Go do this well. A server that dedicates a thread or process to each request will run out long before the CPU is busy.</li>
+<li><strong>Platform limits.</strong> Serverless and container platforms cap how long one request may last, and some bill for the whole time a connection is open. Check your platform's current limit and pricing, and make clients reconnect cleanly, because deploys will drop every connection anyway.</li>
+<li><strong>State on reconnect.</strong> Treat the stream as a hint that something changed and keep an ordinary endpoint that returns current state. A client that reconnects, or was offline for an hour, calls it and is correct again.</li>
+</ul>
+
+<p>For deciding what to send over the channel and what to send by push or email instead, see <a href="/guides/design-notification-system">designing a notification system</a>.</p>
+
+<h2>How to choose</h2>
+
+<p>Pick <strong>Server-Sent Events</strong> when:</p>
+<ul>
+<li>updates flow from server to client, and the client's own actions are normal HTTP requests;</li>
+<li>you want automatic reconnection and resume without writing it;</li>
+<li>you can serve over HTTP/2 and control proxy buffering.</li>
+</ul>
+
+<p>Pick <strong>WebSockets</strong> when:</p>
+<ul>
+<li>the client sends many small messages and a request per message is too slow or too heavy;</li>
+<li>you need binary frames;</li>
+<li>you are ready to own reconnection, heartbeats and backpressure.</li>
+</ul>
+
+<p>Pick <strong>long polling</strong> when:</p>
+<ul>
+<li>clients sit behind networks that break streams or upgrades;</li>
+<li>updates are infrequent and a short delay is acceptable;</li>
+<li>you want to add live updates without changing any infrastructure.</li>
+</ul>
+
+<p>If you are unsure, start with SSE and a state endpoint. Moving one feature to WebSockets later is a contained change. If you want help building a real-time feature, see my <a href="/hire/backend-developer">backend development</a> work.</p>

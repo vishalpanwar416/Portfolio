@@ -1,0 +1,178 @@
+<!--meta
+{
+  "title": "Kubernetes Requests and Limits: Avoid OOM and Throttling",
+  "description": "Set Kubernetes CPU and memory requests and limits from real usage: stop OOMKilled pods and CPU throttling, with YAML, kubectl and PromQL.",
+  "h1": "Setting Kubernetes CPU and memory requests and limits",
+  "summary": "Set the memory request equal to the memory limit, set the CPU request to what the container really uses, and be careful with CPU limits. Here is what each setting does, how to measure, and how to read OOM kills and throttling.",
+  "category": "DevOps & cloud",
+  "date": "2026-12-27",
+  "services": ["kubernetes-consultant", "devops-engineer"],
+  "faq": [
+    { "q": "Should I set CPU limits in Kubernetes?", "a": "Often not for latency-sensitive services, as long as every container has an accurate CPU request. A CPU limit throttles the container even when the node has idle CPU. Keep CPU limits where you need strict isolation, such as shared multi-tenant clusters, batch jobs, or when you want the Guaranteed QoS class." },
+    { "q": "Why is my pod OOMKilled when the node has free memory?", "a": "Because the container went over its own memory limit. The limit is enforced per container by the kernel, whatever the node has free. Raise the limit if the usage is legitimate, or fix the leak or the runtime's heap setting if it is not." },
+    { "q": "What happens if I set no requests or limits?", "a": "The pod gets the BestEffort QoS class. The scheduler treats it as needing nothing, so nodes get overpacked, and it is the first to be evicted when a node runs short of memory. The Horizontal Pod Autoscaler also cannot compute utilisation without a request." }
+  ]
+}
+-->
+<p>Short answer: <strong>set the memory request equal to the memory limit</strong>, sized from observed peak usage plus headroom. <strong>Set the CPU request to what the container really uses under normal load</strong>, and think twice before adding a CPU limit. The reason for the difference: memory cannot be taken back, so going over the limit kills the container, while CPU can be shared, so going over a CPU limit only slows the container down, and it slows it down even when the node has idle cores.</p>
+
+<h2>What each setting does</h2>
+
+<table>
+<thead><tr><th></th><th>Request</th><th>Limit</th></tr></thead>
+<tbody>
+<tr><td><strong>CPU</strong></td><td>Used by the scheduler to place the pod. Under contention, the container's share of CPU time is proportional to it.</td><td>A hard cap per scheduling period. Over it, the container is throttled, not killed.</td></tr>
+<tr><td><strong>Memory</strong></td><td>Used by the scheduler to place the pod. Pods using more than their request are evicted first when the node runs short.</td><td>A hard cap. Over it, the kernel kills a process in the container: <code>OOMKilled</code>, exit code 137.</td></tr>
+</tbody>
+</table>
+
+<p>Two consequences follow. Requests are what the scheduler believes, so requests that are too low overpack nodes and requests that are too high waste money. And limits are enforced per container, whatever the node has free.</p>
+
+<p>If you set a limit without a request, Kubernetes sets the request equal to the limit.</p>
+
+<h2>QoS classes</h2>
+
+<p>Kubernetes derives a quality-of-service class from these values, and uses it to decide who is evicted first when a node is under memory pressure:</p>
+
+<table>
+<thead><tr><th>Class</th><th>How you get it</th><th>Under node pressure</th></tr></thead>
+<tbody>
+<tr><td>Guaranteed</td><td>Every container has CPU and memory requests equal to its limits</td><td>Evicted last</td></tr>
+<tr><td>Burstable</td><td>At least one request or limit is set, but not all equal</td><td>Evicted when using more than requested</td></tr>
+<tr><td>BestEffort</td><td>No requests or limits at all</td><td>Evicted first</td></tr>
+</tbody>
+</table>
+
+<p>Check a pod's class with:</p>
+
+<pre><code>kubectl get pod api-7d9c5b6f4-x2x8k -o jsonpath='{.status.qosClass}'</code></pre>
+
+<h2>A sensible starting point</h2>
+
+<pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: api
+  template:
+    metadata:
+      labels:
+        app: api
+    spec:
+      containers:
+        - name: api
+          image: ghcr.io/example/api:1.4.2
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              memory: 512Mi
+          env:
+            - name: GOMEMLIMIT
+              value: 450MiB</code></pre>
+
+<p>This pod is Burstable: its memory is fixed, and its CPU can burst above 250m when the node has spare capacity. The numbers are placeholders. Yours come from measurement.</p>
+
+<h2>Measure before you set</h2>
+
+<p>Run the service under realistic load for at least a few days, covering a peak, then look at usage per container:</p>
+
+<pre><code>kubectl top pod -l app=api --containers</code></pre>
+
+<p>That is a snapshot and needs metrics-server. For history, use Prometheus with cAdvisor metrics:</p>
+
+<pre><code># Peak memory per pod over 7 days
+max by (pod) (max_over_time(container_memory_working_set_bytes{container="api"}[7d]))
+
+# CPU cores used per pod, 5-minute rate
+sum by (pod) (rate(container_cpu_usage_seconds_total{container="api"}[5m]))</code></pre>
+
+<ul>
+<li><strong>Memory request and limit:</strong> the observed peak plus headroom. How much headroom depends on how spiky the workload is; I start around 20 to 30 percent and tighten later.</li>
+<li><strong>CPU request:</strong> a high percentile of normal usage, not the average and not the single worst spike. The request is what the autoscaler and the scheduler plan around.</li>
+</ul>
+
+<p>The Vertical Pod Autoscaler can do this arithmetic for you. It is an add-on, not part of a default cluster. Installed with <code>updateMode: "Off"</code> it only publishes recommendations, which you read with <code>kubectl describe vpa</code> and apply yourself.</p>
+
+<h2>Memory: avoiding OOM kills</h2>
+
+<p>Confirm that a restart was an OOM kill:</p>
+
+<pre><code>kubectl describe pod api-7d9c5b6f4-x2x8k
+# Last State:  Terminated
+#   Reason:    OOMKilled
+#   Exit Code: 137</code></pre>
+
+<p>Then work out which case you are in:</p>
+
+<ul>
+<li><strong>The limit is simply too low.</strong> Usage is flat and legitimate. Raise the request and limit together.</li>
+<li><strong>The runtime does not know about the limit.</strong> A garbage-collected runtime will happily grow its heap past a container limit it was never told about. Set <code>GOMEMLIMIT</code> for Go somewhat below the limit, <code>--max-old-space-size</code> for Node.js, and <code>-XX:MaxRAMPercentage</code> for the JVM. Leave room for non-heap memory: stacks, buffers, native libraries.</li>
+<li><strong>A leak.</strong> Usage climbs steadily until the kill, then restarts from the bottom. A higher limit only makes the saw-tooth longer.</li>
+<li><strong>Bursts tied to requests.</strong> Large uploads, big JSON bodies or unbounded query results held in memory. Stream them or cap their size.</li>
+</ul>
+
+<p>Why request equals limit for memory: if the limit is higher than the request, the scheduler packs the node by requests, and pods then use memory nobody reserved. When the node runs short, the kubelet evicts pods, starting with those over their requests. An eviction shows as a pod with status <code>Evicted</code>, which is a different event from <code>OOMKilled</code> and has a different fix: correct the requests, do not raise the limit.</p>
+
+<h2>CPU: avoiding throttling</h2>
+
+<p>A CPU limit is enforced as a quota of CPU time per period, 100 ms by default. A limit of <code>1</code> means 100 ms of CPU time per 100 ms. A container running 8 busy threads spends that in 12.5 ms and then sits idle for the rest of the period, on a node that may have free cores. To users this looks like random latency spikes while dashboards show CPU well under the limit, because the average hides the bursts.</p>
+
+<p>Measure it directly:</p>
+
+<pre><code># Fraction of periods in which the container was throttled
+sum by (pod) (rate(container_cpu_cfs_throttled_periods_total{container="api"}[5m]))
+  /
+sum by (pod) (rate(container_cpu_cfs_periods_total{container="api"}[5m]))</code></pre>
+
+<p>If that is persistently above a few percent on a latency-sensitive service, your options are:</p>
+
+<ol>
+<li><strong>Remove the CPU limit</strong> and rely on requests. Under contention each container still gets CPU in proportion to its request, so a noisy neighbour cannot starve a pod with an honest request. This is what I do for most APIs.</li>
+<li><strong>Raise the limit</strong> well above the request, if policy requires one.</li>
+<li><strong>Match the runtime's thread count to the limit.</strong> Go 1.25 and later size <code>GOMAXPROCS</code> from the container's CPU limit; on older versions set it yourself or use a library such as automaxprocs. Size Node.js worker pools and JVM thread pools the same way.</li>
+</ol>
+
+<p>Keep CPU limits when you need the Guaranteed class, when tenants who do not trust each other share a cluster, or for batch jobs that would otherwise take every spare core. Some managed modes, such as GKE Autopilot, apply their own rules to requests and limits and bill by request, so read the provider's documentation before assuming yours are used as written.</p>
+
+<h2>Requests drive autoscaling</h2>
+
+<p>The Horizontal Pod Autoscaler's CPU target is a <strong>percentage of the request</strong>, not of the limit or the node. With a 250m request and a 70 percent target, it scales out when average usage passes 175m per pod. A request set too high means the autoscaler never fires; too low, and it scales out constantly. Whenever you change requests, re-check the HPA target. Cluster autoscalers and Karpenter also add nodes based on requests, so inflated requests turn directly into a bigger bill.</p>
+
+<h2>Guardrails for the whole namespace</h2>
+
+<p>A <code>LimitRange</code> gives defaults to containers that do not set their own, so nothing lands as BestEffort by accident:</p>
+
+<pre><code>apiVersion: v1
+kind: LimitRange
+metadata:
+  name: defaults
+  namespace: production
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+      default:
+        memory: 256Mi</code></pre>
+
+<p>Add a <code>ResourceQuota</code> if several teams share the cluster. Keep the per-service values in the Helm chart's values file, reviewed like code; <a href="/guides/gitops-kubernetes-argocd-helm">GitOps with ArgoCD and Helm</a> shows that setup.</p>
+
+<h2>Checklist</h2>
+
+<ul>
+<li>Every container has a CPU request and a memory request.</li>
+<li>Memory limit equals memory request, sized from measured peak plus headroom.</li>
+<li>The runtime's heap setting is below the memory limit.</li>
+<li>CPU limit is absent or generous unless you have a reason for it; throttling is graphed.</li>
+<li>HPA targets are re-checked after any change to requests.</li>
+<li>Values are revisited after a major release or a traffic change.</li>
+</ul>
+
+<p>If a few services are all you run, a managed platform that hides these settings may be less work; see <a href="/guides/cloud-run-vs-kubernetes">Cloud Run vs Kubernetes</a>. If you want a cluster's requests, limits and autoscaling reviewed, see my <a href="/hire/kubernetes-consultant">Kubernetes consulting</a> work.</p>

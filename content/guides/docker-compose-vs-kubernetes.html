@@ -1,0 +1,144 @@
+<!--meta
+{
+  "title": "Docker Compose vs Kubernetes for Production: Small Teams",
+  "description": "Docker Compose on one server or Kubernetes for a small team's production app: what each gives you, what a single server lacks, and when to move.",
+  "h1": "Docker Compose on one server vs Kubernetes for a small team's production app",
+  "summary": "Docker Compose on a single server is a legitimate production setup for a small app if you add backups, health checks and a deploy script. Kubernetes earns its cost when you need several machines, zero-downtime deploys and autoscaling, and have someone to run it.",
+  "category": "DevOps & cloud",
+  "date": "2026-12-27",
+  "services": ["devops-engineer", "kubernetes-consultant"],
+  "faq": [
+    { "q": "Can Docker Compose be used in production?", "a": "Yes, for an app that fits on one server and can tolerate a short outage if that server fails. Add restart policies, health checks, a reverse proxy with TLS, off-server backups and monitoring. What Compose does not give you is failover to another machine." },
+    { "q": "When should I move from Docker Compose to Kubernetes?", "a": "When one server is no longer enough or no longer acceptable: you need to survive a machine failing, deploy with no dropped requests, scale services independently, or run workloads for several teams. If you need only the first two, a managed container service is usually a smaller step." },
+    { "q": "Is Kubernetes overkill for a small app?", "a": "Usually, yes. A cluster brings upgrades, networking, ingress, secrets and monitoring to look after, which is real work for a team of two or three. It stops being overkill when you have many services, need high availability, and have someone who knows how to operate it." }
+  ]
+}
+-->
+<p>Short answer: if your app fits on one server and a few minutes of downtime during a rare machine failure is acceptable, <strong>Docker Compose on a single server</strong> is a sound production setup and far less to operate. Move to <strong>Kubernetes</strong> when you need more than one machine: to survive a node failing, deploy without dropping requests, scale services independently, or give several teams one platform. And before you jump from one to the other, look at the middle option, a managed container service, which gives you most of what you wanted from Kubernetes without a cluster to run.</p>
+
+<h2>Side by side</h2>
+
+<table>
+<thead><tr><th></th><th>Docker Compose, one server</th><th>Kubernetes</th></tr></thead>
+<tbody>
+<tr><td>Machines</td><td>One</td><td>Several nodes, plus a control plane</td></tr>
+<tr><td>If the machine dies</td><td>The app is down until you restore or replace it</td><td>Pods are rescheduled onto other nodes</td></tr>
+<tr><td>Crashed container</td><td>Restarted by Docker's restart policy</td><td>Restarted, and removed from traffic while unready</td></tr>
+<tr><td>Deploys</td><td>Container is recreated: a brief gap unless you script around it</td><td>Rolling updates with readiness checks, built in</td></tr>
+<tr><td>Scaling</td><td>A bigger server</td><td>More replicas and more nodes, automatically if configured</td></tr>
+<tr><td>Config and secrets</td><td>An <code>.env</code> file on the server</td><td>ConfigMaps, Secrets, external secret managers</td></tr>
+<tr><td>What you learn and maintain</td><td>One YAML file, Docker, a Linux server</td><td>Manifests or Helm, ingress, storage, RBAC, cluster upgrades</td></tr>
+<tr><td>Cost floor</td><td>One VM</td><td>Several nodes, often a control-plane fee, a load balancer</td></tr>
+</tbody>
+</table>
+
+<h2>What a production Compose setup looks like</h2>
+
+<p>The difference between a Compose file for development and one for production is a handful of settings: restart policies, health checks, a reverse proxy that handles TLS, pinned image tags, and nothing but the proxy exposed to the internet.</p>
+
+<pre><code>services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      api:
+        condition: service_healthy
+
+  api:
+    image: ghcr.io/example/api:${API_TAG:?set API_TAG}
+    restart: unless-stopped
+    env_file: .env
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets:
+      - db_password
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+secrets:
+  db_password:
+    file: ./secrets/db_password
+
+volumes:
+  caddy_data:
+  pg_data:</code></pre>
+
+<p>The <code>healthcheck</code> command runs inside the container, so the image must contain the tool it uses (<code>wget</code> here). Caddy obtains and renews certificates itself. Only ports 80 and 443 are published; the API and database are reachable only on the Compose network.</p>
+
+<p>A deploy is three commands, run by CI over SSH:</p>
+
+<pre><code>export API_TAG=1.8.0
+docker compose pull api
+docker compose up -d --wait api</code></pre>
+
+<p><code>--wait</code> blocks until the new container is healthy and exits non-zero if it never is, so the pipeline fails loudly. Deploying a tag rather than <code>latest</code> makes rollback the same commands with the previous tag.</p>
+
+<h2>What you must add yourself</h2>
+
+<p>Compose runs containers. Everything around them is on you, and skipping it is what gives single-server setups a bad name:</p>
+
+<ul>
+<li><strong>Backups off the server.</strong> The database lives on one disk. Take scheduled dumps or continuous WAL archives to object storage, and test a restore. Better still, use a managed database and keep only stateless containers on the server; that removes the worst failure.</li>
+<li><strong>A rebuild path.</strong> Keep the Compose file, proxy config and a server bootstrap script in Git, so a replacement server is minutes of work rather than an afternoon of remembering.</li>
+<li><strong>Monitoring from outside.</strong> An uptime check that runs somewhere else, plus disk-space and memory alerts. A full disk is the classic single-server outage.</li>
+<li><strong>Patching.</strong> Automatic security updates for the host, and a habit of updating base images.</li>
+<li><strong>Log limits.</strong> Configure log rotation for Docker's logging driver, or container logs will eventually fill the disk.</li>
+</ul>
+
+<h2>What one server cannot do</h2>
+
+<ul>
+<li><strong>Survive its own failure.</strong> Hardware, the availability zone or a bad kernel update takes everything down together. Recovery is as fast as your rebuild path.</li>
+<li><strong>Deploy with zero dropped requests, by default.</strong> <code>docker compose up</code> stops the old container and starts the new one. For many products a gap of a second or two at a quiet hour is fine. If it is not, you can run two copies behind the proxy and replace them one at a time, but at that point you are writing your own orchestrator.</li>
+<li><strong>Scale out.</strong> You scale by resizing the VM, which means a restart, and there is a largest size. One noisy service takes resources from the others.</li>
+<li><strong>Scale to demand.</strong> The server costs the same at 3 a.m. as at peak.</li>
+</ul>
+
+<h2>What Kubernetes costs</h2>
+
+<p>Kubernetes solves every item in that list: it reschedules pods when a node dies, rolls out new versions behind readiness checks, scales replicas and nodes, and gives many services a shared, declarative platform. The price is paid in attention more than money.</p>
+
+<p>Even on a managed service such as GKE or EKS, someone has to own cluster and node upgrades, the ingress controller and certificates, resource requests and limits, secrets, network policies, and the monitoring stack. Deploys become Helm charts or manifests with a pipeline or GitOps controller around them. None of it is hard for someone who has done it before; all of it is a distraction for a three-person team that should be shipping product. A cluster nobody understands is less reliable than a server everybody understands.</p>
+
+<p>I run production Kubernetes in my day job and I still would not put a small product on it by default. It pays off when the number of services and engineers makes a shared platform cheaper than each team improvising.</p>
+
+<h2>The middle option</h2>
+
+<p>Most teams that outgrow one server need two things: more than one copy of the app across machines, and deploys without downtime. Managed container platforms give you both without a cluster: Cloud Run on GCP, ECS on Fargate on AWS, or a platform such as Render or Fly.io. You hand over the same container image you ran with Compose, use a managed database, and the platform handles placement, health checks, rolling deploys and scaling.</p>
+
+<p>For most small teams this is the right second step, and many never need a third. <a href="/guides/cloud-run-vs-kubernetes">Cloud Run vs Kubernetes</a> covers where that option stops being enough.</p>
+
+<h2>The decision rule</h2>
+
+<ul>
+<li>Pick <strong>Docker Compose on one server</strong> when the whole app fits comfortably on one VM, traffic is predictable, a short outage during a rare server failure is acceptable, and the team is small. Use a managed database or tested off-server backups, and keep the setup in Git.</li>
+<li>Pick <strong>a managed container service</strong> when you need high availability and zero-downtime deploys but have only a few services and nobody whose job is infrastructure.</li>
+<li>Pick <strong>Kubernetes</strong> when you run many services that scale differently, need controls the managed platforms do not offer (custom networking, operators, GPUs, stateful workloads), have several teams deploying, and have at least one person who can own the cluster. Use a managed control plane; do not run your own.</li>
+<li>Do not choose Kubernetes for a future you have not reached. Containers are the portable part: an app that runs well under Compose, with health checks and configuration from the environment, moves to any of the other options in days.</li>
+</ul>
+
+<p>If you are unsure which side of the line you are on, or need the move done without downtime, <a href="/hire/devops-engineer">I can help as a freelance DevOps engineer</a>.</p>

@@ -1,0 +1,112 @@
+<!--meta
+{
+  "title": "AWS Lambda vs ECS Fargate: Which One for Your API?",
+  "description": "Lambda or ECS Fargate for an API or background jobs: how each is billed, cold starts, time limits, database connections and a clear rule for choosing.",
+  "h1": "AWS Lambda vs ECS Fargate for an API or background work",
+  "summary": "Lambda is cheaper and simpler for spiky, low or event-driven traffic. Fargate is the better home for an API with steady traffic, long-lived connections or work that runs longer than a Lambda invocation allows. Most products end up using both.",
+  "category": "DevOps & cloud",
+  "date": "2026-12-27",
+  "services": ["aws-consultant", "devops-engineer"],
+  "faq": [
+    { "q": "Is Lambda cheaper than Fargate?", "a": "For low or spiky traffic, yes, because Lambda bills only while a request is running and Fargate bills for every second a task is up. For steady traffic that keeps a task busy most of the day, Fargate is usually cheaper. Work out both from your own request count and duration on the current pricing pages." },
+    { "q": "Can I run a normal web framework on Lambda?", "a": "Yes. Adapters such as the AWS Lambda Web Adapter let an Express, FastAPI or Go HTTP server run inside Lambda from a container image. It still runs under Lambda's rules: a time limit per invocation, cold starts, and no work after the response is sent." },
+    { "q": "Does ECS Fargate scale to zero?", "a": "Not for a service behind a load balancer: you keep at least one task running. Scheduled or one-off Fargate tasks do run only when started, so batch jobs cost nothing between runs." }
+  ]
+}
+-->
+<p>Short answer: use <strong>Lambda</strong> when the work is event-driven or the traffic is low or spiky: webhooks, scheduled jobs, queue consumers, file processing, an internal API with a few thousand requests a day. Use <strong>ECS on Fargate</strong> when you run a product API with steady traffic, need long-lived connections (WebSockets, streaming, gRPC), hold a database connection pool, or have jobs that run longer than 15 minutes. Most AWS setups I would build use both: the main API as a container on Fargate, and Lambda for the glue around it.</p>
+
+<p>Both are "serverless" in the sense that you manage no EC2 instances. The difference is the unit you run: Lambda runs a function per event, Fargate runs a container that stays up.</p>
+
+<h2>Side by side</h2>
+
+<table>
+<thead><tr><th></th><th>Lambda</th><th>ECS on Fargate</th></tr></thead>
+<tbody>
+<tr><td>Unit</td><td>A function invoked once per event or request</td><td>A container (task) that runs until stopped</td></tr>
+<tr><td>Billing</td><td>Per request plus duration multiplied by configured memory</td><td>Per second for the vCPU and memory of each running task</td></tr>
+<tr><td>Idle cost</td><td>None</td><td>At least one task, plus the load balancer</td></tr>
+<tr><td>Maximum run time</td><td>15 minutes per invocation</td><td>No limit</td></tr>
+<tr><td>Concurrency</td><td>One request per execution environment in the standard model; AWS adds environments as load grows</td><td>Many requests per task; you set autoscaling rules</td></tr>
+<tr><td>Scale-up speed</td><td>Fast, with a cold start on each new environment</td><td>A new task takes from tens of seconds to minutes (image pull, health checks)</td></tr>
+<tr><td>Long-lived connections</td><td>Not directly; WebSockets go through API Gateway</td><td>Yes: WebSockets, server-sent events, gRPC</td></tr>
+<tr><td>HTTP entry point</td><td>Function URL or API Gateway, billed per request</td><td>Application Load Balancer, billed per hour</td></tr>
+<tr><td>Local development</td><td>Emulators or deploy-to-test</td><td>The same container you run with Docker</td></tr>
+</tbody>
+</table>
+
+<h2>Cost: utilisation decides</h2>
+
+<p>The two pricing models reward opposite traffic shapes. Lambda charges only while your code is handling a request, so an API that is idle 95% of the time costs almost nothing. Fargate charges for the task whether it is serving a hundred requests a second or none, so its cost per request falls as the task gets busier.</p>
+
+<p>You can estimate the break-even yourself with the numbers from the current pricing pages for your region:</p>
+
+<pre><code>lambda_monthly  = requests * price_per_request
+                + requests * avg_duration_s * memory_gb * price_per_gb_second
+
+fargate_monthly = tasks * hours_in_month
+                  * (vcpu * price_per_vcpu_hour + memory_gb * price_per_gb_hour)
+                + load_balancer_monthly</code></pre>
+
+<p>Run it for your real request count and average duration. The pattern is consistent: at low volume Lambda wins by a wide margin, and the Fargate task plus its load balancer is a fixed floor you pay regardless. As traffic becomes steady enough to keep one or two small tasks busy through the day, Fargate becomes the cheaper option, because one task serves many requests at the same time while Lambda bills each request's duration separately. An API that spends most of each request waiting on a database is the worst case for Lambda pricing: you pay for the waiting.</p>
+
+<h2>Where Lambda hurts for an API</h2>
+
+<ul>
+<li><strong>Cold starts.</strong> A new execution environment has to start your runtime and run your initialisation code before the first request. How long that takes depends on the runtime, package size and what you do at start-up. Provisioned concurrency removes it, at the cost of paying for idle capacity, which is the thing you chose Lambda to avoid.</li>
+<li><strong>Database connections.</strong> Each concurrent execution environment holds its own connection. A burst of 300 concurrent requests is 300 connections to PostgreSQL, where a Fargate task would share a pool of 20. You end up adding RDS Proxy or a pooler to protect the database.</li>
+<li><strong>No background work.</strong> When the handler returns, the environment is frozen. Code that sends a response and then finishes something in a goroutine or an un-awaited promise will fail in confusing ways. That work has to move to a queue.</li>
+<li><strong>Limits on shape.</strong> A request and response size cap, a 15-minute ceiling, and an integration timeout on API Gateway that is much shorter than that. Large uploads go straight to S3 with presigned URLs instead of through the function.</li>
+<li><strong>Coupling.</strong> Handlers written against Lambda event formats are harder to move than a container with an HTTP server. An adapter reduces this but does not remove the runtime rules above.</li>
+</ul>
+
+<h2>Where Fargate hurts</h2>
+
+<ul>
+<li><strong>A cost floor.</strong> One task and a load balancer run all month, for every environment. For a staging stack or a side project that is real money compared with Lambda's near zero.</li>
+<li><strong>More to set up.</strong> A VPC, subnets, a load balancer, a task definition, a service, autoscaling policies, IAM roles and a deploy pipeline. It is a day of Terraform rather than a single function. I cover the full setup in <a href="/guides/deploy-api-ecs-fargate-terraform">deploying an API to ECS Fargate with Terraform</a>.</li>
+<li><strong>Slower scaling.</strong> Autoscaling reacts to metrics and then starts tasks, so a sudden spike is absorbed by the headroom you already run, not by new capacity. Lambda handles the same spike by adding environments, up to your account's concurrency limit.</li>
+<li><strong>Slower deploys.</strong> A rolling deploy waits for new tasks to pass health checks and old ones to drain. Minutes, not seconds.</li>
+</ul>
+
+<h2>Background work</h2>
+
+<p>This is where Lambda is at its best. A function triggered by SQS, S3, EventBridge or a schedule needs no server, scales with the queue, and costs nothing when the queue is empty. Wire it so one bad message does not fail the whole batch, and cap concurrency so a backlog cannot flood your database:</p>
+
+<pre><code>resource "aws_lambda_event_source_mapping" "jobs" {
+  event_source_arn                   = aws_sqs_queue.jobs.arn
+  function_name                      = aws_lambda_function.worker.arn
+  batch_size                         = 10
+  maximum_batching_window_in_seconds = 5
+  function_response_types            = ["ReportBatchItemFailures"]
+
+  scaling_config {
+    maximum_concurrency = 20
+  }
+}</code></pre>
+
+<p>With <code>ReportBatchItemFailures</code> the handler returns the IDs of the messages that failed and only those go back to the queue. Set the queue's visibility timeout comfortably above the function timeout, and give the queue a dead-letter queue.</p>
+
+<p>Move background work to Fargate when a job can exceed 15 minutes (video processing, large exports, long LLM pipelines), when it needs more CPU, memory or disk than a function offers, or when the queue is busy all day and a worker that stays up is cheaper. For long jobs that run occasionally, start a one-off Fargate task from EventBridge Scheduler or Step Functions: you pay only while it runs and there is no time limit.</p>
+
+<h2>Using both</h2>
+
+<p>The split I reach for on a typical product:</p>
+
+<ul>
+<li><strong>Fargate:</strong> the main API and anything holding connections open, behind one load balancer.</li>
+<li><strong>Lambda:</strong> scheduled jobs, S3 upload processing, queue consumers with uneven load, webhooks from third parties that must be acknowledged quickly, and small internal tools.</li>
+</ul>
+
+<p>Keep the business logic in ordinary packages that neither know nor care which one calls them, so a job can move from Lambda to a Fargate worker by changing its entry point. If you are still deciding how to run containers at all, <a href="/guides/ecs-fargate-vs-eks">ECS Fargate vs EKS</a> covers that choice.</p>
+
+<h2>The decision rule</h2>
+
+<ul>
+<li>Pick <strong>Lambda</strong> when traffic is low, spiky or unpredictable; when the work is triggered by an event or a schedule; when each unit of work finishes well inside 15 minutes; and when occasional cold-start latency is acceptable.</li>
+<li>Pick <strong>Fargate</strong> when traffic is steady enough to keep a task busy; when you need WebSockets, streaming or a connection pool; when p99 latency matters and cold starts are not acceptable; or when a job can run longer than 15 minutes.</li>
+<li>Starting a product and unsure? Put the API in a container on Fargate. A container moves to any platform later, and the fixed cost is small next to an engineer's time. Add Lambda the first time you need a scheduled job or an event handler.</li>
+<li>Building something with almost no traffic yet, such as an internal tool or a prototype? Lambda with a function URL, and revisit when the bill or the cold starts say so.</li>
+</ul>
+
+<p>If you want this set up properly in Terraform, with the API on Fargate and the event-driven parts on Lambda, <a href="/hire/aws-consultant">that is work I take on</a>.</p>

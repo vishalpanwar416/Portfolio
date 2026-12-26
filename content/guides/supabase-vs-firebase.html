@@ -1,0 +1,129 @@
+<!--meta
+{
+  "title": "Supabase vs Firebase for an MVP or Mobile App Backend",
+  "description": "Supabase vs Firebase for an MVP or mobile app: database model, security rules, offline support, pricing shape and lock-in, with a rule for choosing.",
+  "h1": "Supabase vs Firebase: choosing a backend for an MVP or mobile app",
+  "summary": "Supabase gives you PostgreSQL with auth, storage and realtime around it; Firebase gives you a document database with the best mobile SDKs and offline support. The data model decides, not the feature list.",
+  "category": "Backend",
+  "date": "2026-12-27",
+  "services": ["mvp-developer", "backend-developer"],
+  "faq": [
+    { "q": "Is Supabase cheaper than Firebase?", "a": "It depends on the workload. Firestore bills per document read, write and delete, so read-heavy screens and list views drive the bill. Supabase bills mainly for the plan, database compute, storage and data transfer, so cost is flatter. Estimate both from your own screens and check each provider's current pricing page." },
+    { "q": "Can I migrate from Firebase to Supabase later?", "a": "Yes, but it is a real project: documents must be reshaped into relational tables, security rules rewritten as row level security policies, and every query in the app changed. Auth users can be imported. It is much cheaper to choose well at the start." },
+    { "q": "Does Supabase work offline like Firestore?", "a": "Not out of the box. Firestore's mobile SDKs cache data and queue writes while offline. With Supabase you add a local database in the app and a sync layer, either your own or a third-party sync engine." }
+  ]
+}
+-->
+<p>Short answer: pick <strong>Supabase</strong> when your data is relational (users, orders, invoices, teams) and you want SQL, joins, constraints and a standard PostgreSQL database you can take elsewhere. Pick <strong>Firebase</strong> when the product is a mobile app that must work offline and sync in real time, your data is naturally shaped like documents, and you want one vendor for push notifications, crash reports and analytics as well.</p>
+
+<p>Both give you auth, a database, file storage, serverless functions and realtime updates without running a server. The difference that matters a year later is the database underneath.</p>
+
+<h2>Side by side</h2>
+
+<table>
+<thead><tr><th></th><th>Supabase</th><th>Firebase</th></tr></thead>
+<tbody>
+<tr><td>Database</td><td>PostgreSQL: tables, joins, constraints, SQL</td><td>Cloud Firestore: collections of documents, no joins</td></tr>
+<tr><td>Client access</td><td>Auto-generated REST API and client libraries over your tables</td><td>SDKs that read and write documents directly</td></tr>
+<tr><td>Access control</td><td>Row level security policies, written in SQL</td><td>Security rules, in Firebase's own rules language</td></tr>
+<tr><td>Offline on mobile</td><td>Not built in; add a local database and sync</td><td>Built into the mobile SDKs: local cache and queued writes</td></tr>
+<tr><td>Realtime</td><td>Database changes, broadcast and presence over WebSockets</td><td>Live listeners on documents and queries</td></tr>
+<tr><td>Server-side code</td><td>Edge Functions (TypeScript on Deno), database functions and triggers</td><td>Cloud Functions with Firestore and auth triggers</td></tr>
+<tr><td>Push, crash reports, analytics</td><td>Not included; most apps add Firebase Cloud Messaging anyway</td><td>Cloud Messaging, Crashlytics, Analytics, Remote Config</td></tr>
+<tr><td>Billing shape</td><td>Plan plus database compute, storage and data transfer</td><td>Per document read, write and delete, plus storage and data transfer</td></tr>
+<tr><td>Leaving</td><td><code>pg_dump</code> and restore to any PostgreSQL; can be self-hosted</td><td>Export documents, then remodel the data and rewrite queries</td></tr>
+</tbody>
+</table>
+
+<h2>The data model decides most of it</h2>
+
+<p>Take a food ordering app. An order has items, belongs to a customer and a restaurant, and has payments. In PostgreSQL those are four tables with foreign keys. "Revenue per restaurant this week" is one query, and the database refuses an order that points at a customer who does not exist.</p>
+
+<p>In Firestore you decide up front how screens will read the data, because there are no joins. You copy the restaurant name into each order so the order list needs one read, and when the restaurant renames itself, a Cloud Function updates the copies. Aggregations are limited to counts, sums and averages over a query; anything richer means keeping totals up to date yourself or exporting to BigQuery.</p>
+
+<p>Neither is wrong. Documents fit chat messages, feeds, notes, per-user settings and anything read as a whole by one user. Relational tables fit anything with money, inventory, many-to-many relationships or an admin panel that filters and sorts every column. Most business apps are the second kind, which is why I default to PostgreSQL.</p>
+
+<h2>Security: the part people get wrong on both</h2>
+
+<p>On both platforms the app talks to the database directly, so access rules are the only thing between a curious user and everyone's data. On Supabase that is row level security:</p>
+
+<pre><code>create table public.orders (
+  id          bigint generated always as identity primary key,
+  user_id     uuid not null default auth.uid() references auth.users (id),
+  total_paise bigint not null,
+  created_at  timestamptz not null default now()
+);
+
+alter table public.orders enable row level security;
+
+create policy "read own orders" on public.orders
+  for select to authenticated
+  using ((select auth.uid()) = user_id);
+
+create policy "create own orders" on public.orders
+  for insert to authenticated
+  with check ((select auth.uid()) = user_id);</code></pre>
+
+<p>The same rule in Firestore:</p>
+
+<pre><code>rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /orders/{orderId} {
+      allow read: if request.auth != null
+                  &amp;&amp; resource.data.userId == request.auth.uid;
+      allow create: if request.auth != null
+                    &amp;&amp; request.resource.data.userId == request.auth.uid;
+    }
+  }
+}</code></pre>
+
+<p>The failure is the same on both: a table with row level security switched off, or rules left in open test mode, is readable by anyone who extracts the project keys from the app, which takes minutes. Two habits prevent it:</p>
+
+<ul>
+<li>Turn on row level security (or write rules) for every table or collection before it holds real data, and test as a second user who should see nothing.</li>
+<li>Keep the secret key (Supabase's service role key, Firebase's Admin SDK credentials) on a server only. It bypasses every rule.</li>
+</ul>
+
+<p>Money, stock and anything a user must not be able to fake should not be written from the app at all. Put those writes behind a function or a small API that validates them.</p>
+
+<h2>Offline and realtime</h2>
+
+<p>This is Firebase's strongest ground. On Android and iOS, Firestore keeps a local cache, serves reads from it with no network, queues writes and syncs when the connection returns, with no code from you. For a field app, a delivery app or a note-taking app, that is weeks of work you do not do.</p>
+
+<p>Supabase's realtime is good for live updates while online: chat, presence, a dashboard that refreshes itself. It does not give you an offline store. If the app must work with no signal, you add a local SQLite database and a sync protocol, which is the same work as with a custom backend.</p>
+
+<h2>Cost shape and lock-in</h2>
+
+<p>I will not quote prices; both providers change them, and both have free tiers with limits worth reading (for example, check whether an inactive free project gets paused). The shapes differ:</p>
+
+<ul>
+<li><strong>Firestore</strong> charges per document operation. A home screen that loads 50 documents costs 50 reads every time it opens, for every user. Costs follow usage closely, and a careless listener or an unbounded query shows up on the bill. Set budget alerts on day one.</li>
+<li><strong>Supabase</strong> charges mainly for a database of a given size. A query that reads 50 rows costs nothing extra, but you upgrade the compute size as load grows.</li>
+</ul>
+
+<p>On lock-in, Supabase is ordinary PostgreSQL. The day you outgrow it, you dump the database, restore it on RDS or Cloud SQL, and put your own API in front. Auth and realtime need replacing, the data does not. Leaving Firestore means remodelling the data and rewriting every query. Firebase does also offer a PostgreSQL-backed product, Data Connect, which is worth a look if you want SQL inside Firebase; check how mature it is for your platform before betting on it.</p>
+
+<h2>When to skip both</h2>
+
+<p>A backend-as-a-service is fastest while the logic is "users read and write their own rows". Once you have payment webhooks, multi-step workflows, third-party integrations and background jobs, that logic ends up spread across security rules, triggers and functions, and a small API in front of PostgreSQL becomes easier to reason about and test. I cover that line for mobile apps in <a href="/guides/flutter-app-backend-architecture">Firebase vs a custom API for a Flutter app</a>. A common middle path is to keep Firebase Auth and Cloud Messaging and own the data yourself.</p>
+
+<h2>How to choose</h2>
+
+<p>Pick <strong>Supabase</strong> when:</p>
+<ul>
+<li>the data is relational, or you expect reports, admin filters and joins;</li>
+<li>the team knows SQL;</li>
+<li>you want a clean way out to plain PostgreSQL later;</li>
+<li>the app is mostly used online (web apps, dashboards, SaaS).</li>
+</ul>
+
+<p>Pick <strong>Firebase</strong> when:</p>
+<ul>
+<li>offline use and live sync on mobile are core features;</li>
+<li>the data is document-shaped and read per user, with few cross-user queries;</li>
+<li>you want push, crash reporting, analytics and remote config from one SDK;</li>
+<li>nobody on the team wants to touch SQL.</li>
+</ul>
+
+<p>If both lists fit, choose by the data: relational data in Firestore hurts more than building offline sync on PostgreSQL. If you want the first version built on either, with a path to a custom backend when you need one, see my <a href="/hire/mvp-developer">MVP development</a> work.</p>

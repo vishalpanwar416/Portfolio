@@ -1,0 +1,145 @@
+<!--meta
+{
+  "title": "REST vs GraphQL vs gRPC: Which to Pick for a New API",
+  "description": "REST, GraphQL or gRPC for a new API: what each is good at, what each costs to run, the same call in all three, and a clear rule for choosing.",
+  "h1": "REST vs GraphQL vs gRPC: choosing a style for a new API",
+  "summary": "Default to REST for anything public or browser-facing. Add GraphQL when many different screens need different shapes of the same data, and use gRPC between your own backend services.",
+  "category": "Backend",
+  "date": "2026-12-27",
+  "services": ["backend-developer", "go-developer"],
+  "faq": [
+    { "q": "Is gRPC faster than REST?", "a": "Usually, for service-to-service calls: protobuf messages are smaller and cheaper to parse than JSON, and HTTP/2 reuses one connection for many calls. For an endpoint that waits on a database, the difference is a small part of the response time, so measure before choosing on speed alone." },
+    { "q": "Can a browser call a gRPC API directly?", "a": "No. Browsers cannot control HTTP/2 framing and trailers the way gRPC needs, so you put gRPC-Web or a Connect-style proxy in between, or expose REST or GraphQL at the edge and keep gRPC inside." },
+    { "q": "Does GraphQL replace REST?", "a": "No. GraphQL solves one problem well: many clients needing different shapes of the same data. For webhooks, file uploads, public partner APIs and simple CRUD, REST stays simpler to build, cache and secure." }
+  ]
+}
+-->
+<p>Short answer: <strong>start with REST</strong> for a public API or one backend serving one web or mobile app. Choose <strong>GraphQL</strong> when several clients with different screens read the same connected data and you are tired of adding one endpoint per screen. Choose <strong>gRPC</strong> for calls between your own backend services, where both sides can share a schema and generated code. Many systems use two of them: REST or GraphQL at the edge and gRPC inside.</p>
+
+<p>None of the three makes a slow query fast. This is a choice about who calls the API, how the contract is kept, and what you are willing to operate.</p>
+
+<h2>Side by side</h2>
+
+<table>
+<thead><tr><th></th><th>REST (JSON over HTTP)</th><th>GraphQL</th><th>gRPC</th></tr></thead>
+<tbody>
+<tr><td>Contract</td><td>OpenAPI, optional and easy to let drift</td><td>Typed schema, required</td><td>Protobuf files, required</td></tr>
+<tr><td>Transport</td><td>Any HTTP version</td><td>Usually POST to one HTTP endpoint</td><td>HTTP/2</td></tr>
+<tr><td>Payload</td><td>JSON, readable with curl</td><td>JSON, shaped by the query</td><td>Binary protobuf</td></tr>
+<tr><td>Who decides the response shape</td><td>Server</td><td>Client</td><td>Server</td></tr>
+<tr><td>HTTP and CDN caching</td><td>Works out of the box for GET</td><td>Needs persisted queries or a client-side cache</td><td>Not applicable</td></tr>
+<tr><td>Browser support</td><td>Native</td><td>Native</td><td>Needs gRPC-Web or a proxy</td></tr>
+<tr><td>Streaming</td><td>Separate tools: SSE or WebSockets</td><td>Subscriptions, usually over WebSockets</td><td>Built in, client, server or both ways</td></tr>
+<tr><td>Typical trouble</td><td>Many round trips, endpoint sprawl, version drift</td><td>N+1 queries, expensive queries, per-field authorisation</td><td>Debugging binary traffic, load balancing, browser access</td></tr>
+</tbody>
+</table>
+
+<h2>The same call in all three</h2>
+
+<p>Take an order screen that needs the order, its items and the customer's name. In REST the server decides what the resource contains:</p>
+
+<pre><code>GET /v1/orders/ord_123?include=items,customer HTTP/1.1
+Host: api.example.com
+Accept: application/json</code></pre>
+
+<p>If the endpoint has no <code>include</code> option, the client makes three requests, or you add a fourth endpoint built for this one screen. That is the pressure GraphQL removes. The client asks for exactly the fields it shows, in one request:</p>
+
+<pre><code>query OrderScreen($id: ID!) {
+  order(id: $id) {
+    status
+    totalCents
+    items { name qty }
+    customer { name }
+  }
+}</code></pre>
+
+<p>In gRPC you describe the service in a <code>.proto</code> file and generate the client and server code from it, in each language you use:</p>
+
+<pre><code>syntax = "proto3";
+
+package orders.v1;
+
+service OrderService {
+  rpc GetOrder(GetOrderRequest) returns (Order);
+  // Server streaming: the server pushes each status change
+  rpc WatchOrder(GetOrderRequest) returns (stream Order);
+}
+
+message GetOrderRequest {
+  string id = 1;
+}
+
+message Order {
+  string id = 1;
+  string status = 2;
+  int64 total_cents = 3;
+  repeated OrderItem items = 4;
+}
+
+message OrderItem {
+  string name = 1;
+  int32 qty = 2;
+}</code></pre>
+
+<h2>REST: the default for good reasons</h2>
+
+<p>Every language, proxy, CDN, API gateway and monitoring tool understands plain HTTP. A GET can be cached by the browser or a CDN with a header. Status codes, rate limits and auth work the way outside developers expect, which matters most when people you have never met will integrate with you. Webhooks and file uploads are REST-shaped anyway.</p>
+
+<p>The costs show up as the product grows. A screen needs data from five resources, so the client either makes five calls or you write an endpoint per screen. Without discipline, the documentation and the behaviour drift apart; generate the OpenAPI document from code, or code from the document, so that cannot happen. Decide early how retries stay safe, as in <a href="/guides/api-idempotency-keys">idempotency keys for an API</a>.</p>
+
+<h2>GraphQL: when the clients differ a lot</h2>
+
+<p>GraphQL earns its place when a web app, a mobile app and perhaps a partner portal all read the same graph of data but each screen wants a different slice. Frontend developers add a field to a query instead of waiting for a backend change, and the schema gives typed clients for free.</p>
+
+<p>What you take on in exchange:</p>
+
+<ul>
+<li><strong>N+1 queries.</strong> A resolver per field means a list of 50 orders can trigger 50 customer lookups. You need batching (the DataLoader pattern) on every relation.</li>
+<li><strong>Cost control.</strong> A client can ask for a deeply nested query that is very expensive. A public GraphQL API needs depth or complexity limits, or an allow-list of persisted queries.</li>
+<li><strong>Caching.</strong> Everything is a POST to one URL, so CDN caching does not work unless you add persisted queries sent as GET.</li>
+<li><strong>Authorisation.</strong> Access rules move from "this endpoint" to "this field on this object", and one missed resolver leaks data.</li>
+<li><strong>Monitoring.</strong> Errors often come back with HTTP 200, so dashboards built on status codes show nothing wrong. Track by operation name.</li>
+</ul>
+
+<p>For one team building one frontend and one backend, that is a lot of machinery to avoid writing a few endpoints. With a TypeScript backend and a Next.js frontend, shared types over REST give most of the benefit.</p>
+
+<h2>gRPC: between services you own</h2>
+
+<p>gRPC fits internal calls: the contract is enforced by the compiler on both sides, payloads are compact, deadlines and cancellation travel with the call, and streaming is part of the model, not a separate system. Protobuf also has clear rules for changing a schema: add fields with new numbers, never reuse a number, and old clients keep working.</p>
+
+<p>The costs are operational:</p>
+
+<ul>
+<li><strong>Load balancing.</strong> A gRPC client keeps one long-lived HTTP/2 connection and sends every call down it. A connection-level load balancer, including a plain Kubernetes Service, will pin all traffic from one client to one pod. You need a load balancer or proxy that balances per request, or client-side balancing.</li>
+<li><strong>Debugging.</strong> You cannot read the traffic with curl. Turn on server reflection in non-production environments and use a tool such as grpcurl.</li>
+<li><strong>The edge.</strong> Browsers and third parties need a translation layer: gRPC-Web, a gateway that exposes REST from the same proto files, or a separate edge API.</li>
+<li><strong>Build tooling.</strong> Code generation becomes part of every service's build, and the proto files need one shared home.</li>
+</ul>
+
+<p>If you only have one backend, there is nothing for gRPC to connect. It becomes useful once you have split services for a real reason; see <a href="/guides/modular-monolith-vs-microservices">modular monolith vs microservices</a> before you do.</p>
+
+<h2>How to choose</h2>
+
+<p>Pick <strong>REST</strong> when:</p>
+<ul>
+<li>the API is public, or partners and webhooks are part of it;</li>
+<li>one backend serves one or two clients you also control;</li>
+<li>responses can be cached at a CDN;</li>
+<li>you want the smallest amount of tooling to run and to hire for.</li>
+</ul>
+
+<p>Pick <strong>GraphQL</strong> when:</p>
+<ul>
+<li>three or more clients, or many screens, need different shapes of the same related data;</li>
+<li>frontend teams are blocked waiting for endpoint changes;</li>
+<li>you can commit to batching, query limits and field-level authorisation from the first day.</li>
+</ul>
+
+<p>Pick <strong>gRPC</strong> when:</p>
+<ul>
+<li>both ends are backend services you own, often in different languages;</li>
+<li>you need streaming or strict deadlines between services;</li>
+<li>call volume is high enough that payload size and parsing cost show up in profiles.</li>
+</ul>
+
+<p>If you cannot decide, build REST with a generated OpenAPI contract. It is the easiest of the three to put another style in front of or behind later. If you want a second opinion on an API design, or someone to build it, see my <a href="/hire/backend-developer">backend development</a> work.</p>

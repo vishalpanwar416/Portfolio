@@ -1,0 +1,150 @@
+<!--meta
+{
+  "title": "PostgreSQL Connection Pooling: PgBouncer vs App Pools",
+  "description": "Fix PostgreSQL 'too many connections': size the application pool, know when to add PgBouncer in transaction mode, and what that mode breaks.",
+  "h1": "PostgreSQL connection pooling: application pools, PgBouncer and \"too many connections\"",
+  "summary": "Raising max_connections is rarely the fix. Cap the pool in every app instance so the total fits the database, and add PgBouncer in transaction mode once the number of instances makes that impossible.",
+  "category": "Backend",
+  "date": "2026-12-27",
+  "services": ["backend-developer", "devops-engineer"],
+  "faq": [
+    { "q": "How do I fix 'FATAL: sorry, too many clients already' in PostgreSQL?", "a": "Find who holds the connections with pg_stat_activity, then cap the pool size in each application instance so that instances times pool size stays below max_connections. If you have too many instances for that, put PgBouncer in transaction mode in front of the database." },
+    { "q": "Do I need PgBouncer if my application already has a connection pool?", "a": "Not while the number of app instances is small and stable. You need it when the instance count is large or changes a lot, such as autoscaling containers, serverless functions or many small services, because each instance's pool holds its own connections." },
+    { "q": "Should I just increase max_connections?", "a": "Only as a small, deliberate change. Every connection is a server process that uses memory, and more connections than the database can serve at once makes queries slower, not faster. Pooling fixes the cause; a higher limit only moves it." }
+  ]
+}
+-->
+<p>Short answer: "too many connections" almost always means <strong>your applications hold more connections than they use</strong>, not that PostgreSQL needs a higher limit. First cap the pool inside every application instance so that <code>instances × pool size</code> fits under <code>max_connections</code> with room to spare. When you have too many instances for that sum to work (autoscaling, serverless, many services), put <strong>PgBouncer in transaction mode</strong> between the apps and the database, so thousands of client connections share a few dozen real ones.</p>
+
+<h2>Why connections run out</h2>
+
+<p>PostgreSQL starts one server process per connection. Each one costs memory and scheduling work even when idle, which is why <code>max_connections</code> is a deliberately modest number (the stock default is 100; managed services usually derive it from instance memory). The arithmetic that catches teams out:</p>
+
+<ul>
+<li>8 API containers × a pool of 20 = 160 connections, already over a limit of 100.</li>
+<li>A rolling deploy briefly runs old and new containers together, so the peak is nearly double.</li>
+<li>Workers, cron jobs, migrations, the admin dashboard and your own <code>psql</code> session each need some too.</li>
+</ul>
+
+<p>When the limit is reached, new connections fail with one of these. I reproduced the second on PostgreSQL 17 by opening more sessions than a test server allowed:</p>
+
+<pre><code>FATAL:  sorry, too many clients already
+FATAL:  remaining connection slots are reserved for roles with the SUPERUSER attribute</code></pre>
+
+<h2>Step 1: see who holds the connections</h2>
+
+<pre><code>SHOW max_connections;
+
+SELECT count(*) FILTER (WHERE state = 'active')              AS active,
+       count(*) FILTER (WHERE state = 'idle')                AS idle,
+       count(*) FILTER (WHERE state = 'idle in transaction') AS idle_in_tx,
+       count(*)                                              AS total
+FROM   pg_stat_activity
+WHERE  backend_type = 'client backend';
+
+SELECT usename, application_name, client_addr, count(*)
+FROM   pg_stat_activity
+WHERE  backend_type = 'client backend'
+GROUP  BY 1, 2, 3
+ORDER  BY count(*) DESC;</code></pre>
+
+<p>Read the result like this:</p>
+
+<ul>
+<li><strong>Mostly <code>idle</code>:</strong> pools are oversized. The connections exist but nothing is using them. Shrink the pools.</li>
+<li><strong>Many <code>idle in transaction</code>:</strong> code opened a transaction and went off to do something else, often an HTTP call, or leaked a connection on an error path. These also hold locks and block vacuum. Fix the code, and set a timeout as a safety net: <code>ALTER ROLE app SET idle_in_transaction_session_timeout = '30s';</code></li>
+<li><strong>Mostly <code>active</code>:</strong> the database really is busy. Look for slow queries before touching the pool; <a href="/guides/postgresql-indexing-for-api-developers">indexing</a> is the usual fix.</li>
+</ul>
+
+<p>Set <code>application_name</code> in each service's connection string so the second query tells you which service to blame.</p>
+
+<h2>Step 2: size the application pool</h2>
+
+<p>Every instance needs a hard cap and a short wait timeout. A request that cannot get a connection within a couple of seconds should fail fast instead of piling up.</p>
+
+<pre><code>// Go: database/sql
+db.SetMaxOpenConns(10)                  // hard cap for this instance
+db.SetMaxIdleConns(10)                  // keep them warm between requests
+db.SetConnMaxLifetime(30 * time.Minute) // recycle, so failovers take effect
+db.SetConnMaxIdleTime(5 * time.Minute)  // give connections back when traffic drops</code></pre>
+
+<pre><code>// Node.js: node-postgres
+const pool = new pg.Pool({
+  connectionString: process.env.DATABASE_URL,
+  max: 10,                        // connections this process may open
+  idleTimeoutMillis: 30_000,      // close a connection idle this long
+  connectionTimeoutMillis: 2_000, // fail fast when the pool is exhausted
+});</code></pre>
+
+<p>Go's <code>database/sql</code> has <strong>no limit by default</strong>, so an unconfigured service under load opens as many connections as it has concurrent queries. In Go, the wait limit is the request context's deadline.</p>
+
+<p>The budget is:</p>
+
+<pre><code>max instances × pool size  ≤  max_connections − reserved slots − headroom</code></pre>
+
+<p>Use the autoscaler's maximum, doubled if deploys overlap, and leave headroom for migrations, monitoring and a human. A smaller pool is often faster, too: the database can only run about as many queries at once as it has CPU cores, plus some that are waiting on disk, so beyond that extra connections just queue inside PostgreSQL instead of inside your app. I start with a total of a few times the core count and adjust from measurements. Watch the pool's wait count (<code>db.Stats().WaitCount</code> in Go, <code>pool.waitingCount</code> in node-postgres) to see whether requests are queueing.</p>
+
+<h2>Step 3: add PgBouncer when the sum stops working</h2>
+
+<p>With 50 containers, even a pool of 5 each is 250 connections, most of them idle at any instant. PgBouncer accepts all those client connections cheaply and lends each one a real server connection only while it needs one. The pooling mode decides what "needs one" means:</p>
+
+<table>
+<thead><tr><th>Mode</th><th>Server connection is held for</th><th>Connection sharing</th><th>What breaks</th></tr></thead>
+<tbody>
+<tr><td>Session</td><td>The whole client connection</td><td>None while clients stay connected</td><td>Nothing; behaves like a direct connection</td></tr>
+<tr><td>Transaction</td><td>One transaction</td><td>High; the reason to run PgBouncer</td><td>Anything that relies on session state (below)</td></tr>
+<tr><td>Statement</td><td>One statement</td><td>Highest</td><td>Multi-statement transactions; rarely usable</td></tr>
+</tbody>
+</table>
+
+<p>A minimal transaction-mode config:</p>
+
+<pre><code>[databases]
+app = host=10.0.0.5 port=5432 dbname=app
+
+[pgbouncer]
+listen_addr = 0.0.0.0
+listen_port = 6432
+auth_type = scram-sha-256
+auth_file = /etc/pgbouncer/userlist.txt
+pool_mode = transaction
+max_client_conn = 2000
+default_pool_size = 20
+reserve_pool_size = 5
+max_db_connections = 40
+server_idle_timeout = 300
+max_prepared_statements = 200</code></pre>
+
+<p><code>default_pool_size</code> is per database and user pair, so several users multiply it; <code>max_db_connections</code> caps the total for a database. Applications connect to port 6432 and keep a small pool of their own, which now only limits concurrency per instance. To see whether clients are waiting for a server connection, connect to the admin console and check the <code>cl_waiting</code> column:</p>
+
+<pre><code>psql -h 127.0.0.1 -p 6432 -U pgbouncer pgbouncer -c 'SHOW POOLS;'</code></pre>
+
+<h3>What transaction mode breaks</h3>
+
+<p>Two transactions from one client may run on different server connections, so anything stored in the session is unreliable:</p>
+
+<ul>
+<li><strong><code>SET</code> at session level</strong>, such as <code>SET search_path</code> or a tenant id for row-level security. Use <code>SET LOCAL</code> inside the transaction instead; this matters for <a href="/guides/design-multi-tenant-saas">multi-tenant designs</a> built on RLS.</li>
+<li><strong>Session-level advisory locks</strong> (<code>pg_advisory_lock</code>). Use the transaction-level <code>pg_advisory_xact_lock</code>.</li>
+<li><strong><code>LISTEN</code></strong>. Give the listener its own direct connection to PostgreSQL.</li>
+<li><strong>Prepared statements.</strong> PgBouncer 1.21 and later track protocol-level prepared statements in transaction mode when <code>max_prepared_statements</code> is above zero. On older versions, or if your driver uses SQL-level <code>PREPARE</code>, turn prepared statements off in the driver.</li>
+<li><strong>Temporary tables</strong> and <code>WITH HOLD</code> cursors that must outlive a transaction.</li>
+</ul>
+
+<p>Run migrations and long admin sessions directly against PostgreSQL, not through the pooler.</p>
+
+<h2>Serverless and managed poolers</h2>
+
+<p>Functions and scale-to-zero containers are the worst case: every concurrent instance opens its own connection, and a traffic spike becomes a connection spike. Set the in-app pool to 1 or 2 per instance and put a pooler in front. You do not always have to run PgBouncer yourself: AWS has RDS Proxy, and several managed PostgreSQL providers include a PgBouncer-compatible endpoint. Their limits on session state are similar but not identical, and some are billed separately, so read the provider's current documentation and pricing page before relying on one.</p>
+
+<h2>The order to do it in</h2>
+
+<ol>
+<li>Query <code>pg_stat_activity</code> and find out whether the connections are idle, stuck in a transaction or busy.</li>
+<li>Set an explicit pool cap and wait timeout in every service, and make the total fit the budget.</li>
+<li>Fix leaked and long-held transactions; add <code>idle_in_transaction_session_timeout</code>.</li>
+<li>Add PgBouncer or a managed pooler in transaction mode when the instance count makes the budget impossible.</li>
+<li>Raise <code>max_connections</code> only as a measured change on an instance with memory to spare.</li>
+</ol>
+
+<p>If your API is hitting connection limits and you want it diagnosed and fixed, see my <a href="/hire/backend-developer">backend development</a> work.</p>

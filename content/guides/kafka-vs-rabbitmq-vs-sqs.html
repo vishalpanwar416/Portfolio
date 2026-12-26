@@ -1,0 +1,119 @@
+<!--meta
+{
+  "title": "Kafka vs RabbitMQ vs SQS: How to Choose a Message Queue",
+  "description": "Kafka, RabbitMQ or SQS: how each delivers, orders and retries messages, what each costs to operate, and a clear rule for picking one.",
+  "h1": "Kafka vs RabbitMQ vs SQS: which message queue to choose",
+  "summary": "SQS for background jobs on AWS, RabbitMQ when you need routing or run outside AWS, Kafka when you need an event log that several consumers can replay. Here is what separates them in practice.",
+  "category": "Backend",
+  "date": "2026-12-27",
+  "services": ["backend-developer", "aws-consultant"],
+  "faq": [
+    { "q": "Is Kafka a message queue?", "a": "Not in the classic sense. Kafka is a partitioned log: messages stay after they are read, and each consumer group tracks its own position. That makes replay and many independent readers easy, and per-message retries and delays harder than in RabbitMQ or SQS." },
+    { "q": "Can SQS replace Kafka?", "a": "For background jobs and simple decoupling, yes, and with far less to operate. Not when you need replay, long retention as a source of truth, or several consumers each reading the full stream; a deleted SQS message is gone." },
+    { "q": "Do I need a message queue at all?", "a": "Not always. If you already run PostgreSQL and process a modest number of jobs, a jobs table with SELECT ... FOR UPDATE SKIP LOCKED is one less system to run. Add a broker when volume, fan-out or team boundaries call for it." }
+  ]
+}
+-->
+<p>Short answer: if you are on AWS and need background jobs or to decouple two services, <strong>use SQS</strong>; there is nothing to run. Use <strong>RabbitMQ</strong> when you need routing rules, priorities or request-reply, or you are not on AWS and want a real queue. Use <strong>Kafka</strong> when the messages are events that several independent consumers must read, in order, and be able to read again later. Kafka is the most capable of the three and the most expensive to operate, so pick it for a reason and not by default.</p>
+
+<p>The names get compared as if they were the same thing. They are not: SQS and RabbitMQ are queues, where a message is handed to one worker and then removed. Kafka is a log, where messages stay and each reader keeps its own position.</p>
+
+<h2>Side by side</h2>
+
+<table>
+<thead><tr><th></th><th>SQS</th><th>RabbitMQ</th><th>Kafka</th></tr></thead>
+<tbody>
+<tr><td>Model</td><td>Queue</td><td>Exchanges route to queues</td><td>Partitioned, append-only log</td></tr>
+<tr><td>After a message is processed</td><td>Deleted</td><td>Deleted on acknowledgement</td><td>Kept until retention expires</td></tr>
+<tr><td>Replay old messages</td><td>No</td><td>Not on queues (the separate streams feature can)</td><td>Yes, reset the consumer offset</td></tr>
+<tr><td>Ordering</td><td>Best effort; FIFO queues order within a message group</td><td>Per queue, lost with several consumers or requeues</td><td>Strict within a partition</td></tr>
+<tr><td>Several independent consumers of one message</td><td>Put SNS in front, one queue each</td><td>Fanout or topic exchange, one queue each</td><td>Native: one consumer group each</td></tr>
+<tr><td>Retry of one failed message</td><td>Visibility timeout, then dead-letter queue</td><td>Nack and requeue, dead-letter exchange</td><td>Your code: retry topics or skip and record</td></tr>
+<tr><td>Routing</td><td>None (filtering lives in SNS)</td><td>Rich: direct, topic, fanout, headers</td><td>By topic, and by key to a partition</td></tr>
+<tr><td>Operations</td><td>None; pay per request</td><td>A cluster to run, or a managed service</td><td>A cluster, partitions and retention to plan, or a managed service</td></tr>
+</tbody>
+</table>
+
+<h2>SQS: the least work</h2>
+
+<p>SQS has no servers, no capacity to plan and no upgrades. A consumer receives a message, which hides it from other consumers for the <strong>visibility timeout</strong>. If the consumer deletes the message in time, it is done. If the consumer crashes, the message reappears and another worker gets it. After a set number of failed receives it moves to a dead-letter queue.</p>
+
+<pre><code>resource "aws_sqs_queue" "orders_dlq" {
+  name                      = "orders-dlq"
+  message_retention_seconds = 1209600 # 14 days, the maximum
+}
+
+resource "aws_sqs_queue" "orders" {
+  name                       = "orders"
+  visibility_timeout_seconds = 60 # longer than your slowest handler
+  receive_wait_time_seconds  = 20 # long polling
+
+  redrive_policy = jsonencode({
+    deadLetterTargetArn = aws_sqs_queue.orders_dlq.arn
+    maxReceiveCount     = 5
+  })
+}</code></pre>
+
+<p>Things to know before relying on it:</p>
+
+<ul>
+<li>Standard queues deliver <strong>at least once</strong> and do not guarantee order. FIFO queues add ordering per message group and de-duplication within a short window, at lower throughput. Check the current quotas for your region.</li>
+<li>Messages have a size cap, so store large payloads in S3 and send a reference.</li>
+<li>Retention is at most 14 days and there is no replay. To send one event to several services, publish to SNS and subscribe a queue per service.</li>
+<li>It ties you to AWS. For most teams already there, that is an acceptable trade.</li>
+</ul>
+
+<h2>RabbitMQ: a real broker with routing</h2>
+
+<p>In RabbitMQ a producer publishes to an <strong>exchange</strong>, and bindings decide which queues receive a copy. A topic exchange can route <code>order.created.in</code> to one queue and <code>order.#</code> to another without the producer knowing who listens. The broker pushes messages to consumers, and a prefetch limit controls how many each worker holds unacknowledged.</p>
+
+<p>It covers needs the other two handle badly: message priorities, per-message time-to-live, request-reply, and protocols beyond AMQP such as MQTT for devices. It runs anywhere: a container on your laptop, Kubernetes, or a managed offering such as Amazon MQ or CloudAMQP.</p>
+
+<p>The cost is that it is a stateful cluster you must look after. Use quorum queues for anything you cannot lose, since they replicate across nodes. Watch queue depth and memory: a broker with millions of unconsumed messages is an incident, because RabbitMQ is built for queues that stay short. Plan upgrades and test what happens when a node drops.</p>
+
+<h2>Kafka: an event log, not a job queue</h2>
+
+<p>A Kafka topic is split into partitions, each an ordered log on disk. Producers append; messages with the same key go to the same partition, which is what gives you order per customer or per order. Consumers in a <strong>consumer group</strong> share the partitions between them and commit an offset, their position in each one. A second group reads the same topic from its own offsets without affecting the first.</p>
+
+<p>That design is what you pay for:</p>
+
+<ul>
+<li><strong>Replay.</strong> A new service can read months of history, and a consumer with a bug can be fixed and rewound.</li>
+<li><strong>Many readers.</strong> Billing, analytics and search indexing each consume the same order events at their own pace.</li>
+<li><strong>Throughput.</strong> Sequential disk writes and batching handle very high volumes on modest hardware.</li>
+</ul>
+
+<p>It is also what makes Kafka awkward for plain jobs. There is no per-message acknowledgement in the classic consumer: you commit "everything up to here". One message that keeps failing blocks its partition until your code decides to skip it or move it to a retry topic. Parallelism is capped by the partition count, which is hard to change later without disturbing key ordering. Delayed delivery is not built in. Newer Kafka versions add share groups for queue-style consumption; check how mature they are in the version and client library you would run.</p>
+
+<p>Operating Kafka means sizing brokers, partitions, replication and retention, and monitoring consumer lag. Managed services such as Amazon MSK or Confluent Cloud remove the servers but not those decisions, and the bill starts well above an idle SQS queue. Check current pricing for your expected volume before committing.</p>
+
+<h2>What is the same in all three</h2>
+
+<p>All of them deliver at least once in normal use, so <strong>a consumer will sometimes see the same message twice</strong>. Make handlers idempotent: record a message or business key in the same database transaction as the work, and skip repeats. The approach in <a href="/guides/api-idempotency-keys">idempotency keys for an API</a> applies unchanged to consumers. Every one also needs a dead-letter path with an alert on it, or failures pile up unseen.</p>
+
+<p>If your volume is modest and you already run PostgreSQL, you may not need a broker yet; see <a href="/guides/background-jobs-postgres-queue">background jobs with a PostgreSQL queue</a>.</p>
+
+<h2>How to choose</h2>
+
+<p>Pick <strong>SQS</strong> when:</p>
+<ul>
+<li>you run on AWS and the work is background jobs, webhooks to process or one service handing tasks to another;</li>
+<li>nobody on the team wants to operate a broker;</li>
+<li>each message needs to be handled once by one kind of worker, with SNS added for simple fan-out.</li>
+</ul>
+
+<p>Pick <strong>RabbitMQ</strong> when:</p>
+<ul>
+<li>you need routing by pattern, priorities, per-message expiry or request-reply;</li>
+<li>you run on another cloud, on your own servers, or must stay portable;</li>
+<li>queues stay short and you can run, or pay for, a small cluster.</li>
+</ul>
+
+<p>Pick <strong>Kafka</strong> when:</p>
+<ul>
+<li>several independent systems consume the same events;</li>
+<li>you need to replay history or keep events as a record;</li>
+<li>order per key matters at high volume, as in activity streams, change data capture or analytics pipelines.</li>
+</ul>
+
+<p>A system can use two: Kafka for the event stream and SQS or RabbitMQ for jobs. Start with the simplest one that meets today's need. If you want help designing the messaging side of a backend, see my <a href="/hire/backend-developer">backend development</a> work.</p>

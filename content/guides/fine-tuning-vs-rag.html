@@ -1,0 +1,120 @@
+<!--meta
+{
+  "title": "Fine-Tuning vs RAG: When to Use Each for an LLM App",
+  "description": "Fine-tuning vs RAG vs prompting: what each one fixes, what it costs to run, and a clear rule for choosing the right one for your LLM feature.",
+  "h1": "Fine-tuning vs RAG: when to fine-tune an LLM and when prompting or RAG is enough",
+  "summary": "RAG fixes what the model does not know. Fine-tuning fixes how the model behaves. Most products need a good prompt first, RAG second, and fine-tuning rarely. Here is how to tell which problem you have.",
+  "category": "Gen AI",
+  "date": "2026-12-27",
+  "services": ["ai-developer"],
+  "faq": [
+    { "q": "Is RAG better than fine-tuning?", "a": "They solve different problems. RAG gives the model facts it was never trained on, such as your documents or today's data. Fine-tuning changes how the model writes or classifies. If the model is missing information, use RAG; if it has the information and still answers in the wrong form, consider fine-tuning." },
+    { "q": "Can fine-tuning teach an LLM my company's documents?", "a": "Not reliably. A fine-tuned model picks up style and patterns far better than exact facts, cannot cite a source, and has to be retrained whenever a document changes. Use retrieval for knowledge and keep fine-tuning for behaviour." },
+    { "q": "How many examples do I need to fine-tune an LLM?", "a": "It depends on the task and the model, so treat any single number with suspicion. Narrow classification or formatting tasks can improve with a few hundred good examples; broad behaviour changes need far more. Start small, measure on a held-out set, and add examples where the model still fails." }
+  ]
+}
+-->
+<p>Short answer: <strong>use RAG when the model lacks knowledge, and fine-tune when the model lacks a behaviour</strong>. If the answers are wrong because the model has never seen your documents, prices or database, retrieval fixes that and fine-tuning does not. If the model has everything it needs in the prompt and still writes in the wrong format, tone or label set, and better instructions and examples have not fixed it, fine-tuning is the tool. In practice the order is: write a better prompt, then add RAG, and fine-tune only when you can show with numbers that the first two are not enough.</p>
+
+<p>Most teams that ask for fine-tuning actually have a knowledge problem. It is worth five minutes to find out which one you have before paying for training runs.</p>
+
+<h2>What each approach changes</h2>
+
+<table>
+<thead><tr><th></th><th>Prompting</th><th>RAG</th><th>Fine-tuning</th></tr></thead>
+<tbody>
+<tr><td>What it changes</td><td>The instructions and examples in each request</td><td>The facts placed in each request</td><td>The model's weights</td></tr>
+<tr><td>Fixes</td><td>Unclear task, wrong format, missing rules</td><td>Missing, private or changing knowledge</td><td>Consistent style, narrow classification, a format the model keeps breaking</td></tr>
+<tr><td>Data needed</td><td>A handful of good examples</td><td>Your documents or database, kept in sync</td><td>Hundreds to thousands of reviewed input and output pairs</td></tr>
+<tr><td>Updating it</td><td>Edit text, deploy</td><td>Re-index the changed document</td><td>Build a new dataset version, retrain, re-evaluate</td></tr>
+<tr><td>Can cite sources</td><td>No</td><td>Yes, the retrieved passages</td><td>No</td></tr>
+<tr><td>Per-user access control</td><td>Not applicable</td><td>Filter what is retrieved per user</td><td>Not possible: anything trained in can come out for anyone</td></tr>
+<tr><td>Main running cost</td><td>Prompt tokens</td><td>Extra prompt tokens, plus the index</td><td>Training runs, and often a different price or hosting for the tuned model</td></tr>
+</tbody>
+</table>
+
+<h2>Start with the prompt</h2>
+
+<p>Before either of the heavier options, check that the model has been told clearly what to do. A specific system prompt, three to five worked examples, and a schema for the output solve a large share of "the model isn't good enough" complaints. Structured output features in the major APIs remove most format problems that people used to fine-tune for.</p>
+
+<p>A quick test separates the two failure types. Take ten questions the system gets wrong and paste the correct source material straight into the prompt by hand:</p>
+
+<ul>
+<li>If the answers become right, the model was missing knowledge. You need <strong>retrieval</strong>.</li>
+<li>If the answers are still wrong, or right but in the wrong shape, the model is missing a <strong>behaviour</strong>. Improve the prompt, and if that plateaus, consider fine-tuning.</li>
+</ul>
+
+<h2>When RAG is the right answer</h2>
+
+<p>Retrieval-augmented generation looks up relevant passages or rows at request time and puts them in the prompt. Choose it when:</p>
+
+<ul>
+<li>the knowledge is private or newer than the model: policies, product docs, tickets, orders;</li>
+<li>the knowledge changes, because an updated document is searchable as soon as it is re-indexed;</li>
+<li>users need to see where an answer came from;</li>
+<li>different users may see different data, since you can filter retrieval by tenant or role.</li>
+</ul>
+
+<p>The weak point of RAG is retrieval quality. If the right passage is not in the top results, the model answers from nothing, or worse, from a similar but wrong passage. Most of the engineering goes into chunking, hybrid search and evaluation, not into the model call. If your data already lives in PostgreSQL, you may not need a separate vector store at all; see <a href="/guides/rag-over-postgresql-database">RAG over a PostgreSQL database</a>.</p>
+
+<h2>When fine-tuning is worth it</h2>
+
+<p>Fine-tuning continues training a base model on your own examples so the behaviour is built in instead of described in every prompt. It earns its cost in a few specific cases:</p>
+
+<ul>
+<li><strong>A narrow, high-volume task</strong> such as classifying tickets into your own categories or extracting fields from one document type. A small tuned model can match a large general model here, which cuts latency and cost per call.</li>
+<li><strong>A style no prompt holds reliably</strong>, for example a brand voice or a domain-specific shorthand, across thousands of outputs.</li>
+<li><strong>Very long prompts</strong> that exist only to carry dozens of examples. Training those examples in shortens every request.</li>
+<li><strong>Domain language</strong> a general model handles badly, such as code in an in-house DSL.</li>
+</ul>
+
+<p>Training data for a chat model is usually a JSONL file with one conversation per line. The exact schema differs by provider, so check their docs, but the common shape is:</p>
+
+<pre><code>{"messages":[{"role":"system","content":"Classify the support ticket. Reply with one label."},{"role":"user","content":"I was charged twice for my March invoice."},{"role":"assistant","content":"billing_duplicate_charge"}]}
+{"messages":[{"role":"system","content":"Classify the support ticket. Reply with one label."},{"role":"user","content":"The export button does nothing on Safari."},{"role":"assistant","content":"bug_web"}]}</code></pre>
+
+<p>The file is the easy part. The work is collecting examples that are correct, consistent with each other and cover the hard cases, then holding back a test set the model never trains on.</p>
+
+<h3>What fine-tuning costs beyond the training run</h3>
+
+<ul>
+<li><strong>A dataset to maintain.</strong> When your categories or rules change, the dataset changes and the model is retrained.</li>
+<li><strong>Lock-in to a base model.</strong> When the provider retires that base model or ships a much better one, you retrain and re-evaluate. A prompt or a RAG pipeline moves to a new model with far less work.</li>
+<li><strong>Hosting.</strong> Tuned models are often priced differently from the base model, or need dedicated capacity. Open-weight models tuned with LoRA need GPUs you run or rent. Check current pricing for the exact model before you plan around it.</li>
+<li><strong>Privacy.</strong> Whatever is in the training data may be reproduced to any user. Do not train on data that only some users are allowed to see.</li>
+</ul>
+
+<h2>Using both</h2>
+
+<p>The two are not exclusive. A common production setup is RAG for the facts and a small fine-tuned model for one narrow step, such as routing a query, rewriting it for search, or producing the final answer in a strict house format. Add the second technique only after the first is measured and stable, otherwise you cannot tell which change helped.</p>
+
+<h2>Evaluate before you train</h2>
+
+<p>Fine-tuning without an evaluation set is guesswork. Build 50 to 200 real inputs with the expected output, score the current prompt on them, and write the number down. That gives you a baseline, shows exactly which cases fail, and tells you later whether the tuned model is better or only different. The same set also catches regressions when you change the prompt or the base model. I cover how to build one in <a href="/guides/evaluate-llm-application">how to evaluate an LLM application</a>.</p>
+
+<p>Cost is rarely a good first reason to fine-tune. Prompt caching, a smaller model for easy requests and shorter context usually save more for less effort; see <a href="/guides/control-llm-api-costs">controlling LLM API costs</a>.</p>
+
+<h2>How to choose</h2>
+
+<p>Pick <strong>prompting only</strong> when:</p>
+<ul>
+<li>the model already knows enough, and the problem is unclear instructions or output format;</li>
+<li>you have not yet tried examples and structured output.</li>
+</ul>
+
+<p>Pick <strong>RAG</strong> when:</p>
+<ul>
+<li>answers depend on your own documents or data, or on anything that changes;</li>
+<li>you need citations, or different users must see different information;</li>
+<li>pasting the right source into the prompt by hand makes the answer correct.</li>
+</ul>
+
+<p>Pick <strong>fine-tuning</strong> when:</p>
+<ul>
+<li>the task is narrow and stable, and you have, or can label, several hundred correct examples;</li>
+<li>a well-written prompt with examples still fails your evaluation set on behaviour, not on facts;</li>
+<li>you need a smaller, faster model to do one job at high volume;</li>
+<li>someone will own the dataset and retrain when the base model changes.</li>
+</ul>
+
+<p>If you cannot tick every item in the fine-tuning list, do not fine-tune yet. If you want a second opinion on which of these your product needs, or someone to build it, see my <a href="/hire/ai-developer">Gen AI development</a> work.</p>

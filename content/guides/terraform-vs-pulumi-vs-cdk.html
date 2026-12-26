@@ -1,0 +1,113 @@
+<!--meta
+{
+  "title": "Terraform vs Pulumi vs AWS CDK: Which IaC Tool to Pick",
+  "description": "Terraform and OpenTofu vs Pulumi vs AWS CDK: language, state, multi-cloud support, ecosystem and licensing, with the same resource written in all three.",
+  "h1": "Terraform (and OpenTofu) vs Pulumi vs AWS CDK for infrastructure as code",
+  "summary": "Terraform or OpenTofu is the safe default: the largest ecosystem and the easiest to hire for. Pulumi suits teams that want real programming languages across clouds. CDK suits teams that are all-in on AWS and happy on CloudFormation.",
+  "category": "DevOps & cloud",
+  "date": "2026-12-27",
+  "services": ["devops-engineer", "aws-consultant"],
+  "caseStudies": ["splink-pro", "editiontv"],
+  "faq": [
+    { "q": "Is OpenTofu the same as Terraform?", "a": "OpenTofu is an open-source fork of Terraform, created after HashiCorp moved Terraform from the MPL to the Business Source License in 2023. It uses the same HCL language and the same providers and modules, and is mostly a drop-in replacement, but the two have added different features since the fork, so check the ones you rely on." },
+    { "q": "Can AWS CDK be used with other clouds?", "a": "No. AWS CDK generates CloudFormation, which manages AWS resources. CDK for Terraform was a separate HashiCorp project that targeted other providers, and it was deprecated and archived in December 2025." },
+    { "q": "Is Pulumi better than Terraform?", "a": "It is better when your infrastructure needs real logic, such as loops over tenants, shared libraries and unit tests, and your team would rather write TypeScript, Python or Go than HCL. Terraform is better when you want the widest ecosystem, the most examples and the easiest hiring." }
+  ]
+}
+-->
+<p>Short answer: pick <strong>Terraform or OpenTofu</strong> unless you have a specific reason not to. It works across every cloud and SaaS provider, has the most modules, documentation and engineers who know it, and its plan-then-apply workflow is easy to review. Pick <strong>Pulumi</strong> when your team wants to write infrastructure in TypeScript, Python or Go, with real abstractions and tests, on more than one cloud. Pick <strong>AWS CDK</strong> when you are only on AWS, your developers own the infrastructure, and you are comfortable with CloudFormation doing the deploys.</p>
+
+<p>All three do the same job: describe the infrastructure in code, compare it with what exists, and apply the difference. They differ in the language you write, where the state lives, and how far beyond AWS they reach.</p>
+
+<h2>Side by side</h2>
+
+<table>
+<thead><tr><th></th><th>Terraform / OpenTofu</th><th>Pulumi</th><th>AWS CDK</th></tr></thead>
+<tbody>
+<tr><td>Language</td><td>HCL, a declarative configuration language</td><td>TypeScript, Python, Go, C#, Java or YAML</td><td>TypeScript, Python, Java, C#, Go</td></tr>
+<tr><td>Engine</td><td>Its own: plan, then apply through providers</td><td>Its own: preview, then update through providers</td><td>Synthesises CloudFormation templates; CloudFormation deploys</td></tr>
+<tr><td>State</td><td>A state file you store (S3, GCS, or a hosted service)</td><td>Pulumi Cloud by default, or a bucket you manage</td><td>Held by CloudFormation; no state file to manage</td></tr>
+<tr><td>Clouds</td><td>AWS, GCP, Azure, Cloudflare, Kubernetes, GitHub and many more</td><td>The same breadth; many providers are built from Terraform's</td><td>AWS only</td></tr>
+<tr><td>Abstraction</td><td>Modules</td><td>Functions, classes and packages</td><td>Constructs, with high-level ones that create several resources</td></tr>
+<tr><td>Licence</td><td>Terraform: BSL. OpenTofu: MPL 2.0 (open source)</td><td>Open-source engine, commercial hosted service</td><td>Open source</td></tr>
+<tr><td>Ecosystem and hiring</td><td>Largest by a wide margin</td><td>Smaller, growing</td><td>Large within AWS shops</td></tr>
+</tbody>
+</table>
+
+<h2>The same resource in all three</h2>
+
+<p>An SQS queue with a 60-second visibility timeout. Terraform or OpenTofu:</p>
+
+<pre><code>resource "aws_sqs_queue" "jobs" {
+  name                       = "jobs"
+  visibility_timeout_seconds = 60
+}
+
+output "queue_url" {
+  value = aws_sqs_queue.jobs.url
+}</code></pre>
+
+<p>Pulumi, in TypeScript:</p>
+
+<pre><code>import * as aws from "@pulumi/aws";
+
+const jobs = new aws.sqs.Queue("jobs", {
+  visibilityTimeoutSeconds: 60,
+});
+
+export const queueUrl = jobs.url;</code></pre>
+
+<p>AWS CDK, in TypeScript:</p>
+
+<pre><code>import { App, CfnOutput, Duration, Stack } from "aws-cdk-lib";
+import { Queue } from "aws-cdk-lib/aws-sqs";
+
+const app = new App();
+const stack = new Stack(app, "JobsStack");
+
+const jobs = new Queue(stack, "Jobs", {
+  visibilityTimeout: Duration.seconds(60),
+});
+
+new CfnOutput(stack, "QueueUrl", { value: jobs.queueUrl });</code></pre>
+
+<p>For one resource they are nearly identical. The differences show up at fifty resources, three environments and a team of people changing them.</p>
+
+<h2>Terraform and OpenTofu</h2>
+
+<p>HCL is deliberately limited. There are loops (<code>for_each</code>), conditionals and functions, but no classes and no arbitrary code. That is a strength for review: a pull request shows resources and their arguments, and <code>terraform plan</code> prints exactly what will be created, changed or destroyed. Someone who has never seen the repository can read it. It becomes a weakness when you need real logic, and you find yourself fighting <code>for_each</code> over nested maps or generating HCL from a script.</p>
+
+<p>You own the state file. It maps your code to real resources, it contains secrets in plain text unless you encrypt it, and two people applying at once will corrupt it without locking. A remote backend with locking and encryption is the first thing to set up, before any resources.</p>
+
+<p>On the fork: HashiCorp, now part of IBM, changed Terraform's licence to the Business Source License in 2023. For a company using Terraform to manage its own infrastructure, nothing changed in practice; the restriction targets products that compete with HashiCorp's. OpenTofu is the community fork under the Linux Foundation, still MPL-licensed, using the same providers and module registry format. I would use either. If an open-source licence matters to you or your customers, or you want features such as built-in state encryption, choose OpenTofu. If you plan to use HCP Terraform, stay on Terraform. Code written for one mostly runs on the other, but the gap widens with each release.</p>
+
+<h2>Pulumi</h2>
+
+<p>Pulumi keeps Terraform's model, a desired state, a diff and providers, and replaces HCL with a general-purpose language. You get what the language gives you: functions and classes instead of modules, type checking in the editor, packages from npm or PyPI, and unit tests that run without touching a cloud account. A SaaS that creates a database, bucket and DNS record per tenant from a list is a plain loop over an array.</p>
+
+<p>The costs are the mirror image. Programs can become clever: infrastructure hidden behind three layers of helper classes is harder to review than flat HCL, and the diff in a pull request no longer tells you which resources change, so the output of <code>pulumi preview</code> has to be part of the review. The community is smaller, so there are fewer ready-made examples for an unusual resource, and fewer engineers have used it. State goes to Pulumi's hosted service by default; self-managed backends in S3 or GCS work but are less polished. Check the current pricing for the hosted service against your team size before you commit.</p>
+
+<h2>AWS CDK</h2>
+
+<p>CDK code does not call AWS APIs. It generates CloudFormation templates, and CloudFormation creates the resources. Two consequences follow.</p>
+
+<p>First, the good part: high-level constructs. One line such as <code>bucket.grantRead(fn)</code> writes a least-privilege IAM policy for you, and patterns like "a Fargate service behind a load balancer" are a single construct that expands into dozens of resources with sensible defaults. For application developers who own their AWS infrastructure, this is the fastest route from nothing to a working, reasonably secure stack. There is also no state file to lose: CloudFormation tracks the resources and rolls a failed deploy back.</p>
+
+<p>Second, the limits. You inherit CloudFormation: deploys are slower than direct API calls, a stack can get stuck in a rollback state that needs manual attention, each stack has a resource limit that forces you to split large systems, and resources created outside the stack are awkward to import. High-level constructs hide what they create, so read <code>cdk diff</code> before every deploy. And it stops at AWS: your Cloudflare DNS, GitHub settings and Datadog monitors need another tool. CDK for Terraform, which once filled that gap, has been deprecated.</p>
+
+<h2>What matters more than the tool</h2>
+
+<p>Whichever you choose, the habits decide whether it works: every change goes through a pull request with the plan or diff attached, state is remote, locked and encrypted, environments are separated, and nobody edits resources in the console. A team that does this with any of the three is in better shape than a team with the "best" tool and manual changes on the side. Mixing tools is fine at clear boundaries, for example Terraform for the network and data layer and CDK inside an application team, but two tools managing the same resource is always a mistake.</p>
+
+<p>My own client infrastructure is in Terraform: Splink Pro on AWS (ECS Fargate, Aurora, KMS, Cognito) and EditionTV on GCP. Being able to use one tool and one workflow on both clouds is a large part of why. Two worked examples: <a href="/guides/deploy-api-ecs-fargate-terraform">an API on ECS Fargate with Terraform</a> and <a href="/guides/terraform-cloud-run-go-api">a Go API on Cloud Run with Terraform</a>.</p>
+
+<h2>The decision rule</h2>
+
+<ul>
+<li>Pick <strong>Terraform or OpenTofu</strong> when you use more than one provider (almost everyone does, once DNS, monitoring and GitHub count), when you will hire or hand over to people who should already know the tool, or when you have no strong reason for another. OpenTofu if the licence matters; Terraform if you want HashiCorp's hosted platform.</li>
+<li>Pick <strong>Pulumi</strong> when the infrastructure is generated from data or needs real logic, when your engineers are strong in TypeScript, Python or Go and resist learning HCL, and when you want unit tests on infrastructure code. Budget time for review discipline.</li>
+<li>Pick <strong>AWS CDK</strong> when everything you manage is on AWS and will stay there, application developers own the infrastructure, and you value high-level constructs over control of each resource.</li>
+<li>Already on one of them and it works? Stay. Migrating infrastructure code between tools is slow, risky work that delivers no feature.</li>
+</ul>
+
+<p>If you want your infrastructure moved out of the console and into reviewed code, <a href="/hire/devops-engineer">I do that as a freelance DevOps engineer</a>.</p>

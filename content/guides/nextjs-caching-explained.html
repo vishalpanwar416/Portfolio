@@ -1,0 +1,166 @@
+<!--meta
+{
+  "title": "Next.js App Router Caching Explained (and Fresh Data)",
+  "description": "How caching works in the Next.js App Router across versions 14, 15 and 16, why a page shows stale data, and the right way to make it fresh.",
+  "h1": "Next.js App Router caching explained, and how to make data fresh",
+  "summary": "Stale data in Next.js almost always comes from one of four caches, and the defaults changed in versions 15 and 16. Find your version, find which cache holds the old value, then pick time-based or on-demand revalidation.",
+  "category": "Next.js & SEO",
+  "date": "2026-12-27",
+  "services": ["nextjs-developer"],
+  "faq": [
+    { "q": "Why is my Next.js page showing old data in production?", "a": "Most often the page was prerendered at build time, so its data was fetched once during next build. Check the build output: a route marked static will not refetch until it is revalidated. Add a revalidate time, revalidate by tag or path after the data changes, or make the route dynamic." },
+    { "q": "Does Next.js cache fetch requests by default?", "a": "In Next.js 14, yes. From Next.js 15, fetch is not cached by default, but a route with no request-time APIs is still prerendered at build, so its fetches run once at build time. Confirm the behaviour in the docs for the exact version you run." },
+    { "q": "What is the difference between revalidateTag and revalidatePath?", "a": "revalidateTag invalidates every cached entry that carries a tag, wherever it is used, so it fits data shared across pages. revalidatePath invalidates one route's cached output. Prefer tags when the same data appears on several pages." }
+  ]
+}
+-->
+<p>Short answer: the App Router has <strong>four caches</strong>, and stale data means one of them is holding an old value. The defaults also changed: <strong>Next.js 14 caches <code>fetch</code> by default, Next.js 15 and later do not</strong>, and Next.js 16 adds an opt-in model called Cache Components built on the <code>use cache</code> directive. To make data fresh, first check whether the route is static or dynamic in the <code>next build</code> output, then either give the cached data a lifetime, invalidate it by tag or path when it changes, or opt that request out of caching.</p>
+
+<p>I checked the behaviour described here against the documentation shipped with Next.js 16.4. Caching is the part of Next.js that has changed most between releases, so confirm the details against the docs for the version in your <code>package.json</code>.</p>
+
+<h2>The four caches</h2>
+
+<table>
+<thead><tr><th>Cache</th><th>Where</th><th>What it stores</th><th>Lives for</th></tr></thead>
+<tbody>
+<tr><td>Request memoization</td><td>Server</td><td>Results of identical <code>fetch</code> calls, or functions wrapped in React <code>cache()</code>, within one render</td><td>One request</td></tr>
+<tr><td>Data cache</td><td>Server</td><td>Results of cached fetches and cached functions</td><td>Across requests, until revalidated</td></tr>
+<tr><td>Prerendered routes (full route cache)</td><td>Server</td><td>HTML and RSC payload of static routes</td><td>Until revalidated or the next build</td></tr>
+<tr><td>Client cache (router cache)</td><td>Browser memory</td><td>RSC payload of visited and prefetched routes</td><td>The session, or a short stale time; cleared on full reload</td></tr>
+</tbody>
+</table>
+
+<p>Outside Next.js there may be two more: a CDN in front of your server and the browser's HTTP cache. If a hard reload still shows old content, look at the <code>Cache-Control</code> headers and the CDN before blaming the framework.</p>
+
+<h2>What changed between versions</h2>
+
+<table>
+<thead><tr><th></th><th>Next.js 14</th><th>Next.js 15, and 16 without Cache Components</th><th>Next.js 16 with <code>cacheComponents: true</code></th></tr></thead>
+<tbody>
+<tr><td><code>fetch</code> with no options</td><td>Cached</td><td>Not cached, but runs once at build if the route is prerendered</td><td>Not cached; must be inside <code>use cache</code> or a <code>Suspense</code> boundary</td></tr>
+<tr><td><code>GET</code> route handlers</td><td>Static by default</td><td>Dynamic by default</td><td>Follow the same prerendering model as pages</td></tr>
+<tr><td>Client cache for pages</td><td>Dynamic pages reused for about 30 seconds</td><td>Pages not reused on navigation by default</td><td>Controlled by <code>stale</code> in <code>cacheLife</code></td></tr>
+<tr><td>How you cache</td><td>On by default; opt out with <code>no-store</code></td><td><code>cache: 'force-cache'</code>, <code>next.revalidate</code>, <code>unstable_cache</code></td><td><code>'use cache'</code> with <code>cacheLife</code> and <code>cacheTag</code></td></tr>
+</tbody>
+</table>
+
+<p>The middle column causes the most confusion. "Not cached by default" does not mean "fresh on every request". If nothing in a route uses a request-time API such as <code>cookies()</code>, <code>headers()</code> or <code>searchParams</code>, Next.js prerenders the route at build time, the fetch runs once during <code>next build</code>, and every visitor gets that HTML until it is revalidated.</p>
+
+<h2>Find out which cache is holding the data</h2>
+
+<ol>
+<li><strong>Test a production build.</strong> In <code>next dev</code>, pages are rendered on every request and never cached, so a caching bug cannot be reproduced there. Run <code>next build</code> and <code>next start</code>.</li>
+<li><strong>Read the build output.</strong> Each route is marked <code>○</code> (static, prerendered) or <code>ƒ</code> (dynamic, rendered on demand). A static route with database content and no revalidation is frozen at build time.</li>
+<li><strong>Reload fully.</strong> If a hard reload shows new data but navigating with links does not, the client cache is the cause; call <code>router.refresh()</code> or revalidate from a Server Action.</li>
+<li><strong>Log fetches</strong> in development to see which calls hit the cache:</li>
+</ol>
+
+<pre><code>// next.config.js
+module.exports = {
+  logging: {
+    fetches: { fullUrl: true },
+  },
+};</code></pre>
+
+<h2>Making data fresh without Cache Components</h2>
+
+<p>This applies to Next.js 15, and to Next.js 16 projects that have not enabled <code>cacheComponents</code>. On Next.js 14 the same APIs exist, with the difference that fetches are cached until you say otherwise.</p>
+
+<h3>Time-based: accept data up to N seconds old</h3>
+
+<pre><code>// One request
+const res = await fetch("https://api.example.com/posts", {
+  next: { revalidate: 300, tags: ["posts"] },
+});
+
+// Or the default for a whole page or layout
+export const revalidate = 300;</code></pre>
+
+<p>After the interval, the next visitor still gets the cached page while Next.js regenerates it in the background. The value must be a plain number; an expression such as <code>60 * 5</code> is not accepted in the segment config.</p>
+
+<h3>On demand: refresh when the data changes</h3>
+
+<p>Tag the data when you read it, then invalidate the tag when you write. For queries that do not go through <code>fetch</code>, wrap them in <code>unstable_cache</code>:</p>
+
+<pre><code>import { unstable_cache } from "next/cache";
+import { db } from "@/lib/db";
+
+export const getPosts = unstable_cache(
+  async () =&gt; db.post.findMany({ orderBy: { createdAt: "desc" } }),
+  ["posts"], // cache key prefix
+  { tags: ["posts"], revalidate: 3600 },
+);</code></pre>
+
+<pre><code>"use server";
+
+import { revalidateTag } from "next/cache";
+import { db } from "@/lib/db";
+
+export async function createPost(formData: FormData) {
+  await db.post.create({ data: { title: String(formData.get("title")) } });
+  revalidateTag("posts", "max"); // Next.js 16; on 14 and 15 call revalidateTag("posts")
+}</code></pre>
+
+<p>In Next.js 16 the single-argument form of <code>revalidateTag</code> is deprecated. The second argument sets how long stale content may be served while fresh content is generated, and <code>"max"</code> is the recommended value. When the user must see their own change immediately, Next.js 16 adds <code>updateTag</code>, which expires the entry at once and works only inside Server Actions. <code>revalidatePath("/blog")</code> does the same job for one route when you have no tags.</p>
+
+<p>If a CMS or another service changes the data, give it a route handler to call, protected by a secret, that runs <code>revalidateTag</code>.</p>
+
+<h3>Always fresh: opt out</h3>
+
+<pre><code>// This request is never cached, and the route becomes dynamic
+const res = await fetch("https://api.example.com/cart", { cache: "no-store" });
+
+// Or render the whole route on every request
+export const dynamic = "force-dynamic";</code></pre>
+
+<p>For a component that reads a database directly and uses no request-time API, <code>await connection()</code> from <code>next/server</code> tells Next.js to wait for a real request before rendering it.</p>
+
+<h2>Making data fresh with Cache Components (Next.js 16)</h2>
+
+<p>With <code>cacheComponents: true</code> in <code>next.config.ts</code>, the model flips to explicit: nothing is cached unless you mark it, and anything uncached must sit inside a <code>Suspense</code> boundary so the rest of the page can be prerendered as a static shell.</p>
+
+<pre><code>import { cacheLife, cacheTag } from "next/cache";
+import { db } from "@/lib/db";
+
+export async function getProducts() {
+  "use cache";
+  cacheLife("hours");
+  cacheTag("products");
+  return db.product.findMany();
+}</code></pre>
+
+<p>Function arguments become part of the cache key, so <code>getProduct(id)</code> caches each product separately. <code>cacheLife</code> takes a named profile or an object with <code>stale</code>, <code>revalidate</code> and <code>expire</code> in seconds. Invalidation is the same as above: <code>revalidateTag("products", "max")</code> or <code>updateTag("products")</code> after a write. Data that must be fresh on every request simply does not get <code>use cache</code>:</p>
+
+<pre><code>import { Suspense } from "react";
+
+export default function Page() {
+  return (
+    &lt;&gt;
+      &lt;ProductList /&gt; {/* cached, part of the static shell */}
+      &lt;Suspense fallback={&lt;p&gt;Loading stock…&lt;/p&gt;}&gt;
+        &lt;LiveStock /&gt; {/* uncached, streams in per request */}
+      &lt;/Suspense&gt;
+    &lt;/&gt;
+  );
+}</code></pre>
+
+<h2>Which strategy for which data</h2>
+
+<table>
+<thead><tr><th>Data</th><th>Strategy</th></tr></thead>
+<tbody>
+<tr><td>Marketing pages, docs, blog posts</td><td>Static, revalidated by tag from the CMS, with a long time-based fallback</td></tr>
+<tr><td>Product catalogue, listings</td><td>Cached with a lifetime of minutes to hours, plus tag invalidation on edit</td></tr>
+<tr><td>Prices or stock shown next to cached content</td><td>Cache the page, fetch the live part uncached inside <code>Suspense</code></td></tr>
+<tr><td>Dashboards, carts, anything per user</td><td>Dynamic; never put per-user data in a shared cache</td></tr>
+<tr><td>Data the user just edited</td><td><code>updateTag</code> or <code>revalidatePath</code> in the Server Action</td></tr>
+</tbody>
+</table>
+
+<p>Public pages should stay static wherever possible. Prerendered HTML is what makes them fast and easy for search engines to crawl, which is the first item in my <a href="/guides/nextjs-seo-checklist">Next.js SEO checklist</a>. Reaching for <code>force-dynamic</code> everywhere fixes staleness by throwing that away.</p>
+
+<h2>Self-hosting changes one thing</h2>
+
+<p>On a single <code>next start</code> instance with a persistent disk, the caches work as described. With several containers, each one keeps its own copy by default, so a <code>revalidateTag</code> call reaches only the instance that received it, and visitors see old or new data depending on where the load balancer sends them. The fix is a shared cache handler, backed by something like Redis, configured in <code>next.config</code>. I cover the rest of that setup in <a href="/guides/self-host-nextjs-docker">self-hosting Next.js with Docker</a>.</p>
+
+<p>If your site shows stale pages, or renders everything dynamically to avoid them, I can sort out the caching as part of my <a href="/hire/nextjs-developer">Next.js development</a> work.</p>

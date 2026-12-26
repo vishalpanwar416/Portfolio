@@ -1,0 +1,145 @@
+<!--meta
+{
+  "title": "Canary vs Blue-Green vs Rolling Deployments Compared",
+  "description": "Rolling, blue-green and canary deployments compared: how traffic moves, rollback speed, cost and what each needs, with config for Kubernetes and Cloud Run.",
+  "h1": "Canary vs blue-green vs rolling deployments: which to use",
+  "summary": "Rolling is the right default for most services. Blue-green buys an instant rollback for the price of double capacity during the release. Canary limits how many users a bad release reaches, but only pays off when you have the traffic and metrics to judge it.",
+  "category": "DevOps & cloud",
+  "date": "2026-12-27",
+  "services": ["devops-engineer", "kubernetes-consultant"],
+  "faq": [
+    { "q": "What is the difference between canary and blue-green deployment?", "a": "Blue-green runs the new version alongside the old one and switches all traffic at once, keeping the old version ready for an instant switch back. Canary sends a small share of real traffic to the new version first and increases it in steps while you watch error rates and latency." },
+    { "q": "Is a rolling deployment zero downtime?", "a": "Yes, if the service has a readiness check that only passes when it can serve traffic, handles shutdown signals by finishing in-flight requests, and the old and new versions can run side by side against the same database." },
+    { "q": "Do I need a service mesh for canary deployments?", "a": "No. A load balancer or ingress that supports weighted routing is enough, and managed platforms such as Cloud Run and ECS split traffic by percentage themselves. A mesh helps when you need precise weights with few replicas or routing by header." }
+  ]
+}
+-->
+<p>Short answer: use a <strong>rolling</strong> deployment by default; it needs no extra tooling and is zero-downtime when health checks are right. Use <strong>blue-green</strong> when you need to switch back in seconds or test the new version in production before any user sees it. Use <strong>canary</strong> when a bad release reaching every user at once is expensive and you have enough traffic and good enough metrics to judge a small sample. All three assume the old and new versions can run at the same time, which is mostly a database question, not a deployment one.</p>
+
+<h2>The three strategies at a glance</h2>
+
+<table>
+<thead><tr><th></th><th>Rolling</th><th>Blue-green</th><th>Canary</th></tr></thead>
+<tbody>
+<tr><td>How traffic moves</td><td>Instances are replaced a few at a time</td><td>All traffic switches from old to new in one step</td><td>A small percentage first, then larger steps</td></tr>
+<tr><td>Extra capacity during release</td><td>A small surge</td><td>A full second copy</td><td>A small canary, growing as it is promoted</td></tr>
+<tr><td>Users exposed to a bad release</td><td>A growing share until someone stops it</td><td>Everyone, after the switch</td><td>Only the canary percentage</td></tr>
+<tr><td>Rollback</td><td>Another rolling deploy of the old version</td><td>Switch traffic back; near instant while the old copy is kept</td><td>Set the canary weight to zero</td></tr>
+<tr><td>Test in production before users</td><td>No</td><td>Yes, on the idle environment</td><td>Partly, with real users</td></tr>
+<tr><td>What it needs</td><td>Readiness checks, graceful shutdown</td><td>Double capacity, a traffic switch</td><td>Weighted routing, per-version metrics, enough traffic</td></tr>
+<tr><td>Complexity</td><td>Low</td><td>Medium</td><td>High</td></tr>
+</tbody>
+</table>
+
+<h2>Rolling: the default</h2>
+
+<p>The platform starts new instances, waits for them to pass a readiness check, then removes old ones, repeating until every instance is new. Kubernetes Deployments, ECS services and most platforms do this out of the box. On Kubernetes two numbers control it:</p>
+
+<pre><code>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  replicas: 4
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: api
+  template:
+    metadata:
+      labels:
+        app: api
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: api
+          image: registry.example.com/api:1.8.0
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            periodSeconds: 5</code></pre>
+
+<p><code>maxUnavailable: 0</code> means capacity never drops below four pods; <code>maxSurge: 1</code> means one extra pod at a time. The rollout stops moving forward if new pods never become ready, so a version that crashes on start does not take the service down. What it does not catch is a version that starts fine and then returns errors: readiness passes, the rollout completes and every user gets the bug. Rollback is <code>kubectl rollout undo deployment/api</code>, which is another rolling deploy and takes just as long.</p>
+
+<p>The readiness check is the whole safety mechanism here, so it must be honest: it should fail until the service can reach what it needs, and the process must handle SIGTERM by finishing in-flight requests. The details for a Go service are in <a href="/guides/production-ready-go-http-server">a production-ready Go HTTP server</a>.</p>
+
+<h2>Blue-green: instant switch, instant rollback</h2>
+
+<p>You run two complete environments. Blue serves production. You deploy the new version to green, test it through a private URL or test listener, then point the load balancer at green. Blue stays up for a while so that rolling back is switching the pointer again.</p>
+
+<p>What you get: a rollback measured in seconds rather than minutes, a chance to run smoke tests against the real production setup before users arrive, and no period where two versions serve users at once. What you pay: double the compute during the release and bake time, and a cut-over that moves everyone at once, so a bug that only shows under real traffic hits all users.</p>
+
+<p>On Cloud Run the same pattern is three commands, because every deploy creates a revision and traffic is assigned separately:</p>
+
+<pre><code># deploy the new revision with no traffic, reachable at a tagged URL
+gcloud run deploy api --image=IMAGE_URL --no-traffic --tag=green
+
+# test the tagged URL, then switch everything
+gcloud run services update-traffic api --to-tags=green=100
+
+# roll back: send traffic to the previous revision by name
+gcloud run services update-traffic api --to-revisions=PREVIOUS_REVISION=100</code></pre>
+
+<p>ECS has built-in blue/green deployments for services behind an Application Load Balancer, with a bake time before the old tasks are removed. On Kubernetes, Argo Rollouts provides a <code>blueGreen</code> strategy with an active and a preview Service.</p>
+
+<h2>Canary: limit the blast radius</h2>
+
+<p>A canary sends a small share of real traffic, say 5% or 10%, to the new version, compares its error rate and latency with the stable version, then raises the share in steps. If the numbers look bad at any step, traffic goes back to stable and most users never saw the release.</p>
+
+<p>With Argo Rollouts the steps are declared in place of the Deployment's strategy:</p>
+
+<pre><code>apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: api
+spec:
+  replicas: 10
+  strategy:
+    canary:
+      steps:
+        - setWeight: 10
+        - pause: { duration: 10m }
+        - setWeight: 50
+        - pause: { duration: 10m }
+  selector:
+    matchLabels:
+      app: api
+  template:
+    metadata:
+      labels:
+        app: api
+    spec:
+      containers:
+        - name: api
+          image: registry.example.com/api:1.8.0</code></pre>
+
+<p>Without a traffic router (an ingress controller or mesh that Argo Rollouts can drive), the weight is approximated by the ratio of canary pods to stable pods, so 10% needs at least ten replicas. Add an <code>analysis</code> step that queries Prometheus and the promotion or rollback becomes automatic. On Cloud Run a canary is <code>--to-tags=green=10</code> instead of <code>100</code> in the commands above, and ECS offers canary and linear traffic shifting as deployment strategies.</p>
+
+<p>Canary has two requirements that small services often cannot meet:</p>
+
+<ul>
+<li><strong>Enough traffic.</strong> At 10% of 20 requests a minute, the canary sees two requests a minute. One failed request is a 50% error rate and tells you nothing. You need enough volume for the canary's numbers to mean something inside the pause window.</li>
+<li><strong>Metrics split by version.</strong> Error rate and latency must be labelled with the version, and someone or something must look at them. A canary nobody watches is a slow rolling deploy.</li>
+</ul>
+
+<h2>What all three depend on: the database</h2>
+
+<p>Every strategy has a period where old and new code run against the same database: seconds for blue-green, minutes for rolling, possibly hours for a canary. A migration that renames a column the old version still reads breaks all three, and blue-green's instant rollback is worthless if the schema has already moved on. Schema changes need to be backward compatible and shipped separately from the code that depends on them; the expand-and-contract steps are in <a href="/guides/zero-downtime-database-migrations">zero-downtime database migrations</a>.</p>
+
+<p>The same applies to message formats, cache keys and anything else two versions share. And for risky features, as opposed to risky builds, a feature flag is often the better tool: deploy the code dark with a rolling deploy, then turn it on for 5% of users without touching the infrastructure.</p>
+
+<h2>The decision rule</h2>
+
+<ul>
+<li>Pick <strong>rolling</strong> when you want the simplest thing that works: honest readiness checks, graceful shutdown, backward-compatible migrations. This is right for most services and most teams, and it is where I start.</li>
+<li>Pick <strong>blue-green</strong> when a rollback must take seconds, when you want to smoke-test the release in production before users reach it, or when two versions must not serve users at the same time. Accept paying for double capacity during the release.</li>
+<li>Pick <strong>canary</strong> when the service has high traffic, a bad release is costly, and you already have per-version metrics and alerts. Automate the analysis; a manual canary gets skipped under deadline pressure.</li>
+<li>On a managed platform that splits traffic for you (Cloud Run, ECS), blue-green and simple canaries cost almost nothing to adopt, so use them. On Kubernetes they mean adding and operating a rollout controller, so wait until rolling deploys have actually let a bad release through.</li>
+</ul>
+
+<p>If your deploys are still a manual, nervous event, I can set up the pipeline, health checks and rollout strategy so they become routine: <a href="/hire/devops-engineer">hire me as a DevOps engineer</a>.</p>

@@ -1,0 +1,144 @@
+<!--meta
+{
+  "title": "DynamoDB vs PostgreSQL on AWS: Which to Start With",
+  "description": "DynamoDB or PostgreSQL on RDS/Aurora for a new product on AWS: data modelling, queries, cost shape and operations, with a clear rule for choosing.",
+  "h1": "DynamoDB vs PostgreSQL for a new product on AWS",
+  "summary": "Start a new product on PostgreSQL unless you can already write down every query it will run. DynamoDB wins for known, key-based access at very high or very spiky scale, and for Lambda-heavy systems.",
+  "category": "Backend",
+  "date": "2026-12-27",
+  "services": ["aws-consultant", "backend-developer"],
+  "faq": [
+    { "q": "Is DynamoDB cheaper than RDS PostgreSQL?", "a": "At low or irregular traffic, often yes, because on-demand DynamoDB bills per request and has no instance running all day. At steady, high traffic a right-sized PostgreSQL instance is often cheaper, especially for read-heavy or scan-heavy workloads. Model your own read and write volumes on the AWS pricing pages before deciding." },
+    { "q": "Can DynamoDB do joins?", "a": "No. You either store related items under the same partition key so that one Query returns them together, or you make several requests and combine the results in your code. If your product needs ad-hoc joins and reports, use PostgreSQL." },
+    { "q": "Can I use DynamoDB and PostgreSQL together?", "a": "Yes, and it is common: PostgreSQL as the system of record, DynamoDB for one high-volume, key-based workload such as sessions, idempotency keys, device state or an event log. Add the second database only when a specific workload needs it." }
+  ]
+}
+-->
+<p>Short answer: for a new product, <strong>start with PostgreSQL</strong> on RDS or Aurora. Early on you do not know every question you will ask of your data, and SQL lets you ask new ones without redesigning tables. Pick <strong>DynamoDB</strong> when you can list the access patterns up front, they are all lookups by key, and you need predictable latency at very high or very spiky traffic with almost nothing to operate, which is often the case in Lambda-based systems.</p>
+
+<p>This page compares the two models. Which PostgreSQL service to run is a separate question, covered in <a href="/guides/aurora-vs-rds-postgresql">Aurora vs RDS for PostgreSQL</a>.</p>
+
+<h2>Side by side</h2>
+
+<table>
+<thead><tr><th></th><th>DynamoDB</th><th>PostgreSQL (RDS or Aurora)</th></tr></thead>
+<tbody>
+<tr><td>Data model</td><td>Items found by partition key and optional sort key</td><td>Relational tables with foreign keys and constraints</td></tr>
+<tr><td>Queries</td><td>Get or Query by key; anything else needs a secondary index or a full Scan</td><td>Any SQL: joins, aggregates, filters on any column</td></tr>
+<tr><td>Schema design</td><td>Start from the list of access patterns</td><td>Start from the entities; add indexes as queries appear</td></tr>
+<tr><td>Transactions</td><td>Supported, across a limited number of items per call</td><td>Full ACID across any rows and tables</td></tr>
+<tr><td>Scaling</td><td>Horizontal and automatic, as long as keys spread the load</td><td>Bigger instance, read replicas, then partitioning</td></tr>
+<tr><td>Connections</td><td>HTTPS API with IAM auth; no pool to manage</td><td>Long-lived connections; pool them, or use RDS Proxy from Lambda</td></tr>
+<tr><td>Billing shape</td><td>Per read and write request (or provisioned capacity) plus storage</td><td>Per instance-hour (or serverless capacity) plus storage and I/O</td></tr>
+<tr><td>Operations</td><td>No versions, patching, vacuum or failover to plan</td><td>Managed, but you still pick sizes, upgrade versions and tune queries</td></tr>
+<tr><td>Multi-region writes</td><td>Global tables</td><td>One writer region; cross-region replicas for reads and recovery</td></tr>
+</tbody>
+</table>
+
+<h2>The real difference: when you design for queries</h2>
+
+<p>In PostgreSQL you model the things your product has, and decide how to query them later. Add an index for the query you know about, and the query nobody planned still runs:</p>
+
+<pre><code>CREATE TABLE orders (
+  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  customer_id bigint NOT NULL,
+  status      text   NOT NULL,
+  total_paise bigint NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX orders_customer_created_idx ON orders (customer_id, created_at DESC);
+
+-- The access pattern you planned for
+SELECT id, status, total_paise, created_at
+FROM orders
+WHERE customer_id = 42
+ORDER BY created_at DESC
+LIMIT 20;
+
+-- The question nobody planned for
+SELECT date_trunc('week', created_at) AS week, status,
+       count(*) AS orders, sum(total_paise) AS revenue_paise
+FROM orders
+WHERE created_at &gt;= now() - interval '90 days'
+GROUP BY 1, 2
+ORDER BY 1, 2;</code></pre>
+
+<p>In DynamoDB the first query works just as well, if you designed the keys for it:</p>
+
+<pre><code># One table, keys designed for the question "latest orders for a customer":
+#   PK = CUSTOMER#42    SK = ORDER#2026-12-27T10:15:00Z#o_8f3k
+aws dynamodb query \
+  --table-name app \
+  --key-condition-expression "PK = :pk AND begins_with(SK, :sk)" \
+  --expression-attribute-values '{":pk":{"S":"CUSTOMER#42"},":sk":{"S":"ORDER#"}}' \
+  --no-scan-index-forward \
+  --limit 20</code></pre>
+
+<p>The second question has no equivalent. There is no <code>GROUP BY</code>, and a filter on an attribute that is not part of a key is applied after the items are read, so you pay for every item scanned. Your options are a new global secondary index (if the question is a lookup), a counter item that you keep updated on every write, or exporting the table to S3 and querying it with Athena. All three work. None of them is a query you write in the afternoon the founder asks.</p>
+
+<p>That is the trade. DynamoDB makes you do the design work up front and in exchange gives you the same performance for the hundredth million item as for the first. PostgreSQL lets you defer the design and in exchange asks you to watch slow queries and add indexes as the data grows, which is routine work; see <a href="/guides/postgresql-indexing-for-api-developers">PostgreSQL indexing for API developers</a>.</p>
+
+<h2>Where DynamoDB wins</h2>
+
+<ul>
+<li><strong>Known, key-based access.</strong> Sessions, carts, device state, idempotency keys, feature flags, user preferences, an event or audit log read by entity ID. One item or one partition per request.</li>
+<li><strong>Spiky or unpredictable traffic.</strong> On-demand capacity absorbs a sudden burst without you resizing anything, and costs close to nothing when idle.</li>
+<li><strong>Lambda-heavy backends.</strong> Each call is an independent HTTPS request, so a thousand concurrent functions do not exhaust a connection limit.</li>
+<li><strong>Very large tables.</strong> Latency depends on the key lookup, not on table size, so you never schedule a migration because a table got big.</li>
+<li><strong>Built-in extras.</strong> TTL deletes expired items for you, Streams feed changes to Lambda, and global tables replicate across regions.</li>
+</ul>
+
+<h2>Where DynamoDB hurts</h2>
+
+<ul>
+<li><strong>Changing requirements.</strong> A new screen that sorts or filters differently can mean a new index and a backfill, or a new table design.</li>
+<li><strong>Hot partitions.</strong> Throughput is spread across partitions. A key that takes most of the traffic (one huge tenant, today's date) gets throttled while the table as a whole is far below its capacity.</li>
+<li><strong>Item size.</strong> One item is limited to 400 KB, so large documents go to S3 with a pointer in the table.</li>
+<li><strong>Consistency on indexes.</strong> Reads from a global secondary index are eventually consistent, so a write may not show up in the index straight away.</li>
+<li><strong>Integrity is your job.</strong> No foreign keys and no unique constraint beyond the primary key. Uniqueness on another attribute (an email, say) means writing a second item inside a transaction.</li>
+<li><strong>Reporting.</strong> Dashboards, exports and one-off analysis all need a second system.</li>
+</ul>
+
+<h2>Where PostgreSQL wins, and what it costs you</h2>
+
+<p>PostgreSQL covers most of what a product needs in one place: relational data with constraints, JSON columns for the flexible parts, full-text search, a job queue and vector search. Migrations change the schema as the product changes, and every engineer and BI tool already speaks SQL.</p>
+
+<p>The costs are real but ordinary:</p>
+
+<ul>
+<li>An instance runs, and bills, whether or not anyone is using the product, unless you choose a serverless option that can pause.</li>
+<li>Connections are a finite resource. Serverless functions need a pooler in front.</li>
+<li>Writes scale up on one primary. That ceiling is far above what most products ever reach, but it exists.</li>
+<li>Major version upgrades and schema changes on big tables need planning.</li>
+</ul>
+
+<h2>Cost: compare shapes, not price lists</h2>
+
+<p>I will not quote prices; they differ by region and change. The shape matters more:</p>
+
+<ul>
+<li><strong>DynamoDB</strong> cost follows usage. Every read and write is metered by item size, and each global secondary index adds its own write cost. A Scan over a large table is billed for everything it reads. Idle tables cost only their storage.</li>
+<li><strong>PostgreSQL</strong> cost follows capacity. You pay for the instance (two of them for Multi-AZ), storage and backups, and a query costs nothing extra whether it reads one row or a million, until you need a bigger instance.</li>
+</ul>
+
+<p>So a small product with little traffic is often cheaper on DynamoDB, and a busy, read-heavy product with steady load is often cheaper on PostgreSQL. Put your expected reads, writes and item sizes into the AWS pricing calculator for both before you let cost decide.</p>
+
+<h2>How to choose</h2>
+
+<p>Pick <strong>PostgreSQL</strong> when:</p>
+<ul>
+<li>the product is new and its queries are still changing;</li>
+<li>the data is relational: orders, invoices, tenants, permissions, anything involving money;</li>
+<li>you need reports, admin filters or search over the same data;</li>
+<li>the team knows SQL and has not designed a DynamoDB table before.</li>
+</ul>
+
+<p>Pick <strong>DynamoDB</strong> when:</p>
+<ul>
+<li>you can write down every access pattern today and each one is a lookup by key;</li>
+<li>traffic is very high, very spiky or mostly zero;</li>
+<li>the backend is Lambda functions and you want no connection pool and no instance;</li>
+<li>you need active-active writes in more than one region.</li>
+</ul>
+
+<p>If you are unsure, that is itself the answer: unsure means the access patterns are not fixed, so use PostgreSQL and move one workload to DynamoDB later if it outgrows a single database. If you want a second opinion on the data model before you build, that is part of my <a href="/hire/aws-consultant">AWS consulting</a> work.</p>

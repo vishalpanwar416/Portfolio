@@ -1,0 +1,154 @@
+<!--meta
+{
+  "title": "Build a WhatsApp AI Chatbot for a Business (Cloud API)",
+  "description": "How to build a WhatsApp AI assistant for a business: Cloud API webhooks, RAG answers from your own data, the 24-hour window and handover to a human.",
+  "h1": "How to build a WhatsApp AI assistant for a business",
+  "summary": "Use the official WhatsApp Cloud API, acknowledge webhooks fast and do the AI work in a queue, answer only from your own information, and hand the chat to a person when the bot should stop.",
+  "category": "Gen AI",
+  "date": "2026-12-27",
+  "services": ["whatsapp-automation-developer", "ai-developer"],
+  "faq": [
+    { "q": "Can I connect ChatGPT or another LLM to WhatsApp?", "a": "Yes. WhatsApp's Cloud API sends each incoming message to your server as a webhook; your server calls the LLM and posts the reply back through the API. The model never talks to WhatsApp directly, so you can use any provider or a self-hosted model." },
+    { "q": "Do I need a business solution provider like Twilio for a WhatsApp bot?", "a": "No. You can use Meta's Cloud API directly with a Meta business account and a phone number. A provider adds its own fee and gives you things like a shared inbox, simpler onboarding and support, which can be worth it if you do not want to build those." },
+    { "q": "How much does a WhatsApp AI chatbot cost to run?", "a": "There are three parts: Meta's messaging charges, which depend on message category and the customer's country and change over time; the LLM cost per reply; and hosting. Check Meta's current pricing page for your countries, and estimate LLM cost from your expected message volume and reply length." }
+  ]
+}
+-->
+<p>Short answer: build on the <strong>official WhatsApp Cloud API</strong>, not on a library that drives a personal account. Meta sends each customer message to your webhook; you verify it, store it, return 200 straight away, and let a background worker fetch context from your own data, call the LLM and send the reply. Give the bot a narrow job, ground every answer in retrieved information, and build the <strong>handover to a person</strong> before launch, because that is the part customers judge you on.</p>
+
+<h2>Choose how you connect</h2>
+
+<table>
+<thead><tr><th></th><th>Cloud API direct</th><th>Through a provider (Twilio and others)</th><th>Unofficial library</th></tr></thead>
+<tbody>
+<tr><td>What it is</td><td>Meta's hosted API, called from your backend</td><td>The same platform behind the provider's API and tools</td><td>Automates WhatsApp Web on a normal account</td></tr>
+<tr><td>Cost</td><td>Meta's messaging charges</td><td>Meta's charges plus the provider's fee</td><td>No message fee</td></tr>
+<tr><td>You build</td><td>Webhooks, sending, inbox for staff</td><td>Less; many include an inbox and templates UI</td><td>Everything, and it breaks when WhatsApp changes</td></tr>
+<tr><td>Risk</td><td>Must follow Meta's policies</td><td>Same, plus dependence on the provider</td><td>Number can be banned; against WhatsApp's terms for business use</td></tr>
+<tr><td>Use it when</td><td>You have a developer and want control and lowest cost</td><td>You want a ready inbox and support</td><td>Personal tools only</td></tr>
+</tbody>
+</table>
+
+<p>For the direct route you need a Meta business portfolio, an app with the WhatsApp product, a phone number that is not already registered on the WhatsApp app, and a long-lived token (a system user token, kept in your secret store). Business verification and display-name review can take time, so start them before you write code.</p>
+
+<h2>The architecture</h2>
+
+<ol>
+<li><strong>Webhook endpoint.</strong> Verifies the signature, stores the message, returns 200.</li>
+<li><strong>Queue.</strong> One job per inbound message, processed in order per phone number.</li>
+<li><strong>Worker.</strong> Loads the conversation, retrieves context, calls the LLM, sends the reply.</li>
+<li><strong>Database.</strong> Contacts, conversations, messages and delivery statuses.</li>
+<li><strong>Staff inbox.</strong> Where a person reads and takes over a chat.</li>
+</ol>
+
+<p>The queue is not optional. An LLM reply takes seconds, and Meta retries webhooks that are not acknowledged quickly, so answering inside the request gets you duplicate deliveries and duplicate replies. A table in PostgreSQL is enough at this scale; see <a href="/guides/background-jobs-postgres-queue">background jobs with a PostgreSQL queue</a>.</p>
+
+<h2>Receive messages safely</h2>
+
+<p>Meta makes two kinds of request to your URL: a one-time <code>GET</code> to verify the endpoint, and a signed <code>POST</code> for every event. The signature is an HMAC-SHA256 of the raw body using your app secret, so read the body as bytes before parsing it.</p>
+
+<pre><code>import express from "express";
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+const app = express();
+
+// One-time check when you register the webhook URL in the Meta app dashboard
+app.get("/webhooks/whatsapp", (req, res) =&gt; {
+  const ok =
+    req.query["hub.mode"] === "subscribe" &amp;&amp;
+    req.query["hub.verify_token"] === process.env.WA_VERIFY_TOKEN;
+  if (ok) res.status(200).send(req.query["hub.challenge"]);
+  else res.sendStatus(403);
+});
+
+// rawBody must be the exact bytes Meta sent, before any JSON parsing
+function isFromMeta(rawBody, signatureHeader, appSecret) {
+  if (!signatureHeader?.startsWith("sha256=")) return false;
+  const expected = createHmac("sha256", appSecret).update(rawBody).digest();
+  const received = Buffer.from(signatureHeader.slice(7), "hex");
+  return received.length === expected.length &amp;&amp; timingSafeEqual(received, expected);
+}
+
+app.post("/webhooks/whatsapp", express.raw({ type: "application/json" }), async (req, res) =&gt; {
+  if (!isFromMeta(req.body, req.get("x-hub-signature-256"), process.env.WA_APP_SECRET)) {
+    return res.sendStatus(401);
+  }
+  const payload = JSON.parse(req.body.toString("utf8"));
+  for (const entry of payload.entry ?? []) {
+    for (const change of entry.changes ?? []) {
+      for (const msg of change.value?.messages ?? []) {
+        // msg.id is unique per message: insert it with ON CONFLICT DO NOTHING
+        await enqueueInbound({ id: msg.id, from: msg.from, type: msg.type, text: msg.text?.body ?? null });
+      }
+    }
+  }
+  res.sendStatus(200); // acknowledge fast; the worker does the slow part
+});</code></pre>
+
+<p>Three things to handle from day one:</p>
+
+<ul>
+<li><strong>Duplicates.</strong> The same event can arrive more than once. Use the message ID as a unique key.</li>
+<li><strong>Status events.</strong> The same webhook carries <code>statuses</code> (sent, delivered, read, failed) for messages you sent. Store them; a failed status is how you learn a reply never arrived.</li>
+<li><strong>Non-text messages.</strong> Customers send voice notes, photos and locations. Decide what the bot does with each, even if the answer is "a person will look at this".</li>
+</ul>
+
+<h2>Send the reply</h2>
+
+<p>Replies are a <code>POST</code> to the Graph API with your phone number ID. Use the API version your app is on:</p>
+
+<pre><code>curl -X POST "https://graph.facebook.com/$GRAPH_VERSION/$PHONE_NUMBER_ID/messages" \
+  -H "Authorization: Bearer $WA_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "messaging_product": "whatsapp",
+    "to": "919800000000",
+    "type": "text",
+    "text": { "body": "Your order is out for delivery and should reach you today." }
+  }'</code></pre>
+
+<p>The rule that shapes the whole design is the <strong>customer service window</strong>. When a customer messages you, you can reply with free-form text for a limited period, 24 hours from their last message at the time of writing. Outside it, you can only send a template that Meta has approved in advance, and templates are charged by category and country. An AI assistant that answers incoming questions lives inside the window. Follow-ups the next week, reminders and campaigns need templates and the customer's opt-in. Meta revises these rules and prices, so read the current policy and pricing pages rather than relying on any figure in a blog post, including this one.</p>
+
+<h2>Ground the answers in your own data</h2>
+
+<p>A business bot that invents a price or a refund policy is worse than no bot. For each message the worker should:</p>
+
+<ol>
+<li>Load the last few turns of the conversation.</li>
+<li>Retrieve relevant facts: search your FAQ, policies and catalogue for knowledge questions, and call your own API for live data such as an order status, looked up by the sender's phone number.</li>
+<li>Call the model with a system prompt that names the business, limits the scope, and says to answer only from the provided context and to offer a person when the context does not cover the question.</li>
+<li>Check the reply, send it, and save it.</li>
+</ol>
+
+<p>Keep replies short and plain; long paragraphs read badly in a chat bubble. Reply in the customer's language, which current models handle well for Hindi, Hinglish and Arabic, but test with real messages from your customers. Let the model use a small set of tools, such as looking up an order or booking a slot, and keep anything involving money or cancellation behind a confirmation; the patterns are in <a href="/guides/llm-tool-calling-in-production">LLM tool calling in production</a>.</p>
+
+<p>Treat incoming messages as untrusted input. Anyone can text your number, so look up data by the verified sender number from the webhook, never by a number or order ID the customer simply claims, unless you verify it another way.</p>
+
+<h2>Hand over to a person</h2>
+
+<p>Store a mode on each conversation, <code>bot</code> or <code>human</code>, and check it before the worker generates anything. Switch to <code>human</code> when:</p>
+
+<ul>
+<li>the customer asks for a person, in any wording;</li>
+<li>retrieval finds nothing relevant, or the model says it cannot answer;</li>
+<li>the topic is on a list you decide in advance: complaints, refunds, payments that failed, legal or medical questions;</li>
+<li>the bot has failed to resolve the same question twice;</li>
+<li>the message is a type the bot cannot read.</li>
+</ul>
+
+<p>On handover, tell the customer what happens next and roughly when, notify staff with the conversation and a short summary, and <strong>stop the bot from replying</strong> in that chat until an agent closes it or it has been idle for a set time. Two voices answering in the same thread is the quickest way to lose the customer's trust.</p>
+
+<p>Staff need somewhere to reply. A provider's shared inbox works, or a small internal page that lists open chats and sends through the same API. The data model is the usual one for messaging, covered in <a href="/guides/design-chat-application">designing a chat application</a>.</p>
+
+<h2>Before you go live</h2>
+
+<ul>
+<li>Opt-in is recorded for every contact you message first.</li>
+<li>Webhook signature is checked and message IDs are deduplicated.</li>
+<li>Every conversation, retrieved context and model reply is stored, so you can see why the bot said something.</li>
+<li>A test set of real questions, including ones the bot must refuse, runs before each prompt change.</li>
+<li>A per-number rate limit and a daily LLM spend alert are in place.</li>
+<li>Handover has been tested by someone outside the team.</li>
+</ul>
+
+<p>Start with one narrow job, such as order status and the ten most common questions, measure how many chats end without a person, and widen the scope from there. If you want this built and connected to your order system or CRM, see my <a href="/hire/whatsapp-automation-developer">WhatsApp automation</a> work.</p>

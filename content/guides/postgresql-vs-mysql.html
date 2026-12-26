@@ -1,0 +1,111 @@
+<!--meta
+{
+  "title": "PostgreSQL vs MySQL in 2026: Which for a New Application?",
+  "description": "PostgreSQL vs MySQL for a new application in 2026: the differences that affect daily development and operations, and a clear rule for choosing.",
+  "h1": "PostgreSQL vs MySQL for a new application in 2026",
+  "summary": "Both run large production systems. For a new application with no existing constraint, PostgreSQL gives you more in one database; MySQL remains a sound choice when your team, framework or hosting already centres on it.",
+  "category": "Backend",
+  "date": "2026-12-27",
+  "services": ["backend-developer", "saas-developer"],
+  "faq": [
+    { "q": "Is PostgreSQL faster than MySQL?", "a": "Not in general. For simple primary-key reads and writes both are fast and the difference is small; PostgreSQL's planner tends to do better on complex joins and analytical queries. Schema, indexes and connection handling decide performance far more than the engine." },
+    { "q": "Should I migrate from MySQL to PostgreSQL?", "a": "Only for a concrete need, such as an extension like PostGIS or pgvector, or a feature you keep working around. A healthy MySQL application gains little from a migration that will take weeks of testing for type, collation and SQL differences." },
+    { "q": "Is MySQL still a good choice in 2026?", "a": "Yes. It is mature, widely hosted, and has well-tested tooling for replication and online schema changes. It is the natural pick for WordPress and much of the PHP world, and for teams that already run it well." }
+  ]
+}
+-->
+<p>Short answer: for a new application with no existing constraint, <strong>choose PostgreSQL</strong>. It has the stricter defaults, the richer SQL and an extension ecosystem (PostGIS, pgvector, full-text search) that lets one database do the work of several. Choose <strong>MySQL</strong> when your team already runs it well, your framework or hosting assumes it, or you expect to shard with tooling built around it. Either will carry a normal product a very long way, so this is not a decision to lose a week over.</p>
+
+<p>The old arguments, "MySQL is fast but loose, PostgreSQL is correct but slow", describe versions from fifteen years ago. MySQL with InnoDB is fully transactional and has had window functions, common table expressions and enforced check constraints since the 8.0 series. The differences that remain are narrower, and they show up in daily work more than in benchmarks.</p>
+
+<h2>Side by side</h2>
+
+<table>
+<thead><tr><th></th><th>PostgreSQL</th><th>MySQL (InnoDB)</th></tr></thead>
+<tbody>
+<tr><td>Schema changes in a transaction</td><td>Yes: a failed migration rolls back completely</td><td>No: each DDL statement commits on its own</td></tr>
+<tr><td>Get the written row back</td><td><code>RETURNING</code> on insert, update and delete</td><td><code>LAST_INSERT_ID()</code>, or a second query</td></tr>
+<tr><td>Partial indexes</td><td>Yes</td><td>No; functional indexes can cover some cases</td></tr>
+<tr><td>JSON</td><td><code>jsonb</code> with GIN indexes</td><td><code>JSON</code> type; index through generated columns or multi-valued indexes</td></tr>
+<tr><td>Extensions</td><td>Large ecosystem: PostGIS, pgvector, pg_trgm and more</td><td>Few; features arrive with the server</td></tr>
+<tr><td>Default text comparison</td><td>Case-sensitive</td><td>Case-insensitive with the default collation</td></tr>
+<tr><td>Default isolation level</td><td>Read committed</td><td>Repeatable read, with gap locks</td></tr>
+<tr><td>Connections</td><td>One process each; use a pooler such as PgBouncer</td><td>One thread each; cheaper, a pooler still helps</td></tr>
+<tr><td>Old row versions</td><td>Stay in the table until vacuum removes them</td><td>Kept in undo logs and purged in the background</td></tr>
+<tr><td>Table storage</td><td>Heap; every index points at the row</td><td>Clustered on the primary key</td></tr>
+<tr><td>Sharding</td><td>Citus, or PostgreSQL-compatible distributed services</td><td>Vitess and services built on it</td></tr>
+<tr><td>Stewardship</td><td>Community project, PostgreSQL licence</td><td>Owned by Oracle; GPL community edition</td></tr>
+</tbody>
+</table>
+
+<h2>Differences you feel while building</h2>
+
+<p>Three PostgreSQL features change how application code and migrations are written. None is exotic; you use them every week.</p>
+
+<pre><code>CREATE TABLE users (
+  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  email      text NOT NULL,
+  deleted_at timestamptz
+);
+
+-- Unique only among rows that are not soft-deleted
+CREATE UNIQUE INDEX users_email_live ON users (email) WHERE deleted_at IS NULL;
+
+-- Get the generated row back in the same round trip
+INSERT INTO users (email) VALUES ('a@example.com') RETURNING id, email;
+
+-- Schema changes roll back with the rest of the migration
+BEGIN;
+ALTER TABLE users ADD COLUMN plan text NOT NULL DEFAULT 'free';
+CREATE INDEX users_plan_idx ON users (plan);
+ROLLBACK;</code></pre>
+
+<p>After that <code>ROLLBACK</code> the column and the index are gone, as if the migration never started. In MySQL each DDL statement commits implicitly, so a migration that fails on its third step leaves the first two applied, and you repair the schema by hand or write the migration to be re-runnable.</p>
+
+<p>The MySQL version of the insert takes two statements on the same connection:</p>
+
+<pre><code>INSERT INTO users (email) VALUES ('a@example.com');
+SELECT LAST_INSERT_ID();</code></pre>
+
+<p>That is fine for one auto-increment id. It gets awkward when you want columns the database computed, or the rows an <code>UPDATE</code> or <code>DELETE</code> touched; <code>RETURNING</code> gives you those without a second query or a race.</p>
+
+<p>MySQL has no partial indexes, so "unique among live rows" needs a workaround such as a generated column that is NULL for deleted rows. The same applies to indexing only the small slice of a table a query needs, for example unprocessed jobs.</p>
+
+<h3>String comparison catches people moving either way</h3>
+
+<p>In PostgreSQL <code>SELECT 'Abc' = 'abc'</code> is false. In MySQL 8 and later, with the default <code>utf8mb4_0900_ai_ci</code> collation, it is true, and accents are ignored as well. For email addresses and usernames MySQL's default is often what you wanted; in PostgreSQL you get it with a <code>lower(email)</code> index, the <code>citext</code> extension or a case-insensitive collation. For tokens, codes and anything compared exactly, MySQL needs a binary or case-sensitive collation on that column. Decide per column in either database, and do not rely on the default.</p>
+
+<h2>Differences you feel in production</h2>
+
+<ul>
+<li><strong>Connections.</strong> Each PostgreSQL connection is an operating-system process with real memory cost, so a few hundred application instances need a pooler in front. MySQL's threads are lighter, which is forgiving for PHP-style apps that connect on every request.</li>
+<li><strong>Vacuum.</strong> PostgreSQL leaves old row versions in the table until autovacuum clears them. On tables with heavy updates you tune autovacuum and avoid long-running transactions, or the table bloats. MySQL keeps old versions in undo logs instead; long transactions hurt there too, in a different place.</li>
+<li><strong>Primary keys.</strong> InnoDB stores the row inside the primary-key index, and every secondary index carries the primary key. Lookups by primary key are very fast, but a random UUID key spreads inserts across the whole table and enlarges every index. Use an auto-increment or time-ordered key. PostgreSQL's heap tables are less sensitive to this, though random keys still cost index locality.</li>
+<li><strong>Schema changes on big tables.</strong> MySQL can apply many column changes instantly, and gh-ost and pt-online-schema-change are well proven for the rest. PostgreSQL has <code>CREATE INDEX CONCURRENTLY</code> and fast column adds, but some changes take a lock that blocks traffic unless you stage them; see <a href="/guides/zero-downtime-database-migrations">zero-downtime database migrations</a>.</li>
+<li><strong>Replication and scale-out.</strong> Both have built-in replication and managed read replicas on every major cloud. MySQL's ecosystem for horizontal sharding, Vitess in particular, is the more travelled road at very large scale.</li>
+<li><strong>Major upgrades.</strong> Both need planning and a rehearsal. On a managed service it is mostly a maintenance window either way.</li>
+</ul>
+
+<h2>The extension argument</h2>
+
+<p>This is the biggest practical gap. With PostgreSQL you can add geospatial queries with PostGIS, embeddings with pgvector, fuzzy matching with pg_trgm and scheduled jobs with pg_cron, all inside the database you already back up and monitor. A product that later needs "stores near me" or semantic search adds an extension, not a new system; I cover two of these in <a href="/guides/postgresql-full-text-search">PostgreSQL full-text search</a> and <a href="/guides/pgvector-vs-vector-database">pgvector vs a vector database</a>. MySQL has built-in spatial and full-text features, and newer releases add a vector type, but the range is narrower and what you get varies by version and by cloud provider, so check before you depend on it.</p>
+
+<h2>How to choose</h2>
+
+<p>Pick <strong>PostgreSQL</strong> when:</p>
+<ul>
+<li>it is a new application and nothing forces the choice;</li>
+<li>you want transactional migrations, <code>RETURNING</code>, partial indexes and strict typing;</li>
+<li>you may need geospatial, vector or full-text search in the same database;</li>
+<li>reporting queries with joins and window functions are part of the product.</li>
+</ul>
+
+<p>Pick <strong>MySQL</strong> when:</p>
+<ul>
+<li>the team already operates MySQL in production and knows its failure modes;</li>
+<li>the platform assumes it: WordPress, many PHP applications, some hosting plans;</li>
+<li>the workload is mostly simple reads and writes by primary key at high connection counts;</li>
+<li>you have a credible plan to shard with Vitess or a service built on it.</li>
+</ul>
+
+<p>If you are already on one of them and it works, stay. The cost of switching is almost never repaid by the features. If you are starting fresh and want help with the schema and the first migrations, see my <a href="/hire/backend-developer">backend development</a> work.</p>

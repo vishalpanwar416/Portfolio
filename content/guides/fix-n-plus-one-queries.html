@@ -1,0 +1,152 @@
+<!--meta
+{
+  "title": "How to Find and Fix N+1 Queries (ORM and Raw SQL)",
+  "description": "Find N+1 queries with query counts and pg_stat_statements, then fix them with joins, batched lookups or eager loading in your ORM or raw SQL.",
+  "h1": "Finding and fixing N+1 queries in ORMs and hand-written SQL",
+  "summary": "An N+1 is one query for a list plus one more per row. Spot it by counting queries per request, then replace the loop with a join for to-one relations or a single batched query for to-many.",
+  "category": "Backend",
+  "date": "2026-12-27",
+  "services": ["backend-developer"],
+  "faq": [
+    { "q": "What is the N+1 query problem?", "a": "It is when code runs one query to fetch a list of N rows and then one extra query per row to fetch related data, so a page of 50 items costs 51 queries. Each query is fast alone, but the round trips add up and grow with the page size." },
+    { "q": "How do I detect N+1 queries?", "a": "Count the queries each request makes and look for the same statement repeated with different ids. In PostgreSQL, pg_stat_statements shows them as statements with a very high call count and a tiny mean time. A test that asserts a fixed query count for a list endpoint stops them coming back." },
+    { "q": "Is a JOIN always better than separate queries?", "a": "No. A join is best for to-one relations. For to-many relations, joining several child tables multiplies rows and breaks LIMIT, so one extra batched query per relation is usually the better fix." }
+  ]
+}
+-->
+<p>Short answer: an N+1 is <strong>one query to load a list, then one more query per row</strong> to load something related. Find it by counting queries per request and looking for the same statement repeated with different ids. Fix it by fetching the related data for the whole list at once: a <strong><code>JOIN</code></strong> when each row has one related record, and <strong>one batched query</strong> (<code>WHERE parent_id = ANY(...)</code>) when each row has many. Every mainstream ORM has an eager-loading option that does one of these for you.</p>
+
+<h2>What it looks like</h2>
+
+<p>The code reads naturally, which is why it gets written. This is Node.js with node-postgres, but the shape is the same in any language:</p>
+
+<pre><code>// N+1: one query for the list, then one per order
+async function listOrdersSlow() {
+  const { rows: orders } = await db.query(
+    "SELECT id, total FROM orders ORDER BY id DESC LIMIT 50");
+  for (const order of orders) {
+    const { rows } = await db.query(
+      "SELECT sku, qty FROM order_items WHERE order_id = $1", [order.id]);
+    order.items = rows;
+  }
+  return orders;
+}</code></pre>
+
+<p>That is 51 queries for one page. Each one may take well under a millisecond in the database, so nothing appears in a slow-query log. The cost is the round trips: network time, a pool checkout and parsing for each one, in series. It stays hidden in development, where the database is on the same machine and the table has ten rows, and shows up in production as an endpoint that gets slower as the page size or the data grows. It also keeps a connection busy for the whole loop, which feeds <a href="/guides/postgresql-connection-pooling">connection pool exhaustion</a>.</p>
+
+<p>With an ORM the loop is hidden. A lazy relation such as <code>order.items</code> or <code>order.customer.name</code> looks like a property and runs a query each time it is touched, including inside a template or a JSON serializer.</p>
+
+<h2>How to find them</h2>
+
+<ul>
+<li><strong>Log queries per request.</strong> Turn on your ORM's query logging in development and call the list endpoint. The same statement scrolling past with different ids is the signature.</li>
+<li><strong>Count them.</strong> Wrap the database client so each request records how many queries it ran, and log or export that number with the route. A list endpoint whose count grows with the page size has an N+1.</li>
+<li><strong>Ask the database.</strong> In PostgreSQL, <code>pg_stat_statements</code> groups statements with parameters stripped, so an N+1 shows as a huge call count with a tiny mean time.</li>
+<li><strong>Read traces.</strong> In an APM or OpenTelemetry trace, an N+1 is a staircase of identical short database spans.</li>
+</ul>
+
+<pre><code>SELECT calls, rows,
+       round(mean_exec_time::numeric, 3)  AS mean_ms,
+       round(total_exec_time::numeric, 1) AS total_ms,
+       left(query, 60) AS query
+FROM   pg_stat_statements
+ORDER  BY calls DESC
+LIMIT  5;</code></pre>
+
+<p>After calling the slow function above once on a test database, the top row was the per-order lookup with 50 calls, next to the list query with one. (<code>pg_stat_statements</code> must be in <code>shared_preload_libraries</code> and created with <code>CREATE EXTENSION</code>; most managed PostgreSQL services let you enable it.)</p>
+
+<h2>The fixes</h2>
+
+<table>
+<thead><tr><th>Relation</th><th>Fix</th><th>Queries</th><th>Watch out for</th></tr></thead>
+<tbody>
+<tr><td>To-one (order → customer)</td><td><code>JOIN</code></td><td>1</td><td>Select only the columns you need</td></tr>
+<tr><td>To-many (order → items)</td><td>Batched lookup with <code>= ANY($1)</code></td><td>2</td><td>Index the foreign key; group rows in code</td></tr>
+<tr><td>To-many, one round trip</td><td>Aggregate children into JSON</td><td>1</td><td>Large payloads per row</td></tr>
+<tr><td>Newest few children per parent</td><td><code>LATERAL</code> join with <code>LIMIT</code></td><td>1</td><td>Needs an index matching the inner query</td></tr>
+<tr><td>GraphQL resolvers</td><td>DataLoader-style batching</td><td>1 per relation</td><td>Create loaders per request, not globally</td></tr>
+</tbody>
+</table>
+
+<h3>To-one: join</h3>
+
+<pre><code>SELECT o.id, o.total, c.name AS customer_name
+FROM   orders o
+JOIN   customers c ON c.id = o.customer_id
+ORDER  BY o.created_at DESC, o.id DESC
+LIMIT  50;</code></pre>
+
+<p>Each order has exactly one customer, so the join adds columns without adding rows, and <code>LIMIT</code> still means 50 orders.</p>
+
+<h3>To-many: one batched query</h3>
+
+<pre><code>// Two queries, whatever the page size
+async function listOrders() {
+  const { rows: orders } = await db.query(
+    "SELECT id, total FROM orders ORDER BY id DESC LIMIT 50");
+  const { rows: items } = await db.query(
+    "SELECT order_id, sku, qty FROM order_items WHERE order_id = ANY($1::bigint[])",
+    [orders.map((o) =&gt; o.id)]);
+
+  const byOrder = new Map();
+  for (const item of items) {
+    if (!byOrder.has(item.order_id)) byOrder.set(item.order_id, []);
+    byOrder.get(item.order_id).push(item);
+  }
+  for (const order of orders) order.items = byOrder.get(order.id) ?? [];
+  return orders;
+}</code></pre>
+
+<p>Passing the ids as one array parameter keeps the statement text identical for every page, which is friendlier to prepared statements and to <code>pg_stat_statements</code> than building <code>IN ($1, $2, ...)</code> by hand. The lookup needs an index on <code>order_items (order_id)</code>; PostgreSQL does not create one for a foreign key automatically. See <a href="/guides/postgresql-indexing-for-api-developers">PostgreSQL indexing for API developers</a>.</p>
+
+<h3>To-many in one round trip</h3>
+
+<p>If you would rather have the database assemble the result:</p>
+
+<pre><code>SELECT o.id, o.total,
+       coalesce(i.items, '[]'::jsonb) AS items
+FROM   orders o
+LEFT JOIN LATERAL (
+  SELECT jsonb_agg(jsonb_build_object('sku', oi.sku, 'qty', oi.qty)
+                   ORDER BY oi.id) AS items
+  FROM   order_items oi
+  WHERE  oi.order_id = o.id
+) i ON true
+ORDER  BY o.created_at DESC, o.id DESC
+LIMIT  50;</code></pre>
+
+<p>The same <code>LATERAL</code> shape with <code>ORDER BY ... LIMIT 3</code> inside gives "the three newest orders for each customer" in one query, which neither a plain join nor a simple batch can do.</p>
+
+<h2>In an ORM</h2>
+
+<p>You do not need to drop the ORM. Tell it up front which relations the query will use:</p>
+
+<table>
+<thead><tr><th>ORM</th><th>Eager loading</th></tr></thead>
+<tbody>
+<tr><td>Prisma</td><td><code>prisma.order.findMany({ include: { items: true } })</code></td></tr>
+<tr><td>TypeORM</td><td><code>repo.find({ relations: { items: true } })</code></td></tr>
+<tr><td>Django</td><td><code>select_related("customer")</code> for to-one, <code>prefetch_related("items")</code> for to-many</td></tr>
+<tr><td>SQLAlchemy</td><td><code>select(Order).options(selectinload(Order.items))</code></td></tr>
+<tr><td>Rails</td><td><code>Order.includes(:items)</code></td></tr>
+<tr><td>GORM (Go)</td><td><code>db.Preload("Items").Find(&amp;orders)</code></td></tr>
+</tbody>
+</table>
+
+<p>Check the generated SQL after the change; the option only helps if the serializer is not reaching into a relation you did not load. Some ORMs can also raise an error on lazy loads, for example <code>strict_loading</code> in Rails and <code>raiseload</code> in SQLAlchemy, which turns a silent N+1 into a failing test.</p>
+
+<h2>Fixes that cause new problems</h2>
+
+<ul>
+<li><strong>Joining two to-many relations at once.</strong> An order with 5 items and 3 payments becomes 15 rows. Totals are wrong and memory use climbs. Use one batched query per relation.</li>
+<li><strong>Joining a to-many with <code>LIMIT</code>.</strong> The limit applies to joined rows, not to parents, so a page of 50 may hold 12 orders. Page the parents first, then load the children.</li>
+<li><strong>Eager loading everything.</strong> Loading every relation on every query swaps many small queries for one huge one. Load what the endpoint returns.</li>
+<li><strong>Unbounded id lists.</strong> Batching 50 ids is fine. Batching 200,000 from an export job is not; process in chunks.</li>
+<li><strong>Caching over it.</strong> A cache hides the latency until the first miss. Fix the query first, then decide if you still need <a href="/guides/redis-caching-patterns">a cache</a>.</li>
+</ul>
+
+<h2>Keep them from coming back</h2>
+
+<p>Add a test for each list endpoint that seeds a few parents with children, calls the handler, and asserts the number of queries. Then seed more rows and assert the count has not changed. Django has <code>assertNumQueries</code> for this; elsewhere, count through the same wrapper you use for logging. In production, export queries per request as a metric and alert when a route's average jumps after a deploy.</p>
+
+<p>If your API has slowed down as the data grew and you want it profiled and fixed, see my <a href="/hire/backend-developer">backend development</a> work.</p>

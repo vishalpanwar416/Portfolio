@@ -1,0 +1,137 @@
+<!--meta
+{
+  "title": "Flutter vs React Native for a Startup App: How to Choose",
+  "description": "Flutter vs React Native for a startup's mobile app, seen from the backend: team, code sharing, updates, native SDKs and what the API needs either way.",
+  "h1": "Flutter vs React Native for a startup's mobile app",
+  "summary": "Both ship good apps on iOS and Android from one codebase. The choice comes down to the team you have, how much you share with a web app, and the native SDKs you depend on. The backend barely changes.",
+  "category": "Backend",
+  "date": "2026-12-27",
+  "services": ["backend-developer", "mvp-developer"],
+  "caseStudies": ["splink-pro", "aarambh"],
+  "faq": [
+    { "q": "Is Flutter faster than React Native?", "a": "Both are fast enough for typical business apps: lists, forms, maps, payments. Flutter compiles Dart to native code and draws its own UI; React Native runs JavaScript and renders native views. For most apps, slow screens come from slow APIs and heavy lists, not from the framework. Test your heaviest screen on a cheap Android phone before deciding on speed." },
+    { "q": "Does the backend change depending on Flutter or React Native?", "a": "Very little. Both call the same HTTPS API, receive push through Firebase Cloud Messaging and APNs, and need the same versioning and offline sync support. The main difference is how the app gets typed API models: shared TypeScript types for React Native, or a generated client for Flutter." },
+    { "q": "Can React developers build a React Native app?", "a": "Yes, they are productive quickly, because components, hooks, state and TypeScript carry over. They still need to learn mobile specifics: navigation, native builds, app store releases, permissions and offline storage." }
+  ]
+}
+-->
+<p>Short answer: pick <strong>React Native</strong> (with Expo) when your team already writes React and TypeScript, you have a React web app or a Node.js backend to share code with, and you want to push JavaScript fixes without waiting for app review. Pick <strong>Flutter</strong> when the app is the product, you want the UI to look and behave the same on both platforms, and the team is happy to learn Dart. Both are mature, and neither choice will sink a startup. Choosing the one your team cannot hire for or debug might.</p>
+
+<p>A note on where I stand: I build backends, and the mobile apps on those backends have been Flutter, including the offline-first field app in Splink Pro and the Aarambh fitness app. So the Flutter side of this page comes from projects, and the React Native side from its documentation and the same server-side concerns.</p>
+
+<h2>Side by side</h2>
+
+<table>
+<thead><tr><th></th><th>Flutter</th><th>React Native</th></tr></thead>
+<tbody>
+<tr><td>Language</td><td>Dart</td><td>TypeScript or JavaScript</td></tr>
+<tr><td>UI</td><td>Draws every pixel with its own rendering engine</td><td>Renders the platform's native views</td></tr>
+<tr><td>Look and feel</td><td>Identical on iOS and Android unless you adapt it</td><td>Follows each platform by default</td></tr>
+<tr><td>Getting started</td><td>Flutter SDK and CLI</td><td>Expo, the framework the React Native docs recommend for new apps</td></tr>
+<tr><td>Code shared with web</td><td>Flutter web exists, but suits apps, not content or SEO pages</td><td>Types, validation, API client and hooks shared with a React web app</td></tr>
+<tr><td>Updates without a store release</td><td>Not in the official toolchain; third-party services exist</td><td>JavaScript and asset updates over the air with Expo's EAS Update</td></tr>
+<tr><td>Native SDKs</td><td>Plugins from pub.dev; platform channels for the rest</td><td>npm packages and Expo modules; native modules for the rest</td></tr>
+<tr><td>Hiring</td><td>Smaller pool; Dart is quick to learn</td><td>Large pool of React developers; mobile depth varies</td></tr>
+</tbody>
+</table>
+
+<h2>Team and hiring decide more than the framework</h2>
+
+<p>If your web frontend is React, React Native lets the same people work on both. Components do not carry over, but the mental model, the language, the state library, the linting and the test tools do. For a startup with three engineers, one language across web, mobile and a Node.js backend is a real saving.</p>
+
+<p>If you have no React investment, that advantage disappears, and Flutter's strengths show: one toolchain from one vendor, a large widget library in the box, and fewer decisions to make about navigation, styling and build setup. Dart is small, and a developer who knows Kotlin, Swift, Java or TypeScript reads it on day one.</p>
+
+<p>Ask who maintains the app in two years. An agency-built Flutter app handed to an in-house React team, or the reverse, tends to get rewritten.</p>
+
+<h2>Native SDKs: check these before you choose</h2>
+
+<p>Most pain in cross-platform apps comes from the edges, not from screens. Before committing, list the native capabilities your product needs and check that each has a maintained package for the framework, updated in the last few months:</p>
+
+<ul>
+<li>your payment provider's SDK, including the flows your market needs (cards, UPI, wallets, 3-D Secure);</li>
+<li>maps, background location and geofencing;</li>
+<li>Bluetooth, NFC, printers or other hardware;</li>
+<li>video calling, camera processing or on-device ML;</li>
+<li>anything your client's enterprise requires, such as device management or a specific analytics SDK.</li>
+</ul>
+
+<p>Vendors usually publish iOS and Android SDKs first. Whether a Flutter plugin or a React Native package exists, and who maintains it, varies by vendor. One missing or abandoned package for a core feature outweighs everything else on this page, because you will end up writing and maintaining native code for both platforms.</p>
+
+<h2>What the backend sees</h2>
+
+<p>From the server, the two are nearly the same client. Either way the API has to handle the same things:</p>
+
+<ul>
+<li><strong>Old versions never go away.</strong> Users skip updates for months, so the API stays backwards compatible, and the app sends its version so the server can ask very old builds to update.</li>
+<li><strong>Push goes through the same pipes.</strong> Firebase Cloud Messaging for Android, and APNs for iOS, directly or through FCM. The server stores device tokens and removes dead ones in both cases.</li>
+<li><strong>Mobile networks retry.</strong> A request can arrive twice, so writes that create or charge need <a href="/guides/api-idempotency-keys">idempotency keys</a>.</li>
+<li><strong>Offline is a sync problem.</strong> Flutter apps usually keep a local SQLite database through packages such as drift or sqflite; React Native apps use SQLite or a sync-oriented store. The server needs the same things for both: change feeds by <code>updated_at</code> cursor, soft deletes and a conflict rule.</li>
+</ul>
+
+<p>I go into those server-side pieces in <a href="/guides/flutter-app-backend-architecture">backend architecture for a Flutter app</a>; nearly all of it applies to React Native unchanged.</p>
+
+<h3>The one real difference: typed API models</h3>
+
+<p>With a TypeScript backend and React Native in one repository, the app imports the request and response types the server uses. A renamed field fails the mobile build instead of failing in production.</p>
+
+<p>Flutter gets the same safety from a generated client. Describe the API once in OpenAPI:</p>
+
+<pre><code>openapi: 3.0.3
+info: { title: Orders API, version: 1.0.0 }
+paths:
+  /orders/{id}:
+    get:
+      operationId: getOrder
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The order
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+components:
+  schemas:
+    Order:
+      type: object
+      required: [id, status, totalPaise]
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [pending, paid, cancelled] }
+        totalPaise: { type: integer, format: int64 }</code></pre>
+
+<p>Then generate a client for whichever app you have:</p>
+
+<pre><code># Flutter: a typed Dart client built on dio
+openapi-generator-cli generate -i openapi.yaml -g dart-dio -o packages/api_client
+
+# React Native: TypeScript types for every path and schema
+npx openapi-typescript openapi.yaml -o src/api/schema.d.ts</code></pre>
+
+<p>If the backend is written in Go, Python or anything that is not TypeScript, both apps need this step, and React Native's code-sharing advantage on the API side is gone. I'd keep the OpenAPI file in the backend repository and regenerate the client in CI either way, so the contract cannot drift.</p>
+
+<h2>Releases and updates</h2>
+
+<p>Both frameworks produce normal store builds that go through App Store and Play review. React Native with Expo can also ship changes to JavaScript and assets over the air, which is useful for fixing a broken screen the same day. Changes to native code still need a store release, and updates must stay within the stores' rules. Flutter has no official equivalent, so plan for every fix to be a store release unless you adopt a third-party code push service.</p>
+
+<p>Whichever you choose, put anything you may need to change quickly on the server: feature flags, copy, pricing, minimum supported version. That works the same on both and does not depend on an update mechanism.</p>
+
+<h2>How to choose</h2>
+
+<p>Pick <strong>React Native</strong> when:</p>
+<ul>
+<li>the team already ships React and TypeScript;</li>
+<li>there is a React web app or a Node.js backend to share types and logic with;</li>
+<li>over-the-air fixes matter to you;</li>
+<li>you want the app to follow each platform's native look.</li>
+</ul>
+
+<p>Pick <strong>Flutter</strong> when:</p>
+<ul>
+<li>there is no existing React codebase to share with;</li>
+<li>you want one custom design rendered identically on both platforms;</li>
+<li>the app is UI-heavy (custom animations, charts, canvases) and you want one rendering engine to reason about;</li>
+<li>you prefer one integrated toolchain over assembling libraries.</li>
+</ul>
+
+<p>In both cases, run the SDK check above first; a missing payment or hardware package overrides the lists. If you need the API, sync and push side built for either, see my <a href="/hire/backend-developer">backend development</a> work.</p>

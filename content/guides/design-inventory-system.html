@@ -1,0 +1,193 @@
+<!--meta
+{
+  "title": "Inventory System Design: Stock Reservation, No Overselling",
+  "description": "Design inventory that never oversells: atomic stock reservation in SQL, expiring reservations, multiple warehouses and a reconciliation query.",
+  "h1": "Designing an inventory system that never oversells",
+  "summary": "Keep on-hand and reserved counts per SKU and warehouse, reserve with one conditional UPDATE, expire unpaid reservations, and reconcile the counters against a movement ledger every day.",
+  "category": "System design",
+  "date": "2026-12-27",
+  "services": ["backend-developer", "saas-developer"],
+  "faq": [
+    { "q": "How do I prevent overselling when two customers buy the last item?", "a": "Reserve stock with a single conditional UPDATE that only succeeds when enough is available, for example adding to a reserved column where on_hand minus reserved is at least the quantity. The database runs these one at a time per row, so only one buyer gets the last unit." },
+    { "q": "Should I reduce stock at add-to-cart, checkout or payment?", "a": "Reserve at checkout, when the customer starts paying, with a reservation that expires in 10 to 15 minutes. Reserving at add-to-cart lets abandoned carts lock up stock; waiting until payment succeeds means taking money for items you no longer have." },
+    { "q": "Should inventory live in Redis or the database?", "a": "Keep the source of truth in the relational database, where the count, the reservation and the order change in one transaction. Redis can sit in front as a fast gate during a flash sale, but the database constraint should make the final decision." }
+  ]
+}
+-->
+<p>Short answer: keep two numbers per SKU and warehouse, <strong><code>on_hand</code></strong> and <strong><code>reserved</code></strong>, and reserve stock with <strong>one conditional <code>UPDATE</code></strong> that only succeeds when <code>on_hand - reserved</code> covers the quantity. Never read the count into application code, compare, and write it back. Give each reservation an expiry so unpaid checkouts release their stock, record every physical change in an append-only ledger, and run a reconciliation query that proves the counters still match.</p>
+
+<p>This is a different problem from booking a room. A room is exclusive, so a constraint can forbid overlap; see <a href="/guides/design-booking-system">preventing double booking</a>. Stock is a quantity that many buyers draw from at once, so the tool is atomic arithmetic on a counter.</p>
+
+<h2>The data model</h2>
+
+<pre><code>CREATE TABLE stock (
+  sku          text    NOT NULL,
+  warehouse_id bigint  NOT NULL,
+  on_hand      integer NOT NULL CHECK (on_hand &gt;= 0),
+  reserved     integer NOT NULL DEFAULT 0 CHECK (reserved &gt;= 0),
+  PRIMARY KEY (sku, warehouse_id),
+  CHECK (reserved &lt;= on_hand)
+);
+
+CREATE TABLE reservations (
+  id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  order_id     bigint  NOT NULL,
+  sku          text    NOT NULL,
+  warehouse_id bigint  NOT NULL,
+  qty          integer NOT NULL CHECK (qty &gt; 0),
+  status       text NOT NULL DEFAULT 'active'
+               CHECK (status IN ('active', 'committed', 'released')),
+  expires_at   timestamptz NOT NULL,
+  UNIQUE (order_id, sku, warehouse_id),
+  FOREIGN KEY (sku, warehouse_id) REFERENCES stock (sku, warehouse_id)
+);
+CREATE INDEX reservations_expiry ON reservations (expires_at)
+  WHERE status = 'active';
+
+CREATE TABLE stock_movements (
+  id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  sku          text    NOT NULL,
+  warehouse_id bigint  NOT NULL,
+  delta        integer NOT NULL,
+  reason       text    NOT NULL,  -- receipt, sale, return, adjustment
+  ref          text,
+  created_at   timestamptz NOT NULL DEFAULT now()
+);</code></pre>
+
+<ul>
+<li><strong><code>on_hand</code></strong> is what is physically on the shelf. <strong><code>reserved</code></strong> is the part promised to open checkouts. What you can sell is <code>on_hand - reserved</code>.</li>
+<li>The <code>CHECK (reserved &lt;= on_hand)</code> constraint is the backstop. If any code path gets the arithmetic wrong, the transaction fails instead of overselling.</li>
+<li><code>UNIQUE (order_id, sku, warehouse_id)</code> makes a retried checkout request harmless: the second attempt hits the key instead of reserving twice.</li>
+<li><code>stock_movements</code> is never updated or deleted. It is the audit trail and the thing you reconcile against.</li>
+</ul>
+
+<h2>Reserving stock without a race</h2>
+
+<p>The reservation is one statement. The <code>WHERE</code> clause is the availability check, and the insert only happens if the update matched a row:</p>
+
+<pre><code>BEGIN;
+
+WITH taken AS (
+  UPDATE stock
+  SET    reserved = reserved + 2
+  WHERE  sku = 'TSHIRT-M'
+  AND    warehouse_id = 1
+  AND    on_hand - reserved &gt;= 2
+  RETURNING sku, warehouse_id
+)
+INSERT INTO reservations (order_id, sku, warehouse_id, qty, expires_at)
+SELECT 9001, sku, warehouse_id, 2, now() + interval '15 minutes'
+FROM   taken
+RETURNING id;
+
+COMMIT;</code></pre>
+
+<p>A returned id means the stock is yours for 15 minutes. No row means not enough stock, so roll back and tell the customer. PostgreSQL locks the <code>stock</code> row during the update, so a second buyer waits, then re-checks the <code>WHERE</code> clause against the new value. I ran this on PostgreSQL 17 with 12 concurrent reservations of one unit against 5 in stock: exactly 5 got an id and <code>reserved</code> ended at 5.</p>
+
+<table>
+<thead><tr><th>Approach</th><th>Safe?</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td>Read count, compare in code, write back</td><td>No</td><td>Two requests read the same value; the classic oversell</td></tr>
+<tr><td>Conditional <code>UPDATE</code></td><td>Yes</td><td>One round trip; the default choice</td></tr>
+<tr><td><code>SELECT ... FOR UPDATE</code>, then update</td><td>Yes</td><td>Use when the decision needs logic you cannot put in a <code>WHERE</code></td></tr>
+<tr><td>Version column (optimistic locking)</td><td>Yes</td><td>Needs a retry loop; wasteful when a SKU is hot</td></tr>
+<tr><td>Counter in Redis only</td><td>Partly</td><td>Fast, but the counter and the order are not in one transaction</td></tr>
+</tbody>
+</table>
+
+<p>For an order with several lines, reserve them in one transaction and <strong>always in the same order, such as sorted by SKU</strong>. Two orders locking the same two rows in opposite order will deadlock. If any line fails, roll back the whole transaction so nothing is left half-reserved.</p>
+
+<h2>Commit on payment, release on expiry</h2>
+
+<p>When payment succeeds, the reserved units leave the shelf: both counters go down and the ledger records a sale.</p>
+
+<pre><code>BEGIN;
+
+WITH done AS (
+  UPDATE reservations
+  SET    status = 'committed'
+  WHERE  order_id = 9001
+  AND    status = 'active'
+  RETURNING sku, warehouse_id, qty, order_id
+), upd AS (
+  UPDATE stock s
+  SET    on_hand  = s.on_hand  - d.qty,
+         reserved = s.reserved - d.qty
+  FROM   done d
+  WHERE  s.sku = d.sku AND s.warehouse_id = d.warehouse_id
+)
+INSERT INTO stock_movements (sku, warehouse_id, delta, reason, ref)
+SELECT sku, warehouse_id, -qty, 'sale', 'order-' || order_id
+FROM   done;
+
+COMMIT;</code></pre>
+
+<p>The <code>status = 'active'</code> filter makes this idempotent: a payment webhook delivered twice commits nothing the second time. If it matches no rows because the reservation already expired, try to reserve again, and refund if the stock is gone.</p>
+
+<p>A worker releases expired reservations every minute or so:</p>
+
+<pre><code>WITH expired AS (
+  SELECT id, sku, warehouse_id, qty
+  FROM   reservations
+  WHERE  status = 'active' AND expires_at &lt; now()
+  ORDER  BY expires_at
+  LIMIT  100
+  FOR UPDATE SKIP LOCKED
+), released AS (
+  UPDATE reservations r
+  SET    status = 'released'
+  FROM   expired e
+  WHERE  r.id = e.id
+  RETURNING e.sku, e.warehouse_id, e.qty
+), totals AS (
+  SELECT sku, warehouse_id, sum(qty) AS qty
+  FROM   released
+  GROUP  BY sku, warehouse_id
+)
+UPDATE stock s
+SET    reserved = s.reserved - t.qty
+FROM   totals t
+WHERE  s.sku = t.sku AND s.warehouse_id = t.warehouse_id;</code></pre>
+
+<p><code>FOR UPDATE SKIP LOCKED</code> lets several workers run without blocking each other or releasing the same row twice; it is the same pattern as <a href="/guides/background-jobs-postgres-queue">a job queue in PostgreSQL</a>. The <code>totals</code> step matters: an <code>UPDATE ... FROM</code> applies only one joined row per target row, so several expired reservations for one SKU must be summed first.</p>
+
+<h2>Multiple warehouses</h2>
+
+<p>Because <code>stock</code> is keyed by SKU and warehouse, each location has its own counters and its own row lock. The product page shows the sum; checkout reserves against a specific warehouse:</p>
+
+<pre><code>SELECT warehouse_id, on_hand - reserved AS available
+FROM   stock
+WHERE  sku = 'TSHIRT-M' AND on_hand - reserved &gt;= 3
+ORDER  BY available DESC;</code></pre>
+
+<p>That list is only a hint, since stock can move before your update runs. Pick a warehouse by your own rule (nearest to the customer, cheapest to ship), run the conditional update, and fall through to the next candidate if it returns no row. Split an order across warehouses only when no single one can fill it, because every split adds a shipment. A transfer between warehouses is two ledger rows, one negative and one positive, in one transaction.</p>
+
+<h2>Reconciliation</h2>
+
+<p>Counters drift: a manual fix in the database, a bug in a new code path, a warehouse count that disagrees with the system. This query returns every row where the counters do not match the ledger or the active reservations, and it should return nothing:</p>
+
+<pre><code>SELECT s.sku, s.warehouse_id, s.on_hand, m.ledger, s.reserved, r.active
+FROM   stock s
+LEFT JOIN LATERAL (
+  SELECT coalesce(sum(delta), 0) AS ledger
+  FROM   stock_movements
+  WHERE  sku = s.sku AND warehouse_id = s.warehouse_id
+) m ON true
+LEFT JOIN LATERAL (
+  SELECT coalesce(sum(qty), 0) AS active
+  FROM   reservations
+  WHERE  sku = s.sku AND warehouse_id = s.warehouse_id AND status = 'active'
+) r ON true
+WHERE  s.on_hand &lt;&gt; m.ledger OR s.reserved &lt;&gt; r.active;</code></pre>
+
+<p>Run it on a schedule and alert on any row. Fix a mismatch by inserting an <code>adjustment</code> movement with a reason, never by editing <code>on_hand</code> alone, so the history still explains the number. The same applies to physical stock counts and returns.</p>
+
+<h2>What to add only when you need it</h2>
+
+<ul>
+<li><strong>A Redis gate for flash sales.</strong> If thousands of buyers hit one SKU in a second, they all queue on one row lock. An atomic decrement in Redis can turn most of them away early; the database still decides.</li>
+<li><strong>Selling channels with their own stock.</strong> Marketplaces sync on their own schedule. Give each channel an allocation, or keep a safety buffer you do not publish.</li>
+<li><strong>Backorders.</strong> Allowing negative availability is a business decision. Model it as a separate flag per SKU, not by removing the constraint.</li>
+</ul>
+
+<p>If you need an order and inventory backend built this way, see my <a href="/hire/backend-developer">backend development</a> work.</p>

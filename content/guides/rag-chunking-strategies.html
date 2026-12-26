@@ -1,0 +1,152 @@
+<!--meta
+{
+  "title": "RAG Chunking Strategies: Size, Overlap and Structure",
+  "description": "How to chunk documents for RAG: chunk size, overlap, structure-aware splitting, what metadata to keep, and how to measure which strategy retrieves best.",
+  "h1": "RAG chunking strategies: how to split documents so retrieval works",
+  "summary": "Split on the document's own structure first, keep each chunk to one topic, attach the heading path, and pick the size by measuring retrieval on your own questions instead of copying a number.",
+  "category": "Gen AI",
+  "date": "2026-12-27",
+  "services": ["ai-developer", "backend-developer"],
+  "faq": [
+    { "q": "What is the best chunk size for RAG?", "a": "There is no universal best size. A few hundred tokens per chunk is a sensible starting point for prose, but the right value depends on your documents, your questions and your embedding model. Build a small set of real questions and compare recall at two or three sizes." },
+    { "q": "How much overlap should RAG chunks have?", "a": "With fixed-size chunks, a small overlap of roughly 10 to 20 percent stops sentences at a boundary from losing their context. If you split on headings and paragraphs, you often need no overlap at all, because the boundaries already fall between ideas." },
+    { "q": "Is semantic chunking worth it?", "a": "Sometimes. It helps on long unstructured text such as transcripts, where there are no headings to split on. For documents that already have structure, splitting on that structure is cheaper and usually retrieves as well, so measure before paying for the extra embedding calls." }
+  ]
+}
+-->
+<p>Short answer: <strong>split on the document's own structure first</strong> (headings, then paragraphs), keep each chunk to one topic, cap the size at a few hundred tokens, and store the heading path with every chunk. Use fixed-size windows with a small overlap only as the fallback for text that has no structure. Then choose the final size by measuring retrieval on your own questions, because the number that works for someone else's PDFs tells you little about yours.</p>
+
+<p>Chunking decides what the retriever can find. If the answer to a question is spread across two chunks, or buried in a chunk about five other things, no model downstream can repair that.</p>
+
+<h2>Why chunk size is a trade-off</h2>
+
+<p>An embedding is one vector for the whole chunk, so it represents the chunk's average meaning.</p>
+
+<ul>
+<li><strong>Too large</strong>, and the chunk covers several topics. Its vector matches none of them strongly, and when it is retrieved it fills the prompt with text the model has to ignore.</li>
+<li><strong>Too small</strong>, and the chunk loses the context that gives it meaning. "It is not refundable after 30 days" is useless if the sentence naming the product is in the previous chunk.</li>
+</ul>
+
+<p>The aim is the smallest piece of text that still answers a question by itself.</p>
+
+<h2>The strategies compared</h2>
+
+<table>
+<thead><tr><th>Strategy</th><th>How it splits</th><th>Good for</th><th>Watch out for</th></tr></thead>
+<tbody>
+<tr><td>Fixed size with overlap</td><td>Every N tokens, repeating the last few</td><td>Unstructured text, a quick baseline</td><td>Cuts sentences, tables and code in half</td></tr>
+<tr><td>Recursive</td><td>Paragraphs first, then sentences, until under the limit</td><td>Plain prose without headings</td><td>Still blind to which section a paragraph belongs to</td></tr>
+<tr><td>Structure-aware</td><td>On headings, list items, table and code boundaries</td><td>Docs, wikis, Markdown, HTML, contracts</td><td>Needs a parser per format; sections vary in size</td></tr>
+<tr><td>Semantic</td><td>Where the embedding of consecutive sentences shifts</td><td>Transcripts, long narrative text</td><td>Extra embedding calls at index time; boundaries are harder to debug</td></tr>
+<tr><td>Parent and child</td><td>Search small chunks, send the larger parent section to the model</td><td>Precise matching with full context in the answer</td><td>More prompt tokens per answer; two levels to store</td></tr>
+</tbody>
+</table>
+
+<h2>Structure-aware chunking in practice</h2>
+
+<p>Most business documents already mark their own boundaries. A heading tells you where a topic starts, so use it. This function splits Markdown on headings, packs paragraphs up to a size limit, and records the heading path for each chunk:</p>
+
+<pre><code>// Split Markdown on headings, then pack paragraphs up to a size limit.
+// Each chunk keeps its heading path so it still makes sense on its own.
+export function chunkMarkdown(markdown, maxChars = 1200) {
+  const chunks = [];
+  const path = [];
+  let paragraphs = [];
+
+  const flush = () =&gt; {
+    const heading = path.filter(Boolean).join(" &gt; ");
+    let current = "";
+    for (const p of paragraphs) {
+      if (current &amp;&amp; current.length + p.length + 2 &gt; maxChars) {
+        chunks.push({ heading, text: current });
+        current = "";
+      }
+      current = current ? current + "\n\n" + p : p;
+    }
+    if (current) chunks.push({ heading, text: current });
+    paragraphs = [];
+  };
+
+  for (const block of markdown.split(/\n{2,}/)) {
+    const m = block.match(/^(#{1,6})\s+(.*)$/);
+    if (m) {
+      flush();
+      path.length = m[1].length - 1; // drop deeper headings
+      path[m[1].length - 1] = m[2].trim();
+    } else if (block.trim()) {
+      paragraphs.push(block.trim());
+    }
+  }
+  flush();
+  return chunks;
+}</code></pre>
+
+<p>It measures characters to stay short; in production, count tokens with the tokenizer that matches your embedding model, and check the model's input limit. A real version also needs rules for three things this one skips: a single paragraph longer than the limit (fall back to sentence splitting), tables (keep the header row with every part), and code blocks (never cut inside one).</p>
+
+<h3>Embed the context, not only the text</h3>
+
+<p>A chunk that says "Limits are doubled on this plan" does not mention which plan. Prepend the document title and heading path to the text before embedding it:</p>
+
+<pre><code>const input = `${doc.title}\n${chunk.heading}\n\n${chunk.text}`;</code></pre>
+
+<p>This is the cheapest improvement available. A stronger version asks an LLM to write one sentence placing each chunk in its document and embeds that with the chunk. It costs one model call per chunk at index time, so try the heading path first and measure whether the extra step is needed.</p>
+
+<h2>Overlap</h2>
+
+<p>Overlap exists to protect sentences near a boundary from losing their neighbours. With fixed-size chunks, repeat a small part of the previous chunk, around 10 to 20 percent. With structure-aware chunks the boundary already sits between ideas, so overlap mostly adds duplicate text to the index and to the prompt. Large overlaps also make the top results near-copies of each other, which wastes the slots you retrieve.</p>
+
+<h2>What to store with each chunk</h2>
+
+<ul>
+<li><strong>Document ID and position</strong>, so you can fetch neighbours or the parent section, and delete all chunks when the document changes.</li>
+<li><strong>Heading path and source URL or page</strong>, for citations the user can click.</li>
+<li><strong>Tenant, access level, language, document type and date</strong>, as real columns you can filter on. Access control belongs in the query's <code>WHERE</code> clause, not in the prompt.</li>
+<li><strong>A hash of the content</strong>, so re-indexing skips chunks that did not change.</li>
+<li><strong>The chunker version</strong>, so you can rebuild in the background and switch over when the new index is ready.</li>
+</ul>
+
+<p>These are ordinary columns next to the vector, which is one reason a relational store works well here; see <a href="/guides/pgvector-vs-vector-database">pgvector vs a dedicated vector database</a>.</p>
+
+<h2>Measure it, do not guess</h2>
+
+<p>Chunking changes are easy to make and hard to judge by reading a few answers. Build a small retrieval test set instead:</p>
+
+<ol>
+<li>Collect 30 to 100 real questions. Support tickets and search logs are better sources than questions you invent.</li>
+<li>For each, mark the passage in the source document that answers it. Record it as document ID plus a text span, not a chunk ID, so the labels survive re-chunking.</li>
+<li>For each chunking setup, index the corpus, run every question, and check whether any of the top <em>k</em> chunks overlaps the marked span.</li>
+</ol>
+
+<pre><code>// Share of questions where at least one of the top k results is relevant
+function recallAtK(cases, k) {
+  let hits = 0;
+  for (const c of cases) {
+    if (c.retrieved.slice(0, k).some((id) =&gt; c.relevant.includes(id))) hits++;
+  }
+  return hits / cases.length;
+}</code></pre>
+
+<p>Compare recall at the <em>k</em> you actually send to the model. Change one thing per run: size, then overlap, then heading prefix. Look at the misses by hand, because they usually point at a specific cause, such as a table split in two or a question that uses different words from the document. The second kind is not a chunking problem; hybrid search with keywords fixes it. Once retrieval is solid, evaluate the full answers as described in <a href="/guides/evaluate-llm-application">how to evaluate an LLM application</a>.</p>
+
+<h2>Content that needs its own rules</h2>
+
+<ul>
+<li><strong>Tables.</strong> Keep a table whole when it fits. When it does not, split by rows and repeat the header row in each part.</li>
+<li><strong>Code.</strong> Split on functions or classes, and keep the file path in the context line.</li>
+<li><strong>FAQs.</strong> One question and its answer per chunk.</li>
+<li><strong>PDFs.</strong> Extraction quality matters more than chunking. Remove repeated headers and footers, fix words hyphenated across lines, and check that multi-column pages come out in reading order before you split anything.</li>
+<li><strong>Database rows.</strong> Do not chunk them. Turn each record into a short text or query the columns directly, as in <a href="/guides/rag-over-postgresql-database">RAG over a PostgreSQL database</a>.</li>
+</ul>
+
+<h2>A default to start from</h2>
+
+<ol>
+<li>Parse the format properly and split on headings.</li>
+<li>Pack paragraphs to a limit of a few hundred tokens; split oversized paragraphs on sentences.</li>
+<li>Prefix each chunk with the title and heading path before embedding.</li>
+<li>No overlap for structured documents; a small overlap for fixed-size fallback text.</li>
+<li>Store document ID, position, access fields and a content hash.</li>
+<li>Measure recall on your own questions, then adjust the size.</li>
+</ol>
+
+<p>Move to parent and child retrieval or semantic splitting only when the test set shows this default missing answers. If you want a retrieval pipeline built and measured on your own documents, see my <a href="/hire/ai-developer">Gen AI development</a> work.</p>

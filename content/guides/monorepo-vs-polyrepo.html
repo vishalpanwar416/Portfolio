@@ -1,0 +1,136 @@
+<!--meta
+{
+  "title": "Monorepo vs Polyrepo for a Small Engineering Team",
+  "description": "Monorepo or polyrepo for a small team: how each affects CI, code ownership, shared code and releases, with config examples and a rule for choosing.",
+  "h1": "Monorepo vs polyrepo: what a small engineering team should use",
+  "summary": "For a team of up to about twenty engineers building one product, a monorepo with path-filtered CI is less work. Split a repository out only when access, release cycle or ownership really differs.",
+  "category": "DevOps & cloud",
+  "date": "2026-12-27",
+  "services": ["devops-engineer"],
+  "faq": [
+    { "q": "Does a monorepo mean a monolith?", "a": "No. A monorepo is about where the code lives, not how it is deployed. One repository can hold ten separately deployed services, and a monolith can be split across several repositories. Each service in a monorepo should still build and deploy on its own." },
+    { "q": "Do I need Nx, Turborepo or Bazel for a monorepo?", "a": "Not to start. Package manager workspaces plus path filters in CI are enough for a handful of services. Add a build tool with caching and affected-project detection when CI time becomes a real complaint. Bazel is rarely worth its setup cost for a small team." },
+    { "q": "How do I move from several repositories to a monorepo?", "a": "Move one repository at a time into a subdirectory, keeping history with git subtree or git filter-repo, then port its CI workflow with a path filter and archive the old repository. Start with the repositories that change together most often." }
+  ]
+}
+-->
+<p>Short answer: a small team building one product should <strong>use a monorepo</strong>. A feature that touches the API, the web app and a shared type becomes one pull request, one review and one merge, instead of three pull requests that must land in the right order. Use <strong>separate repositories</strong> where a boundary is real: code that different people may see, code that is released on its own schedule to outside users, or a team that runs its own stack with its own process.</p>
+
+<p>The usual objection to a monorepo is slow CI. That is a configuration problem with a known fix, shown below.</p>
+
+<h2>Side by side</h2>
+
+<table>
+<thead><tr><th></th><th>Monorepo</th><th>Polyrepo</th></tr></thead>
+<tbody>
+<tr><td>Cross-cutting change</td><td>One pull request, merged atomically</td><td>One pull request per repository, merged and released in order</td></tr>
+<tr><td>Shared code</td><td>Imported from a folder; always the current version</td><td>Published as a versioned package; each consumer upgrades separately</td></tr>
+<tr><td>CI</td><td>Must run only what changed, or it gets slow</td><td>Naturally scoped; pipeline config duplicated per repository</td></tr>
+<tr><td>Ownership</td><td>CODEOWNERS by directory</td><td>Repository permissions</td></tr>
+<tr><td>Read access</td><td>Everyone with access sees everything</td><td>Can be limited per repository</td></tr>
+<tr><td>Tooling and standards</td><td>One lint config, one set of versions, one place to update</td><td>Drifts unless someone keeps the repositories in sync</td></tr>
+<tr><td>Releases</td><td>Tags and changelogs need a per-service convention</td><td>One repository, one version, one changelog</td></tr>
+<tr><td>Onboarding</td><td>One clone, one setup guide</td><td>Find, clone and set up several repositories</td></tr>
+</tbody>
+</table>
+
+<h2>CI: run only what changed</h2>
+
+<p>A monorepo that runs every test on every commit gets slow quickly, and that is where most complaints come from. The first step is one workflow per service, triggered only by the paths it depends on. On GitHub Actions:</p>
+
+<pre><code># .github/workflows/api.yml
+name: api
+on:
+  pull_request:
+    paths:
+      - "services/api/**"
+      - "packages/shared/**"
+      - ".github/workflows/api.yml"
+  push:
+    branches: [main]
+    paths:
+      - "services/api/**"
+      - "packages/shared/**"
+      - ".github/workflows/api.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/api/go.mod
+      - run: go test ./...</code></pre>
+
+<p>List shared folders in the filter too, or a change to <code>packages/shared</code> will not test the services that import it. That list is the weak point of plain path filters: it is maintained by hand, and it is easy to forget when a new dependency appears.</p>
+
+<p>There is one trap with required checks. If branch protection requires the <code>test</code> job and the workflow is skipped by its path filter, GitHub leaves the check pending and the pull request cannot merge. The fix:</p>
+
+<ul>
+<li>trigger the workflow on every pull request and detect the changed paths in a first job;</li>
+<li>skip the expensive jobs with <code>if:</code> (a job skipped this way reports success, unlike a skipped workflow);</li>
+<li>require one small final job that always runs and fails if any job it depends on failed.</li>
+</ul>
+
+<p>When hand-written path lists stop scaling, usually somewhere past ten packages, move to a tool that builds the dependency graph for you. Turborepo and Nx do this for JavaScript and TypeScript workspaces and add build caching, so unchanged packages are not rebuilt. For Go, <code>go.work</code> or a single module with <code>go test ./...</code> and the build cache goes a long way before you need more. Deployment stays per service: each one builds its own image and deploys on its own, as in <a href="/guides/github-actions-deploy-cloud-run">deploying to Cloud Run from GitHub Actions</a>.</p>
+
+<h2>Ownership: CODEOWNERS instead of repository walls</h2>
+
+<p>In a polyrepo, ownership is who has write access. In a monorepo you express the same thing by directory:</p>
+
+<pre><code># .github/CODEOWNERS (the last matching pattern wins)
+*                 @acme/engineering
+/services/api/    @acme/backend
+/apps/mobile/     @acme/mobile
+/infra/           @acme/platform</code></pre>
+
+<p>With "require review from code owners" switched on in branch protection, a change under <code>/infra/</code> needs approval from the platform team, wherever the author sits. That covers review and write control. It does not cover read access: anyone who can clone the repository can read all of it. If a contractor should see the mobile app but not the billing service, that is a reason for a separate repository.</p>
+
+<p>Secrets follow the same logic. In GitHub Actions, put deployment credentials in environments with protection rules, and scope cloud access per service with OIDC role conditions on the workflow or environment, so a workflow for the web app cannot deploy the API.</p>
+
+<h2>Shared code and versioning</h2>
+
+<p>This is where polyrepos cost a small team the most. A shared package (API types, a UI kit, an auth client) in its own repository needs a release process: bump the version, publish, then open a pull request in every consumer. In practice consumers fall behind, and two services run different versions of the "shared" code for months.</p>
+
+<p>In a monorepo the shared package is a workspace folder. Every consumer uses the version at the same commit, and a breaking change fails the build of every consumer in the same pull request, where the author can fix it. The price is that you cannot leave one consumer on the old version, so breaking changes have to be finished, not started.</p>
+
+<p>One thing a monorepo does not change: services still deploy at different moments, so an API change must stay backwards compatible with the previous version of its clients, and mobile apps in particular run old versions for months. One atomic commit is not one atomic deploy.</p>
+
+<h2>What a polyrepo really costs, and when it is right</h2>
+
+<p>The cost is coordination. Each repository needs its own CI config, dependency updates, lint rules, secrets and branch protection. Reusable workflows and a template repository reduce the copying, but someone still has to roll changes out. For five engineers and eight repositories, that someone is whoever is least busy, which means nobody.</p>
+
+<p>Separate repositories are right when the boundary is real:</p>
+
+<ul>
+<li><strong>Different access.</strong> Client deliverables, contractor work, anything with licensing or compliance limits on who can read it.</li>
+<li><strong>Public code.</strong> An open-source SDK or library has its own issues, contributors and release cadence.</li>
+<li><strong>Infrastructure with a wider blast radius.</strong> Some teams keep Terraform for shared accounts and networking apart from application code, with stricter review. Service-level infrastructure can still live next to the service.</li>
+<li><strong>A truly independent team.</strong> Different product, different stack, no shared code. A shared repository adds noise and no benefit.</li>
+</ul>
+
+<p>Note what is not on the list: "we have microservices". Service boundaries and repository boundaries are separate decisions, and a small team rarely needs many of either; see <a href="/guides/modular-monolith-vs-microservices">modular monolith vs microservices</a>.</p>
+
+<h2>How to choose</h2>
+
+<p>Pick a <strong>monorepo</strong> when:</p>
+<ul>
+<li>one team, or a few teams that talk daily, build one product;</li>
+<li>features regularly touch more than one service or app;</li>
+<li>services share types, clients or UI components;</li>
+<li>everyone on the team may read all the code.</li>
+</ul>
+
+<p>Pick a <strong>polyrepo</strong> (or split one repository out) when:</p>
+<ul>
+<li>some people must not see some code;</li>
+<li>a component is released to outside users on its own version;</li>
+<li>teams share no code and do not review each other's work;</li>
+<li>the repository has grown so large that clones and tooling are slow even with filtering, which is a problem for organisations far bigger than twenty engineers.</li>
+</ul>
+
+<p>A common end state for a startup is one product monorepo plus two or three separate repositories for the real exceptions. If your CI is the thing holding you back from that, fixing pipelines is part of my <a href="/hire/devops-engineer">DevOps work</a>.</p>
