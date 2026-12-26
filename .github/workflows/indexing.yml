@@ -40,6 +40,8 @@ jobs:
           MONITOR_SECRET: ${{ secrets.MONITOR_SECRET }}
           ALL: ${{ inputs.all && '1' || '0' }}
         run: |
+          # Without pipefail a failed curl is hidden by tee and jq, and the run shows green.
+          set -o pipefail
           curl -fsS --max-time 240 -X POST \
             -H "Authorization: Bearer $MONITOR_SECRET" \
             "https://admin.vishalpanwar.in/api/admin/indexing?all=$ALL" \
