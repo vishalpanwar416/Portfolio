@@ -42,6 +42,10 @@ export default {
     if (host === 'learn.vishalpanwar.in') {
       if (path === '/sdc' || path.startsWith('/sdc/')) return Response.redirect(`https://${host}/`, 301)
       if (path === '/') return withHeaders(await env.ASSETS.fetch(new Request(new URL('/sdc', url), request)))
+      // The site's own pages belong to the main address. Served here too they
+      // showed up in Google as second copies (learn.…/guides/…) and split the
+      // ranking of the real ones.
+      if (/^\/(guides|hire|work)(\/|$)/.test(path)) return Response.redirect(APEX + path.replace(/\/+$/, '') + url.search, 301)
     }
 
     // Permanent, as on Vercel; the assets layer alone answers /hire/ with a 307.

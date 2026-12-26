@@ -36,6 +36,7 @@ function env(name) {
 }
 const PH_KEY = env('REACT_APP_POSTHOG_KEY')
 const PH_HOST = env('REACT_APP_POSTHOG_HOST')
+const GA_ID = env('REACT_APP_GA_ID')
 
 /** Last commit date (YYYY-MM-DD) touching these paths; today when git can't say. */
 function lastmod(...paths) {
@@ -135,6 +136,14 @@ function posthogSnippet(surface) {
 function idle(){window.requestIdleCallback?requestIdleCallback(go,{timeout:4000}):setTimeout(go,1500)}document.readyState==="complete"?idle():addEventListener("load",idle,{once:true})})();</script>`
 }
 
+// Google Analytics 4, the same tag as src/lib/gtag.js: loaded when idle, off
+// for Do Not Track, and only when REACT_APP_GA_ID is set.
+function gaSnippet() {
+  if (!GA_ID) return ''
+  return `<script>(function(){if(navigator.doNotTrack==="1"||window.doNotTrack==="1")return;function go(){window.dataLayer=window.dataLayer||[];window.gtag=function(){dataLayer.push(arguments)};gtag("js",new Date());gtag("config",${JSON.stringify(GA_ID)});var s=document.createElement("script");s.async=true;s.src="https://www.googletagmanager.com/gtag/js?id="+encodeURIComponent(${JSON.stringify(GA_ID)});document.head.appendChild(s)}
+function idle(){window.requestIdleCallback?requestIdleCallback(go,{timeout:4000}):setTimeout(go,1500)}document.readyState==="complete"?idle():addEventListener("load",idle,{once:true})})();</script>`
+}
+
 // Enquiry form behaviour, shared by every page. Same lead endpoint and payload
 // shape as src/Sections/Contacts.jsx; events match the SPA's hire funnel.
 const FORM_JS = `<script>(function(){
@@ -201,7 +210,7 @@ ${noindex ? '<meta name="robots" content="noindex, follow">' : `<meta name="robo
 <meta name="twitter:site" content="@vishalpanwar416">
 <style>${CSS.replace(/\n/g, '')}</style>
 ${jsonld.map(ld).join('\n')}
-${head}${posthogSnippet(surface)}
+${head}${posthogSnippet(surface)}${gaSnippet()}
 </head>
 <body data-service="${esc(service)}" data-surface="${esc(surface)}">
 <header class="top"><div class="wrap">
@@ -525,4 +534,4 @@ ${data.faq.map((f) => `- ${f.q} ${f.a}`).join('\n')}
 - [Portfolio](${SITE}/)
 `)
 
-console.log(`SEO pages: ${urls.length} URLs in sitemap.xml (${data.services.length} services, ${data.caseStudies.length} case studies, ${guides.length} guides)${PH_KEY ? ', PostHog on' : ', PostHog off'}`)
+console.log(`SEO pages: ${urls.length} URLs in sitemap.xml (${data.services.length} services, ${data.caseStudies.length} case studies, ${guides.length} guides)${PH_KEY ? ', PostHog on' : ', PostHog off'}${GA_ID ? ', Google Analytics on' : ', Google Analytics off'}`)

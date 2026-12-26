@@ -183,3 +183,19 @@ Baseline before the guides went live, read on 2026-12-01:
 - Short technical write-ups (e.g. "Terraform for Cloud Run", "Go API p95 latency") linking to
   the matching `/hire/*` page.
 - Show the `seo-indexing` doc in the admin Marketing → SEO view.
+
+## Check on 2026-12-26
+
+- Search Console, last 28 days: 23 clicks, 4,081 impressions, CTR 0.6%, average position 30.8
+  (28 days to 2026-12-01: 3 clicks, 103 impressions). URL Inspection: 71 of 73 pages indexed.
+- Closest to page one are the comparison guides: `go-vs-nodejs-for-backend` (position 8.0,
+  133 impressions), `cloud-run-vs-kubernetes` (8.9), `aws-vs-gcp-for-startups` (9.8),
+  `ecs-fargate-vs-eks` (12.7), `aurora-vs-rds-postgresql` (18.8). Most other guides sit at
+  positions 20 to 45. Non-branded queries seen: "vite to next.js conversion", "aurora postgresql
+  vs rds postgresql", "hire rag developers", "aws consultant", "qr ordering system".
+- `learn.vishalpanwar.in` was serving every `/guides`, `/hire` and `/work` page as a second
+  copy, and Google listed about 30 of them separately. They now 301 to the main address
+  (`cloudflare/worker.js`).
+- Google Analytics 4 added (property "vishalpanwar.in", `REACT_APP_GA_ID`), next to PostHog.
+- PostHog, last 28 days: 135 page views, 17 sessions from Google; a good share of the "direct"
+  sessions are zero-second, one-page visits that look automated.

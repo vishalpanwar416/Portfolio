@@ -4,6 +4,7 @@ import './index.css';
 import App from './App';
 import ErrorBoundary from './components/ErrorBoundary';
 import './lib/posthog';
+import './lib/gtag';
 
 // Global error handler to suppress "Script error" messages from external sources
 window.addEventListener('error', (event) => {
