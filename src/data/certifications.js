@@ -77,7 +77,7 @@ export const achievements = [
   },
   {
     title: "99.9% Production Uptime",
-    description: "GCP/Kubernetes deployments at Implere Tech and Discovr.ai",
+    description: "Go microservices on GCP and Kubernetes",
     icon: Award
   },
   {

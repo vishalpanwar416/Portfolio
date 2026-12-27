@@ -214,7 +214,7 @@
         {
           "h2": "Monitoring that wakes the right person",
           "p": [
-            "At Implere Tech I set up Prometheus and Grafana observability for microservices on GKE that ran at 99.9% uptime, and cut alert resolution time by 45%. The lesson: fewer, sharper alerts. I alert on what users feel (errors, latency, failed jobs), route alerts to where your team already is, and write a short runbook for each one."
+            "At Bluecopa I set up Prometheus and Grafana observability for microservices on GKE that ran at 99.9% uptime, and cut alert resolution time by 45%. The lesson: fewer, sharper alerts. I alert on what users feel (errors, latency, failed jobs), route alerts to where your team already is, and write a short runbook for each one."
           ]
         }
       ],
@@ -230,8 +230,8 @@
       ],
       "projects": [
         {
-          "type": "Earlier role",
-          "name": "Implere Tech",
+          "type": "Current role",
+          "name": "Bluecopa",
           "text": "Microservices on GCP and Kubernetes running at 99.9% uptime, with Prometheus and Grafana observability that cut alert resolution time by 45%."
         },
         {
@@ -409,7 +409,7 @@
         {
           "h2": "Go in production, daily",
           "p": [
-            "Go is my main backend language. At Bluecopa I build Go REST APIs that serve 1K+ requests per second and cut their p95 latency by about 40%. For Splink Pro I built a Go modular-monolith API on PostgreSQL that serves a Next.js console and an offline-first Flutter app on AWS. At Discovr.ai I built Go microservices that ingested 50K+ social posts a day across five platforms.",
+            "Go is my main backend language. At Bluecopa I build Go REST APIs that serve 1K+ requests per second and cut their p95 latency by about 40%. For Splink Pro I built a Go modular-monolith API on PostgreSQL that serves a Next.js console and an offline-first Flutter app on AWS. For a social analytics platform I built Go microservices that ingested 50K+ social posts a day across five platforms.",
             "That mix matters: I have written Go for request-heavy APIs, for a product with several clients sharing one backend, and for ingestion pipelines that have to keep up with external rate limits."
           ]
         },
@@ -443,8 +443,8 @@
           "text": "Go REST APIs at 1K+ RPS with about 40% lower p95 latency, shipped with Next.js features on bi-weekly releases."
         },
         {
-          "type": "Contract",
-          "name": "Discovr.ai",
+          "type": "Project",
+          "name": "Social analytics platform",
           "text": "Go microservices ingesting 50K+ posts a day across 5+ platforms, with LLM sentiment pipelines on GCP Cloud Run."
         }
       ],
@@ -555,8 +555,8 @@
           "text": "An AI content pipeline: an LLM writes the concept and caption, an image model renders the post, and it publishes to Instagram on a schedule."
         },
         {
-          "type": "Contract",
-          "name": "Discovr.ai",
+          "type": "Project",
+          "name": "Social analytics platform",
           "text": "LLM sentiment pipelines over 50K+ social posts a day, with real-time dashboards on GCP Cloud Run."
         }
       ],
@@ -958,7 +958,7 @@
           "h2": "How I set up a cluster",
           "p": [
             "The cluster itself is Terraform. Each service gets a Helm chart with readiness and liveness probes, resource requests based on measured usage and a pod disruption budget. ArgoCD watches a Git repository and keeps the cluster in sync with it, so a deployment is a merged pull request and a rollback is a revert.",
-            "Observability comes with it: Prometheus scraping every service, Grafana dashboards for traffic, errors, latency and saturation, and alerts routed to your team. At Implere Tech this setup ran microservices at 99.9% uptime and cut alert resolution time by 45%."
+            "Observability comes with it: Prometheus scraping every service, Grafana dashboards for traffic, errors, latency and saturation, and alerts routed to your team. At Bluecopa this setup ran microservices at 99.9% uptime and cut alert resolution time by 45%."
           ]
         },
         {
@@ -980,8 +980,8 @@
       ],
       "projects": [
         {
-          "type": "Earlier role",
-          "name": "Implere Tech",
+          "type": "Current role",
+          "name": "Bluecopa",
           "text": "Microservices on GCP and Kubernetes at 99.9% uptime, with Prometheus and Grafana observability that cut alert resolution time by 45%."
         }
       ],

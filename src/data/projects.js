@@ -159,7 +159,7 @@ export const projects = [
     live: null
   },
   {
-    title: "Discovr.ai",
+    title: "Social Analytics Platform",
     description: "Full-stack AI social analytics product — designed React/Next.js dashboards and built Go microservices for multi-platform ingestion and LLM sentiment analysis.",
     tech: ["Next.js", "React", "Go", "PostgreSQL", "GCP", "Terraform"],
     features: ["Analytics dashboard UI", "50K+ posts/day ingestion", "LLM review agents", "99.9% uptime on Cloud Run"],
