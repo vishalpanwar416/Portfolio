@@ -89,9 +89,11 @@ export default function Hero() {
             ))}
           </motion.div>
 
-          <motion.p {...reveal(0.4)} className="mt-4 text-xs text-gray-500 uppercase tracking-wider">
-            {personalInfo.availability.status}
-          </motion.p>
+          {personalInfo.availability.status && (
+            <motion.p {...reveal(0.4)} className="mt-4 text-xs text-gray-500 uppercase tracking-wider">
+              {personalInfo.availability.status}
+            </motion.p>
+          )}
 
           <motion.div
             {...reveal(0.44)}

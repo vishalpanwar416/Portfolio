@@ -16,7 +16,7 @@ export default function Footer() {
               <img src={logo} alt="Vishal Panwar Logo" className="h-10 w-auto opacity-90" />
             </div>
             <p className="text-gray-500 text-sm leading-relaxed">{sectionContent.footer.tagline}</p>
-            <p className="text-xs text-gray-600 mt-2">{personalInfo.availability.status}</p>
+            {personalInfo.availability.status && <p className="text-xs text-gray-600 mt-2">{personalInfo.availability.status}</p>}
           </div>
 
           <div className="text-center">

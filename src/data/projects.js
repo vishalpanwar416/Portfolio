@@ -150,15 +150,6 @@ export const projects = [
     live: "https://tarzbygazala.com"
   },
   {
-    title: "Freddy — Job Automation",
-    description: "Autonomous job pipeline: search → tailor resume → apply → cold email → track replies across Indeed, LinkedIn, Naukri, and Dice.",
-    tech: ["Node.js", "Playwright", "SQLite", "LLM", "MCP", "Firebase"],
-    features: ["Multi-platform apply", "ATS resume tailoring", "Personalised outreach", "Dashboard & mobile sync"],
-    image: "https://cdn.jsdelivr.net/gh/devicons/devicon/icons/nodejs/nodejs-original.svg",
-    github: "https://github.com/vishalpanwar416/job-automation",
-    live: null
-  },
-  {
     title: "Social Analytics Platform",
     description: "Full-stack AI social analytics product — designed React/Next.js dashboards and built Go microservices for multi-platform ingestion and LLM sentiment analysis.",
     tech: ["Next.js", "React", "Go", "PostgreSQL", "GCP", "Terraform"],

@@ -82,7 +82,7 @@ export const achievements = [
   },
   {
     title: "Open Source Contributor",
-    description: "Active on GitHub — job automation, scrapers, and side projects",
+    description: "Active on GitHub — developer tools, scrapers and side projects",
     icon: Star
   }
 ]
