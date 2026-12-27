@@ -166,7 +166,7 @@ export default function Contact() {
           </div>
 
           <p className="text-xs text-gray-600 pt-2">
-            {personalInfo.availability.workPreference} · {personalInfo.availability.noticePeriod} notice
+            {personalInfo.availability.workPreference}{personalInfo.availability.noticePeriod && ` · ${personalInfo.availability.noticePeriod} notice`}
           </p>
         </motion.div>
 

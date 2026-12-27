@@ -22,12 +22,12 @@ export const personalInfo = {
   },
   availability: {
     status: "",
-    badge: "Available for work",
+    badge: "Available for projects",
     badgeShort: "Open",
     timezone: "IST (UTC+5:30)",
     hours: "9:00 AM - 6:00 PM",
-    workPreference: "Remote (India), US, or Gulf region",
-    noticePeriod: "Immediate to 30 days",
+    workPreference: "Remote from India · Replies within one working day",
+    noticePeriod: "",
     availableDays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
     unavailableDays: ["Saturday", "Sunday"]
   },
