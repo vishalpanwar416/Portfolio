@@ -37,6 +37,10 @@ export default {
     }
     if (host === RESUME) return Response.redirect(APEX + '/resume/Vishal_Panwar_Resume.pdf', 302)
 
+    // Everything below serves content, so only over https. The redirects above
+    // already go to https in one hop. Preview workers.dev and localhost as they are.
+    if (url.protocol === 'http:' && host.endsWith('vishalpanwar.in')) return Response.redirect(`https://${host}${path}${url.search}`, 301)
+
     // The admin API runs on AWS Lambda (the vp-monitor repo). The dashboard calls
     // it on its own origin, so pass those requests straight through.
     if (path.startsWith('/api/')) {
