@@ -42,3 +42,20 @@ test('the Alerts page loads a page at a time and older ones on request', async (
   expect(screen.queryByText('Load older alerts')).toBeNull()
   expect(historyCalls()).toEqual(['/api/admin/notify?history=1&limit=100', '/api/admin/notify?history=1&limit=100&after=123_a99'])
 })
+
+test('when older alerts fail to load, the ones on screen stay and it can be retried', async () => {
+  let down = true
+  global.fetch = jest.fn(async (url) => {
+    if (!String(url).includes('history=1')) return { ok: true, status: 200, json: async () => ({}) }
+    if (!String(url).includes('after=')) return { ok: true, status: 200, json: async () => ({ items: alertsFrom(0, 100), next: '123_a99' }) }
+    return down ? { ok: false, status: 502, json: async () => ({}) } : { ok: true, status: 200, json: async () => ({ items: alertsFrom(100, 5), next: null }) }
+  })
+  render(<AlertsView data={{ projects: [], docs: {}, checks: {}, integrations: { data: {} }, domains: {}, supabase: {}, apps: {}, payments: {}, vercel: [] }} go={() => {}} />)
+  fireEvent.click(await screen.findByText('Load older alerts'))
+  await screen.findByText(/Couldn't load more: HTTP 502/)
+  expect(screen.getByText('Alert 99')).toBeTruthy()
+  down = false
+  fireEvent.click(screen.getByText('Load older alerts'))
+  await screen.findByText('Alert 104')
+  expect(screen.queryByText(/Couldn't load more/)).toBeNull()
+})

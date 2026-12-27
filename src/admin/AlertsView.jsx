@@ -95,7 +95,7 @@ function AlertHistory({ docs }) {
           {sites.map((h) => <option key={h} value={h}>{h}</option>)}
         </Select>
       </div>
-      {state.error ? <Empty>Couldn't load history: {state.error}</Empty> : !state.items ? <div className="text-sm text-zinc-500">Loading…</div>
+      {state.error && !state.items ? <Empty>Couldn't load history: {state.error}</Empty> : !state.items ? <div className="text-sm text-zinc-500">Loading…</div>
         : shown.length === 0 ? <Empty>{items.length ? 'No alerts match.' : 'Nothing logged yet. Alerts are recorded from now on.'}</Empty> : (
           <ul className="divide-y divide-white/[0.05]">
             {shown.map((i) => (
@@ -122,6 +122,8 @@ function AlertHistory({ docs }) {
             ))}
           </ul>
         )}
+      {/* A failed reload or older page keeps what's already on screen. */}
+      {state.error && state.items && <p className="mt-3 text-center text-xs text-amber-300">Couldn't load more: {state.error}. Try again in a moment.</p>}
       {state.next && (
         <div className="mt-3 flex justify-center">
           <Button variant="glass" onClick={() => load(state.next)} disabled={state.loading}>{state.loading ? 'Loading…' : 'Load older alerts'}</Button>
