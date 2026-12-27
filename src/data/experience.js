@@ -15,8 +15,8 @@ export const workExperience = [
     company: "Client work · Splink Pro, EditionTV, Aarambh, Top Selling Properties",
     duration: "Dec 2025 – Present · Remote",
     highlights: [
-      "Splink Pro: Go API, Next.js portals and an offline-first Flutter app on AWS with Terraform",
-      "EditionTV: Flutter news app, Node.js backend and CMS, GCP infrastructure as code",
+      "Splink Pro: Node.js API, Next.js portals and an offline-first Flutter app on Google Cloud with Terraform",
+      "EditionTV: Flutter news app, Java (Spring Boot) backend and Next.js CMS, GCP infrastructure as code",
       "Aarambh: Flutter fitness app with a TypeScript payments and subscriptions backend on Azure"
     ]
   },

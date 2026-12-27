@@ -17,7 +17,7 @@
 -->
 <p>Short answer: for a typical API that reads and writes a database, <strong>both Go and Node.js with TypeScript are fast enough</strong>, and the database will be your bottleneck long before the language is. Pick <strong>Node.js</strong> when your team already writes TypeScript, you want to share types with a React or Next.js frontend, and you lean on many third-party SDKs. Pick <strong>Go</strong> when the service does real CPU work, handles a lot of concurrent connections, needs predictable tail latency and low memory, or will be maintained for years by a small team.</p>
 
-<p>I have shipped both in production: the Splink Pro API is a Go modular monolith on PostgreSQL, and Aarambh's payments and subscriptions backend is strict TypeScript on Express 5. Neither language is the wrong answer for an API. The wrong answer is choosing on a benchmark chart instead of on your workload and team.</p>
+<p>I have built with both: Table Tap's live API is one Go service on PostgreSQL, and Aarambh's payments and subscriptions backend is strict TypeScript on Express 5. I also ported the Splink Pro API from Go to Node.js, with the same routes and database. Neither language is the wrong answer for an API. The wrong answer is choosing on a benchmark chart instead of on your workload and team.</p>
 
 <h2>The comparison at a glance</h2>
 

@@ -136,4 +136,4 @@ ON CONFLICT (mutation_id) DO NOTHING;
 <li><strong>Test the ugly paths.</strong> Kill the app mid-push, replay the same batch twice, sync two devices against the same record. These are the cases that occur daily at scale.</li>
 </ul>
 
-<p>This is the pattern behind the offline-first Flutter app I built for field assessors in Splink Pro, talking to a Go API on PostgreSQL. Server-side work triggered by synced data, such as report generation, belongs on a queue: see <a href="/guides/background-jobs-postgres-queue">background jobs with a PostgreSQL queue</a>. If you need a sync backend designed or reviewed, that is part of my <a href="/hire/backend-developer">backend development</a> work.</p>
+<p>This is the pattern behind the offline-first Flutter app I built for field assessors in Splink Pro, talking to an API on PostgreSQL. Server-side work triggered by synced data, such as report generation, belongs on a queue: see <a href="/guides/background-jobs-postgres-queue">background jobs with a PostgreSQL queue</a>. If you need a sync backend designed or reviewed, that is part of my <a href="/hire/backend-developer">backend development</a> work.</p>

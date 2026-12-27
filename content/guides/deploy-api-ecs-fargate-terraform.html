@@ -331,4 +331,4 @@ resource "aws_appautoscaling_policy" "cpu" {
 
 <h2>Deploying new versions</h2>
 
-<p>CI builds the image, pushes it to ECR with the git SHA as the tag, and runs <code>terraform apply -var image=...</code>. Never deploy <code>:latest</code>: a task definition that points at a moving tag makes rollbacks guesswork. Splink Pro's AWS infrastructure is ECS Fargate and Aurora in Terraform; if you want the same set up for your product, see <a href="/hire/devops-engineer">DevOps engineering</a>.</p>
+<p>CI builds the image, pushes it to ECR with the git SHA as the tag, and runs <code>terraform apply -var image=...</code>. Never deploy <code>:latest</code>: a task definition that points at a moving tag makes rollbacks guesswork. I wrote this kind of setup, ECS Fargate and Aurora in Terraform, for Splink Pro before the product went to Google Cloud; if you want it for your product, see <a href="/hire/devops-engineer">DevOps engineering</a>.</p>

@@ -99,7 +99,7 @@ new CfnOutput(stack, "QueueUrl", { value: jobs.queueUrl });</code></pre>
 
 <p>Whichever you choose, the habits decide whether it works: every change goes through a pull request with the plan or diff attached, state is remote, locked and encrypted, environments are separated, and nobody edits resources in the console. A team that does this with any of the three is in better shape than a team with the "best" tool and manual changes on the side. Mixing tools is fine at clear boundaries, for example Terraform for the network and data layer and CDK inside an application team, but two tools managing the same resource is always a mistake.</p>
 
-<p>My own client infrastructure is in Terraform: Splink Pro on AWS (ECS Fargate, Aurora, KMS, Cognito) and EditionTV on GCP. Being able to use one tool and one workflow on both clouds is a large part of why. Two worked examples: <a href="/guides/deploy-api-ecs-fargate-terraform">an API on ECS Fargate with Terraform</a> and <a href="/guides/terraform-cloud-run-go-api">a Go API on Cloud Run with Terraform</a>.</p>
+<p>My own client infrastructure is in Terraform: EditionTV and Splink Pro on GCP. I also wrote AWS modules for Splink Pro (ECS Fargate, Aurora, KMS, Cognito) before it went to Google Cloud. Being able to use one tool and one workflow on both clouds is a large part of why. Two worked examples: <a href="/guides/deploy-api-ecs-fargate-terraform">an API on ECS Fargate with Terraform</a> and <a href="/guides/terraform-cloud-run-go-api">a Go API on Cloud Run with Terraform</a>.</p>
 
 <h2>The decision rule</h2>
 

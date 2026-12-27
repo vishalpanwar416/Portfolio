@@ -409,7 +409,7 @@
         {
           "h2": "Go in production, daily",
           "p": [
-            "Go is my main backend language. At Bluecopa I build Go REST APIs that serve 1K+ requests per second and cut their p95 latency by about 40%. For Splink Pro I built a Go modular-monolith API on PostgreSQL that serves a Next.js console and an offline-first Flutter app on AWS. For a social analytics platform I built Go microservices that ingested 50K+ social posts a day across five platforms.",
+            "Go is my main backend language. At Bluecopa I build Go REST APIs that serve 1K+ requests per second and cut their p95 latency by about 40%. For Splink Pro I wrote the API as a Go modular monolith on PostgreSQL, and later ported it to Node.js behind the same API contract. For a social analytics platform I built Go microservices that ingested 50K+ social posts a day across five platforms.",
             "That mix matters: I have written Go for request-heavy APIs, for a product with several clients sharing one backend, and for ingestion pipelines that have to keep up with external rate limits."
           ]
         },
@@ -521,7 +521,7 @@
           "h2": "AI features that survive real users",
           "p": [
             "Most AI demos break on the second day: the model makes something up, the bill spikes, or the answer format changes and the app crashes. I build AI features the way I build backends, with structured outputs that are validated, retries and fallbacks, cost limits and logs of what the model was asked and what it said.",
-            "Table Tap uses GPT-4 with retrieval over restaurant orders to answer an owner’s questions about their sales. Splink Pro generates coaching guidance with Claude on Amazon Bedrock from explainable assessment scores. Sanero Media matches brands to creators. Media-man writes, renders and publishes Instagram posts on a schedule."
+            "Table Tap uses GPT-4 with retrieval over restaurant orders to answer an owner’s questions about their sales. Splink Pro generates coaching guidance with a language model from explainable assessment scores, and checks every sentence before it is used. Sanero Media matches brands to creators. Media-man writes, renders and publishes Instagram posts on a schedule."
           ]
         },
         {
@@ -742,7 +742,7 @@
           "h2": "Tenant isolation is a backend job",
           "p": [
             "The worst SaaS bug is one customer seeing another customer’s data. Hiding it in the UI is not enough. I enforce tenancy in the backend: every query is scoped to the tenant, the tenant comes from the authenticated session and never from a request parameter, and there are tests that try to read across tenants and must fail. Where the database supports it, row-level security adds a second lock.",
-            "Splink Pro serves schools and academies from one Go API, with separate data per organisation and different roles for administrators, coaches and assessors. That structure was designed in from the first schema, not added later."
+            "Splink Pro serves schools and academies from one API, with separate data per organisation and different roles for administrators, coaches and assessors. That structure was designed in from the first schema, not added later."
           ]
         },
         {
@@ -814,7 +814,7 @@
       "title": "Freelance AWS Consultant: ECS, Aurora & Terraform Setup",
       "description": "Hire a freelance AWS consultant to set up or fix your AWS account: ECS Fargate, Aurora PostgreSQL, Cognito, KMS and IAM in Terraform, with CI/CD and alerts.",
       "h1": "Freelance AWS consultant for startups and small teams",
-      "intro": "I set up AWS the way it should have been set up the first time: infrastructure in Terraform, containers on ECS Fargate, managed PostgreSQL on Aurora or RDS, secrets in KMS and Secrets Manager, and access through IAM roles instead of long-lived keys. Splink Pro runs this way, and I can do the same for you or fix what you have.",
+      "intro": "I set up AWS the way it should have been set up the first time: infrastructure in Terraform, containers on ECS Fargate, managed PostgreSQL on Aurora or RDS, secrets in KMS and Secrets Manager, and access through IAM roles instead of long-lived keys. I wrote Splink Pro’s AWS Terraform this way, and I can do the same for you or fix what you have.",
       "deliverables": [
         "AWS account structure, IAM roles and least-privilege access",
         "Containers on ECS Fargate (or EKS when it is justified) behind a load balancer",
@@ -849,7 +849,7 @@
         {
           "h2": "A typical AWS setup I build",
           "p": [
-            "For Splink Pro, an athlete-assessment platform for schools and academies, I built the AWS infrastructure in Terraform: the Go API on ECS Fargate, Aurora PostgreSQL, Cognito for sign-in, KMS for encryption, and Claude on Amazon Bedrock for generated guidance. Environments are separate, and changes go through pull requests.",
+            "For Splink Pro, an athlete-assessment platform for schools and academies, I wrote AWS infrastructure in Terraform: the API on ECS Fargate, Aurora PostgreSQL, Cognito for sign-in, KMS for encryption, and Claude on Amazon Bedrock for generated guidance. The product went to Google Cloud before that setup was deployed. What I run on AWS today is my own product, Table Tap, on EC2.",
             "That shape (containers on Fargate, managed Postgres, managed auth, everything in Terraform) suits most startups on AWS: there are no servers to patch, it scales with traffic, and a new engineer can read the whole setup in one repository."
           ]
         },
@@ -1381,28 +1381,29 @@
     {
       "slug": "splink-pro",
       "name": "Splink Pro",
-      "tagline": "Athlete assessment for schools and academies: Go API, Next.js, offline-first Flutter, all on AWS",
-      "title": "Splink Pro Case Study: Go API, Flutter & AWS Terraform",
-      "description": "How I built Splink Pro: a Go modular-monolith API, Next.js console, offline-first Flutter app and Claude on Bedrock, on AWS via Terraform.",
+      "tagline": "Athlete assessment for schools and academies: Node.js API, Next.js and offline-first Flutter on Google Cloud",
+      "title": "Splink Pro Case Study: Node.js API, Flutter & GCP",
+      "description": "How I built Splink Pro: a Node.js modular-monolith API, Next.js console, offline-first Flutter app and AI guidance, on Google Cloud via Terraform.",
       "type": "Client project",
       "live": "https://splinkpro.ai",
       "problem": "Schools and academies assess athletes in the field, often without a signal, and need scores coaches can trust and explain.",
       "built": [
-        "Go modular-monolith API on PostgreSQL",
+        "Node.js and TypeScript modular-monolith API on PostgreSQL, ported from my earlier Go version behind the same API contract",
         "Next.js console and portals",
         "Offline-first Flutter app for assessors in the field",
         "Explainable individual and cohort scores",
-        "Guidance generated with Claude on Amazon Bedrock",
-        "AWS infrastructure in Terraform: ECS Fargate, Aurora, KMS, Cognito"
+        "A private Python AI service that writes guidance and checks every sentence against language rules",
+        "Google Cloud infrastructure in Terraform: Cloud Run, Cloud SQL, Cloud Storage and Cloud Build"
       ],
       "results": [],
       "stack": [
-        "Go",
+        "Node.js",
+        "TypeScript",
         "PostgreSQL",
         "Next.js",
         "Flutter",
         "Python",
-        "AWS",
+        "GCP",
         "Terraform"
       ],
       "services": [
@@ -1446,23 +1447,25 @@
       "name": "EditionTV",
       "tagline": "A news platform for independent journalism, with GCP infrastructure in Terraform",
       "title": "EditionTV Case Study: News Platform on GCP & Terraform",
-      "description": "How I built EditionTV: a Flutter news reader, Node.js backend and CMS with live blogs, a reel audio service and GCP infrastructure in Terraform.",
+      "description": "How I built EditionTV: a Flutter news reader, Spring Boot backend, Next.js CMS with live blogs, a reel audio service and GCP infrastructure in Terraform.",
       "type": "Client project",
       "live": "https://editiontv.com",
       "problem": "An independent newsroom needed apps on Android, iOS and the web, a CMS for live coverage, and infrastructure a small team could afford to run.",
       "built": [
         "Flutter reader app for Android, iOS and web",
-        "Node.js backend and CMS with live blogs on a 30-second timeline",
+        "Java (Spring Boot) backend and Next.js CMS, built with another developer, with live blogs on a 30-second timeline",
         "Search, bookmarks, history and on-device text-to-speech",
         "A reel audio service",
-        "GCP infrastructure in Terraform with Cloud SQL"
+        "GCP infrastructure in Terraform: Kubernetes (GKE) and Cloud SQL"
       ],
       "results": [],
       "stack": [
         "Flutter",
-        "Node.js",
+        "Java",
+        "Spring Boot",
+        "Next.js",
         "GCP",
-        "Cloud SQL",
+        "Kubernetes",
         "Terraform"
       ],
       "services": [

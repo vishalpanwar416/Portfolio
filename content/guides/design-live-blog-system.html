@@ -121,7 +121,7 @@ ETag: "blog-7c1f-seq-1842"
 
 <p>Readers who are behind use an older <code>after</code> value and miss the shared cache entry, but they converge on the current one after a single response. Purging the CDN on publish is an optional improvement where the provider has a fast purge API. Do not make correctness depend on it; the TTL is the guarantee.</p>
 
-<p>EditionTV, the news product whose Node.js backend and CMS I built, runs its live blogs on a 30-second timeline, which is the same staleness budget this section works from.</p>
+<p>EditionTV, the news product whose backend and CMS I built with another developer, runs its live blogs on a 30-second timeline, which is the same staleness budget this section works from.</p>
 
 <h2>Ordering, edits and deletions</h2>
 

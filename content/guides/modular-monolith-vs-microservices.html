@@ -116,4 +116,4 @@ type Service interface {
 <li>Several teams, stable domains, real contention on deploys? Now microservices earn their cost.</li>
 </ul>
 
-<p>This is the approach I took for Splink Pro: a Go modular-monolith API on PostgreSQL, with the pieces that need a different runtime kept outside it. If you are deciding where to run the result, see <a href="/guides/cloud-run-vs-kubernetes">Cloud Run vs Kubernetes</a>; if you want a second opinion on an architecture, that is part of my <a href="/hire/backend-developer">backend development</a> work.</p>
+<p>This is the approach I took for Splink Pro: a modular-monolith API on PostgreSQL, with the pieces that need a different runtime, such as the Python AI service, kept outside it. I later ported that API from Go to Node.js, and one contract test suite covered the whole move. If you are deciding where to run the result, see <a href="/guides/cloud-run-vs-kubernetes">Cloud Run vs Kubernetes</a>; if you want a second opinion on an architecture, that is part of my <a href="/hire/backend-developer">backend development</a> work.</p>

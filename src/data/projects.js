@@ -12,8 +12,8 @@ export const projects = [
   },
   {
     title: "EditionTV",
-    description: "News platform for independent, investigative journalism — Flutter reader app for Android, iOS and web, Node.js backend and CMS, a reel audio service, and GCP infrastructure in Terraform.",
-    tech: ["Flutter", "Node.js", "GCP", "Cloud SQL", "Terraform"],
+    description: "News platform for independent, investigative journalism — Flutter reader app for Android, iOS and web, Java (Spring Boot) backend, Next.js CMS, a reel audio service, and GCP infrastructure in Terraform. Backend and CMS built with another developer.",
+    tech: ["Flutter", "Java", "Spring Boot", "Next.js", "GCP", "Kubernetes", "Terraform"],
     features: ["Live blogs with a 30s timeline", "Search, bookmarks and history", "On-device text-to-speech", "Infra as code on GCP"],
     image: "/logos/edition-tv.png",
     github: null,
@@ -22,9 +22,9 @@ export const projects = [
   },
   {
     title: "Splink Pro",
-    description: "Athlete assessment platform for schools and academies — Go modular-monolith API, Next.js console and portals, an offline-first Flutter assessor app, and a private AI service, all on AWS via Terraform.",
-    tech: ["Go", "PostgreSQL", "Next.js", "Flutter", "Python", "AWS", "Terraform"],
-    features: ["Offline-first field capture", "Explainable individual and cohort scores", "Claude on Amazon Bedrock for guidance", "ECS Fargate + Aurora, KMS, Cognito"],
+    description: "Athlete assessment platform for schools and academies — Node.js and TypeScript modular-monolith API, Next.js console and portals, an offline-first Flutter assessor app, and a private AI service, on Google Cloud via Terraform.",
+    tech: ["Node.js", "TypeScript", "PostgreSQL", "Next.js", "Flutter", "Python", "GCP", "Terraform"],
+    features: ["Offline-first field capture", "Explainable individual and cohort scores", "AI-written guidance, checked before use", "Cloud Run + Cloud SQL"],
     image: "/logos/splinkpro.png",
     github: null,
     live: "https://splinkpro.ai",

@@ -111,4 +111,4 @@ resource "aws_rds_cluster_instance" "writer" {
 <li>Steady, heavy load with a known size: provisioned instances with reserved pricing on either engine; then compare Aurora I/O-Optimized against RDS with gp3 for your actual I/O.</li>
 </ul>
 
-<p>Splink Pro runs on Aurora, provisioned in Terraform alongside ECS Fargate; the setup for the API side is in <a href="/guides/deploy-api-ecs-fargate-terraform">deploying an API to ECS Fargate with Terraform</a>. If you want help choosing or sizing a database, that is part of my <a href="/hire/devops-engineer">DevOps work</a>.</p>
+<p>I chose Aurora when I wrote Splink Pro's AWS Terraform, alongside ECS Fargate, though the product went to Cloud SQL on Google Cloud before that setup was deployed. The setup for the API side is in <a href="/guides/deploy-api-ecs-fargate-terraform">deploying an API to ECS Fargate with Terraform</a>. If you want help choosing or sizing a database, that is part of my <a href="/hire/devops-engineer">DevOps work</a>.</p>
