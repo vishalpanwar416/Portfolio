@@ -10,6 +10,7 @@ const SEEN_KEY = 'vp_alerts_seen'
 // The Test button only when running locally, not on the live admin.
 const SHOW_TESTS = process.env.NODE_ENV !== 'production'
 const SHOWN = 25
+const REFRESH_MS = 120e3
 const DOT = { critical: 'bg-red-500', resolved: 'bg-emerald-400', lead: 'bg-sky-400', digest: 'bg-zinc-400', jobs: 'bg-violet-400', test: 'bg-zinc-600', info: 'bg-zinc-500' }
 
 const readSeen = () => { try { return Number(localStorage.getItem(SEEN_KEY)) || 0 } catch { return 0 } }
@@ -89,18 +90,25 @@ function usePush() {
   return { state, busy, note, enable, disable, test }
 }
 
-/** Recent alerts from the gateway's history, refreshed every 2 minutes while the tab is visible. */
+/**
+ * Recent alerts from the gateway's history, refreshed every 2 minutes while the
+ * tab is visible. Every alert fetched is a billed Firestore read, so ask only
+ * for what's shown, and switching back to the tab reloads only a stale list.
+ */
 function useRecent() {
   const [items, setItems] = useState([])
+  const loadedAt = useRef(0)
   const load = useCallback(async () => {
     if (document.visibilityState === 'hidden') return
-    try { const r = await api('/api/admin/notify?history=1'); setItems((r.items || []).slice(0, SHOWN)) } catch { /* keep the last list */ }
+    loadedAt.current = Date.now()
+    try { const r = await api(`/api/admin/notify?history=1&limit=${SHOWN}`); setItems((r.items || []).slice(0, SHOWN)) } catch { /* keep the last list */ }
   }, [])
   useEffect(() => {
     load()
-    const t = setInterval(load, 120e3)
-    document.addEventListener('visibilitychange', load)
-    return () => { clearInterval(t); document.removeEventListener('visibilitychange', load) }
+    const t = setInterval(load, REFRESH_MS)
+    const back = () => { if (Date.now() - loadedAt.current >= REFRESH_MS) load() }
+    document.addEventListener('visibilitychange', back)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', back) }
   }, [load])
   return [items, load]
 }

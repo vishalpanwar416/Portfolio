@@ -33,9 +33,10 @@ const HISTORY_KINDS = {
   test: { label: 'Test', tone: 'zinc' },
 }
 const when = (ms) => new Date(ms).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+const PAGE = 100
 const mins = (ms) => (ms < 60e3 ? 'under a minute' : ms < 3600e3 ? `${Math.round(ms / 60e3)}m` : `${(ms / 3600e3).toFixed(1)}h`)
 
-/** Every alert sent, kept 120 days (api/admin/notify?history=1). */
+/** Alerts sent, newest first, a page at a time (api/admin/notify?history=1); each one loaded is a billed read. */
 function AlertHistory({ docs }) {
   const groupName = (id) => groupsFrom(docs).find((g) => g.id === id)?.name
   const [state, setState] = useState({ items: null, error: null, loading: true })
@@ -44,15 +45,21 @@ function AlertHistory({ docs }) {
   const [source, setSource] = useState('all')
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(null)
-  const load = async () => {
+  // `after` continues from the last page; without it the list starts again.
+  const load = async (after) => {
     setState((s) => ({ ...s, loading: true }))
-    try { const r = await api('/api/admin/notify?history=1'); setState({ items: r.items, keep: r.keepDays, error: null, loading: false }) } catch (e) { setState((s) => ({ ...s, error: e.message, loading: false })) }
+    try {
+      const r = await api(`/api/admin/notify?history=1&limit=${PAGE}${after ? `&after=${encodeURIComponent(after)}` : ''}`)
+      setState((s) => ({ items: after ? [...(s.items || []), ...r.items] : r.items, next: r.next || null, keep: r.keepDays, error: null, loading: false }))
+    } catch (e) { setState((s) => ({ ...s, error: e.message, loading: false })) }
   }
   useEffect(() => { load() }, [])
   const items = useMemo(() => state.items || [], [state.items])
   const sites = useMemo(() => [...new Set(items.map((i) => i.site).filter(Boolean))].sort(), [items])
   const sources = useMemo(() => [...new Set(items.map((i) => i.source).filter(Boolean))].sort(), [items])
-  // Sites that went down most in the last 30 days.
+  // Sites that went down most in the last 30 days, or since the oldest alert loaded.
+  const oldest = items[items.length - 1]?.at
+  const partial = !!state.next && oldest > Date.now() - 30 * 86400e3
   const flappy = useMemo(() => {
     const since = Date.now() - 30 * 86400e3
     const n = {}
@@ -62,11 +69,11 @@ function AlertHistory({ docs }) {
   const shown = items.filter((i) => (kind === 'all' || i.severity === kind) && (site === 'all' || i.site === site) && (source === 'all' || i.source === source)
     && (!q || `${i.title} ${i.message}`.toLowerCase().includes(q.toLowerCase())))
   return (
-    <Section title={`History · ${items.length}`} action={<Button variant="glass" onClick={load} disabled={state.loading}><RefreshCw size={13} className={state.loading ? 'animate-spin' : ''} /></Button>}>
-      <p className="mb-3 flex items-center gap-1.5 text-xs text-zinc-500"><History size={12} /> Every alert sent to WhatsApp, kept {state.keep || 120} days, with when it was delivered.</p>
+    <Section title={`History · ${items.length}${state.next ? '+' : ''}`} action={<Button variant="glass" onClick={() => load()} disabled={state.loading}><RefreshCw size={13} className={state.loading ? 'animate-spin' : ''} /></Button>}>
+      <p className="mb-3 flex items-center gap-1.5 text-xs text-zinc-500"><History size={12} /> Every alert sent to WhatsApp, kept {state.keep || 120} days, with when it was delivered.{state.next && ` Search and filters cover the ${items.length} loaded so far.`}</p>
       {flappy.length > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-1.5 text-xs text-zinc-400">
-          <span className="text-zinc-500">Went down most (30 days):</span>
+          <span className="text-zinc-500">Went down most ({partial ? `since ${when(oldest)}` : '30 days'}):</span>
           {flappy.map(([h, c]) => <button key={h} onClick={() => setSite(h)}><Badge tone="amber">{h} · {c}×</Badge></button>)}
         </div>
       )}
@@ -91,7 +98,7 @@ function AlertHistory({ docs }) {
       {state.error ? <Empty>Couldn't load history: {state.error}</Empty> : !state.items ? <div className="text-sm text-zinc-500">Loading…</div>
         : shown.length === 0 ? <Empty>{items.length ? 'No alerts match.' : 'Nothing logged yet. Alerts are recorded from now on.'}</Empty> : (
           <ul className="divide-y divide-white/[0.05]">
-            {shown.slice(0, 300).map((i) => (
+            {shown.map((i) => (
               <li key={i.id} className="py-2">
                 <button onClick={() => setOpen(open === i.id ? null : i.id)} className="flex w-full items-start gap-3 text-left">
                   <span className="w-28 shrink-0 pt-0.5 text-[11px] tabular-nums text-zinc-500">{when(i.at)}</span>
@@ -115,6 +122,11 @@ function AlertHistory({ docs }) {
             ))}
           </ul>
         )}
+      {state.next && (
+        <div className="mt-3 flex justify-center">
+          <Button variant="glass" onClick={() => load(state.next)} disabled={state.loading}>{state.loading ? 'Loading…' : 'Load older alerts'}</Button>
+        </div>
+      )}
     </Section>
   )
 }
