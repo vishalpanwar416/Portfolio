@@ -14,7 +14,7 @@
   ]
 }
 -->
-<p>Short answer: use <strong>Lambda</strong> when the work is event-driven or the traffic is low or spiky: webhooks, scheduled jobs, queue consumers, file processing, an internal API with a few thousand requests a day. Use <strong>ECS on Fargate</strong> when you run a product API with steady traffic, need long-lived connections (WebSockets, streaming, gRPC), hold a database connection pool, or have jobs that run longer than 15 minutes. Most AWS setups I would build use both: the main API as a container on Fargate, and Lambda for the glue around it.</p>
+<p>Short answer: use <strong>Lambda</strong> when the work is event-driven or the traffic is low or spiky: webhooks, scheduled jobs, queue consumers, file processing, an internal API with a few thousand requests a day. Use <strong>ECS on Fargate</strong> when you run a product API with steady traffic, need long-lived connections (WebSockets, streaming, gRPC), hold a <a href="/guides/postgresql-connection-pooling">database connection pool</a>, or have jobs that run longer than 15 minutes. Most AWS setups I would build use both: the main API as a container on Fargate, and Lambda for the glue around it.</p>
 
 <p>Both are "serverless" in the sense that you manage no EC2 instances. The difference is the unit you run: Lambda runs a function per event, Fargate runs a container that stays up.</p>
 
@@ -56,7 +56,7 @@ fargate_monthly = tasks * hours_in_month
 <li><strong>Cold starts.</strong> A new execution environment has to start your runtime and run your initialisation code before the first request. How long that takes depends on the runtime, package size and what you do at start-up. Provisioned concurrency removes it, at the cost of paying for idle capacity, which is the thing you chose Lambda to avoid.</li>
 <li><strong>Database connections.</strong> Each concurrent execution environment holds its own connection. A burst of 300 concurrent requests is 300 connections to PostgreSQL, where a Fargate task would share a pool of 20. You end up adding RDS Proxy or a pooler to protect the database.</li>
 <li><strong>No background work.</strong> When the handler returns, the environment is frozen. Code that sends a response and then finishes something in a goroutine or an un-awaited promise will fail in confusing ways. That work has to move to a queue.</li>
-<li><strong>Limits on shape.</strong> A request and response size cap, a 15-minute ceiling, and an integration timeout on API Gateway that is much shorter than that. Large uploads go straight to S3 with presigned URLs instead of through the function.</li>
+<li><strong>Limits on shape.</strong> A request and response size cap, a 15-minute ceiling, and an integration timeout on API Gateway that is much shorter than that. Large uploads go straight to S3 with <a href="/guides/design-file-upload-service">presigned URLs</a> instead of through the function.</li>
 <li><strong>Coupling.</strong> Handlers written against Lambda event formats are harder to move than a container with an HTTP server. An adapter reduces this but does not remove the runtime rules above.</li>
 </ul>
 

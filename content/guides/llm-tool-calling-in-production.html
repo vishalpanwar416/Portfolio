@@ -77,7 +77,7 @@ export async function runAgent({ messages, ctx }) {
 
 <h2>Validate arguments twice</h2>
 
-<p>OpenAI-style <strong>strict</strong> function definitions constrain the model's output to your JSON schema, which removes malformed JSON and missing fields. Strict mode requires <code>additionalProperties: false</code> and every property listed in <code>required</code> (use a <code>null</code> type for optional values), and supports only a subset of JSON Schema, so check your provider's documentation. Not every provider or local model enforces it, which is why the server validates again with the same schema:</p>
+<p>OpenAI-style <strong>strict</strong> function definitions constrain the model's output to <a href="/guides/llm-structured-output-extraction">your JSON schema</a>, which removes malformed JSON and missing fields. Strict mode requires <code>additionalProperties: false</code> and every property listed in <code>required</code> (use a <code>null</code> type for optional values), and supports only a subset of JSON Schema, so check your provider's documentation. Not every provider or local model enforces it, which is why the server validates again with the same schema:</p>
 
 <pre><code>import Ajv from 'ajv'
 const ajv = new Ajv({ allErrors: true })

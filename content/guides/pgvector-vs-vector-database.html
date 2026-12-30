@@ -23,7 +23,7 @@
 <tbody>
 <tr><td>Runs as</td><td>A PostgreSQL extension, wherever your Postgres runs</td><td>Managed service only</td><td>Open source, self-hosted or managed cloud</td><td>Open source, self-hosted or managed cloud</td></tr>
 <tr><td>Filtering</td><td>Full SQL, but applied after the approximate index scan</td><td>Metadata filters and namespaces</td><td>Payload indexes used during graph search</td><td>Filters combined with vector search</td></tr>
-<tr><td>Keyword plus vector</td><td>Yourself, with full-text search and rank fusion in SQL</td><td>Sparse-dense vectors</td><td>Sparse vectors and fusion queries</td><td>Built-in hybrid (BM25 and vector)</td></tr>
+<tr><td>Keyword plus vector</td><td>Yourself, with <a href="/guides/postgresql-full-text-search">full-text search</a> and rank fusion in SQL</td><td>Sparse-dense vectors</td><td>Sparse vectors and fusion queries</td><td>Built-in hybrid (BM25 and vector)</td></tr>
 <tr><td>Consistency with app data</td><td>Same transaction, same backup</td><td>Separate system, synced by you</td><td>Separate system, synced by you</td><td>Separate system, synced by you</td></tr>
 <tr><td>Scaling model</td><td>Scale the database: bigger instance, read replicas, partitioning</td><td>Handled by the service</td><td>Sharding and replication across nodes</td><td>Sharding and replication across nodes</td></tr>
 <tr><td>Extra cost</td><td>Memory and CPU on a server you already pay for</td><td>Usage-based bill</td><td>Nodes or a cloud plan, plus operations if self-hosted</td><td>Nodes or a cloud plan, plus operations if self-hosted</td></tr>

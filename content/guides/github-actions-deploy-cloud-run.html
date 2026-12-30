@@ -14,7 +14,7 @@
   ]
 }
 -->
-<p>Short answer: do not put a service account JSON key in GitHub secrets. Use <strong>Workload Identity Federation</strong>: GitHub signs an OIDC token for each workflow run, Google Cloud exchanges it for credentials that expire within the hour, and access is tied to your repository. After a one-time setup, the workflow below builds an image tagged with the commit SHA, pushes it to Artifact Registry, deploys a new Cloud Run revision with no traffic, sends it 10% as a canary, then promotes it.</p>
+<p>Short answer: do not put a service account JSON key in GitHub secrets. Use <strong>Workload Identity Federation</strong>: GitHub signs an OIDC token for each workflow run, Google Cloud exchanges it for credentials that expire within the hour, and access is tied to your repository. After a one-time setup, the workflow below builds an image tagged with the commit SHA, pushes it to Artifact Registry, deploys a new Cloud Run revision with no traffic, sends it 10% as a <a href="/guides/canary-vs-blue-green-deployment">canary</a>, then promotes it.</p>
 
 <h2>Why not a key</h2>
 

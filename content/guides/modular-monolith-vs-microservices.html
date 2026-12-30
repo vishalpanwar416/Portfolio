@@ -68,7 +68,7 @@ type Service interface {
 }
 </code></pre>
 
-<p>Because <code>billing</code> only ever sees <code>users.Service</code>, replacing the in-process implementation with an HTTP or gRPC client later is a change in <code>main.go</code>, not a rewrite of billing.</p>
+<p>Because <code>billing</code> only ever sees <code>users.Service</code>, replacing the in-process implementation with an <a href="/guides/rest-vs-graphql-vs-grpc">HTTP or gRPC client</a> later is a change in <code>main.go</code>, not a rewrite of billing.</p>
 
 <h2>The database is where boundaries leak</h2>
 

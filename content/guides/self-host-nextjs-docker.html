@@ -14,7 +14,7 @@
   ]
 }
 -->
-<p>Short answer: set <code>output: 'standalone'</code>, build a small multi-stage Docker image that runs <code>node server.js</code>, and put a CDN or reverse proxy in front. One container is close to zero extra work. Several containers need four more things: build the image once and run the same one everywhere, use a shared cache handler for ISR and revalidation, set a fixed <code>NEXT_SERVER_ACTIONS_ENCRYPTION_KEY</code>, and set a <code>deploymentId</code> so rolling deploys do not break open tabs. Self-hosting is worth it when you already run containers, need data to stay in a specific cloud or region, or have traffic where per-request pricing hurts.</p>
+<p>Short answer: set <code>output: 'standalone'</code>, build a small <a href="/guides/optimize-docker-images">multi-stage Docker image</a> that runs <code>node server.js</code>, and put a CDN or reverse proxy in front. One container is close to zero extra work. Several containers need four more things: build the image once and run the same one everywhere, use a shared cache handler for <a href="/guides/nextjs-caching-explained">ISR and revalidation</a>, set a fixed <code>NEXT_SERVER_ACTIONS_ENCRYPTION_KEY</code>, and set a <code>deploymentId</code> so rolling deploys do not break open tabs. Self-hosting is worth it when you already run containers, need data to stay in a specific cloud or region, or have traffic where per-request pricing hurts.</p>
 
 <p>Everything below is for Next.js 15 and 16 with the App Router. Check the self-hosting page of the Next.js docs for your exact version; the caching APIs in particular have moved between releases.</p>
 

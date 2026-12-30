@@ -30,7 +30,7 @@
 <tr><td>HTTP and CDN caching</td><td>Works out of the box for GET</td><td>Needs persisted queries or a client-side cache</td><td>Not applicable</td></tr>
 <tr><td>Browser support</td><td>Native</td><td>Native</td><td>Needs gRPC-Web or a proxy</td></tr>
 <tr><td>Streaming</td><td>Separate tools: SSE or WebSockets</td><td>Subscriptions, usually over WebSockets</td><td>Built in, client, server or both ways</td></tr>
-<tr><td>Typical trouble</td><td>Many round trips, endpoint sprawl, version drift</td><td>N+1 queries, expensive queries, per-field authorisation</td><td>Debugging binary traffic, load balancing, browser access</td></tr>
+<tr><td>Typical trouble</td><td>Many round trips, endpoint sprawl, version drift</td><td><a href="/guides/fix-n-plus-one-queries">N+1 queries</a>, expensive queries, per-field authorisation</td><td>Debugging binary traffic, load balancing, browser access</td></tr>
 </tbody>
 </table>
 

@@ -168,8 +168,8 @@ ON CONFLICT (kind, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING;</code></
 <thead><tr><th>Signal</th><th>Better fit</th></tr></thead>
 <tbody>
 <tr><td>Queue churn shows up in the primary's CPU, WAL volume or replication lag</td><td>SQS or Pub/Sub: managed, scales without touching your database</td></tr>
-<tr><td>Several services need to react to the same event</td><td>Pub/Sub or SNS with SQS for fan-out</td></tr>
-<tr><td>Consumers need ordered streams or replay from an offset</td><td>Redis Streams, Kafka or Kinesis</td></tr>
+<tr><td>Several services need to react to the same event</td><td>Pub/Sub or <a href="/guides/sqs-vs-sns-vs-eventbridge">SNS with SQS</a> for fan-out</td></tr>
+<tr><td>Consumers need ordered streams or replay from an offset</td><td>Redis Streams, <a href="/guides/kafka-vs-rabbitmq-vs-sqs">Kafka</a> or Kinesis</td></tr>
 <tr><td>Producers and consumers do not share a database</td><td>Any broker, with an outbox table on the producer side</td></tr>
 </tbody>
 </table>

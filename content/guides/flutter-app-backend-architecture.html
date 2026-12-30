@@ -15,7 +15,7 @@
   ]
 }
 -->
-<p>Short answer: use <strong>Firebase</strong> (Auth, Firestore, Storage, FCM) when the data is simple, the team is small and launch speed matters most. Build a <strong>custom API</strong> in Go or Node.js on PostgreSQL when the data is relational, money moves through the app, you need reporting or an admin panel, or data must stay in a particular cloud or region. The most common good answer is a mix: Firebase Auth and FCM for the parts Google does well, your own API and database for the domain. Whichever you choose, design two things on day one because they can't be added later: version checks for old app builds, and a way to force an update.</p>
+<p>Short answer: use <strong>Firebase</strong> (Auth, Firestore, Storage, FCM) when the data is simple, the team is small and launch speed matters most. Build a <strong>custom API</strong> in <a href="/guides/go-vs-nodejs-for-backend">Go or Node.js</a> on PostgreSQL when the data is relational, money moves through the app, you need reporting or an admin panel, or data must stay in a particular cloud or region. The most common good answer is a mix: Firebase Auth and FCM for the parts Google does well, your own API and database for the domain. Whichever you choose, design two things on day one because they can't be added later: version checks for old app builds, and a way to force an update.</p>
 
 <h2>Firebase vs a custom API</h2>
 
@@ -57,7 +57,7 @@ export async function requireUser(req, res, next) {
 }
 </code></pre>
 
-<p>Firebase ID tokens expire after an hour and the Flutter SDK refreshes them; call <code>getIdToken()</code> before each request (or in an HTTP interceptor) rather than storing the token yourself. If you issue your own JWTs instead, keep the refresh token in <code>flutter_secure_storage</code>, rotate it on every use, and make the app handle a 401 by refreshing once and then signing out cleanly.</p>
+<p>Firebase ID tokens expire after an hour and the Flutter SDK refreshes them; call <code>getIdToken()</code> before each request (or in an HTTP interceptor) rather than storing the token yourself. If you issue your <a href="/guides/jwt-vs-session-authentication">own JWTs</a> instead, keep the refresh token in <code>flutter_secure_storage</code>, rotate it on every use, and make the app handle a 401 by refreshing once and then signing out cleanly.</p>
 
 <h2>Push notifications with FCM</h2>
 

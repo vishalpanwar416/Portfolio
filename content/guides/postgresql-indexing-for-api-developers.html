@@ -48,7 +48,7 @@ LIMIT 20;</code></pre>
 <tr><td>Estimated <code>rows=</code> far from actual <code>rows=</code></td><td>Statistics are stale or the columns are correlated. Run <code>ANALYZE orders</code>; a bad estimate leads to a bad join or scan choice.</td></tr>
 <tr><td>A <code>Sort</code> node under a <code>Limit</code></td><td>Every matching row was fetched and sorted to return 20. An index in the sort order would stop after 20 rows.</td></tr>
 <tr><td><code>Buffers: shared hit=… read=…</code></td><td><code>hit</code> came from PostgreSQL's cache, <code>read</code> came from the OS or disk. A high total for a small result means wasted work.</td></tr>
-<tr><td><code>loops=N</code> on an inner node</td><td>The times and rows shown are per loop. Multiply by <code>loops</code> for the real cost. This is where N+1 patterns inside a join show up.</td></tr>
+<tr><td><code>loops=N</code> on an inner node</td><td>The times and rows shown are per loop. Multiply by <code>loops</code> for the real cost. This is where <a href="/guides/fix-n-plus-one-queries">N+1 patterns</a> inside a join show up.</td></tr>
 </tbody>
 </table>
 

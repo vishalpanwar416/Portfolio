@@ -55,14 +55,14 @@
 <li>different users may see different data, since you can filter retrieval by tenant or role.</li>
 </ul>
 
-<p>The weak point of RAG is retrieval quality. If the right passage is not in the top results, the model answers from nothing, or worse, from a similar but wrong passage. Most of the engineering goes into chunking, hybrid search and evaluation, not into the model call. If your data already lives in PostgreSQL, you may not need a separate vector store at all; see <a href="/guides/rag-over-postgresql-database">RAG over a PostgreSQL database</a>.</p>
+<p>The weak point of RAG is retrieval quality. If the right passage is not in the top results, the model answers from nothing, or worse, from a similar but wrong passage. Most of the engineering goes into <a href="/guides/rag-chunking-strategies">chunking</a>, hybrid search and evaluation, not into the model call. If your data already lives in PostgreSQL, you may not need a separate vector store at all; see <a href="/guides/rag-over-postgresql-database">RAG over a PostgreSQL database</a>.</p>
 
 <h2>When fine-tuning is worth it</h2>
 
 <p>Fine-tuning continues training a base model on your own examples so the behaviour is built in instead of described in every prompt. It earns its cost in a few specific cases:</p>
 
 <ul>
-<li><strong>A narrow, high-volume task</strong> such as classifying tickets into your own categories or extracting fields from one document type. A small tuned model can match a large general model here, which cuts latency and cost per call.</li>
+<li><strong>A narrow, high-volume task</strong> such as classifying tickets into your own categories or <a href="/guides/llm-structured-output-extraction">extracting fields from one document type</a>. A small tuned model can match a large general model here, which cuts latency and cost per call.</li>
 <li><strong>A style no prompt holds reliably</strong>, for example a brand voice or a domain-specific shorthand, across thousands of outputs.</li>
 <li><strong>Very long prompts</strong> that exist only to carry dozens of examples. Training those examples in shortens every request.</li>
 <li><strong>Domain language</strong> a general model handles badly, such as code in an in-house DSL.</li>

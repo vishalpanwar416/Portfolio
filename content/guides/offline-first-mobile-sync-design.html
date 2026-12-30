@@ -129,7 +129,7 @@ ON CONFLICT (mutation_id) DO NOTHING;
 <h2>Details that decide whether it works in the field</h2>
 
 <ul>
-<li><strong>Files go separately.</strong> Photos and signatures are uploaded by a resumable background task to object storage; the synced record holds only a reference and an upload state.</li>
+<li><strong>Files go separately.</strong> Photos and signatures are <a href="/guides/design-file-upload-service">uploaded by a resumable background task</a> to object storage; the synced record holds only a reference and an upload state.</li>
 <li><strong>Old app versions keep syncing.</strong> A device may come back online running a build from two months ago, so the API has to accept old payload shapes for a while. Plan schema changes as additive steps, as described in <a href="/guides/zero-downtime-database-migrations">zero-downtime database migrations</a>.</li>
 <li><strong>Expired sessions must not lose data.</strong> If the token expired while offline, keep the outbox, ask the user to sign in, then resume. Never clear local data on a 401.</li>
 <li><strong>Show sync state.</strong> A small "3 changes waiting" indicator and a per-record error state remove most support questions.</li>

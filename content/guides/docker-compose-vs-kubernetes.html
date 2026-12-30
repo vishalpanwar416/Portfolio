@@ -122,7 +122,7 @@ docker compose up -d --wait api</code></pre>
 
 <p>Kubernetes solves every item in that list: it reschedules pods when a node dies, rolls out new versions behind readiness checks, scales replicas and nodes, and gives many services a shared, declarative platform. The price is paid in attention more than money.</p>
 
-<p>Even on a managed service such as GKE or EKS, someone has to own cluster and node upgrades, the ingress controller and certificates, resource requests and limits, secrets, network policies, and the monitoring stack. Deploys become Helm charts or manifests with a pipeline or GitOps controller around them. None of it is hard for someone who has done it before; all of it is a distraction for a three-person team that should be shipping product. A cluster nobody understands is less reliable than a server everybody understands.</p>
+<p>Even on a managed service such as GKE or EKS, someone has to own cluster and node upgrades, the ingress controller and certificates, <a href="/guides/kubernetes-requests-limits">resource requests and limits</a>, secrets, network policies, and the monitoring stack. Deploys become Helm charts or manifests with a pipeline or GitOps controller around them. None of it is hard for someone who has done it before; all of it is a distraction for a three-person team that should be shipping product. A cluster nobody understands is less reliable than a server everybody understands.</p>
 
 <p>I run production Kubernetes and I still would not put a small product on it by default. It pays off when the number of services and engineers makes a shared platform cheaper than each team improvising.</p>
 

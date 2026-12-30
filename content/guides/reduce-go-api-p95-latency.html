@@ -74,7 +74,7 @@ go tool trace trace.out</code></pre>
 <table>
 <thead><tr><th>Cause</th><th>How it shows up</th><th>First fix</th></tr></thead>
 <tbody>
-<tr><td>N+1 or slow queries</td><td>Many short DB spans, or one long one</td><td>Batch the query, add the right index</td></tr>
+<tr><td><a href="/guides/fix-n-plus-one-queries">N+1 or slow queries</a></td><td>Many short DB spans, or one long one</td><td>Batch the query, add the right index</td></tr>
 <tr><td>Pool exhaustion</td><td><code>WaitCount</code> rising in <code>db.Stats()</code></td><td>Size the pool, shorten queries</td></tr>
 <tr><td>Missing timeouts</td><td>Rare, very long requests</td><td>Context deadlines on every call</td></tr>
 <tr><td>Allocations and JSON</td><td><code>mallocgc</code> and <code>encoding/json</code> high in CPU profile</td><td>Smaller responses, fewer allocations</td></tr>

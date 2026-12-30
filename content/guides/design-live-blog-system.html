@@ -15,7 +15,7 @@
   ]
 }
 -->
-<p>Short answer: treat a live blog as a <strong>read-heavy, cacheable feed</strong>. Editors write to a database through the CMS, each change gets a per-blog sequence number, and readers poll a small "changes since" endpoint that a CDN caches for a few seconds. Every reader gets the same bytes, so the edge absorbs the fan-out and the origin sees a trickle. Use SSE or WebSocket only if you need updates in about a second, and accept the connection cost when you do.</p>
+<p>Short answer: treat a live blog as a <strong>read-heavy, cacheable feed</strong>. Editors write to a database through the CMS, each change gets a per-blog sequence number, and readers poll a small "changes since" endpoint that a CDN caches for a few seconds. Every reader gets the same bytes, so the edge absorbs the fan-out and the origin sees a trickle. Use <a href="/guides/websockets-vs-sse-vs-long-polling">SSE or WebSocket</a> only if you need updates in about a second, and accept the connection cost when you do.</p>
 
 <h2>Requirements that shape the design</h2>
 

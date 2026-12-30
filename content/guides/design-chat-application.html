@@ -140,6 +140,6 @@ LIMIT 200;</code></pre>
 
 <h2>Storage as you grow</h2>
 
-<p>Messages grow without bound but are read almost entirely by conversation and mostly by recency. PostgreSQL with the schema above goes a long way; partitioning <code>messages</code> by hash of <code>conversation_id</code> keeps indexes manageable later. At much larger scale, wide-column stores with a partition key of conversation plus a time bucket fit the same access pattern. Media never goes through the chat path: upload it directly to object storage with a presigned URL and send a message that references it.</p>
+<p>Messages grow without bound but are read almost entirely by conversation and mostly by recency. PostgreSQL with the schema above goes a long way; partitioning <code>messages</code> by hash of <code>conversation_id</code> keeps indexes manageable later. At much larger scale, wide-column stores with a partition key of conversation plus a time bucket fit the same access pattern. Media never goes through the chat path: upload it directly to object storage with a <a href="/guides/design-file-upload-service">presigned URL</a> and send a message that references it.</p>
 
 <p>I build backends like this in Go and Node.js; if you want a review of your chat design or help building one, see <a href="/hire/backend-developer">backend development</a>.</p>

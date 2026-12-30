@@ -14,7 +14,7 @@
   ]
 }
 -->
-<p>Short answer: for a new product, <strong>start with PostgreSQL</strong> on RDS or Aurora. Early on you do not know every question you will ask of your data, and SQL lets you ask new ones without redesigning tables. Pick <strong>DynamoDB</strong> when you can list the access patterns up front, they are all lookups by key, and you need predictable latency at very high or very spiky traffic with almost nothing to operate, which is often the case in Lambda-based systems.</p>
+<p>Short answer: for a new product, <strong>start with PostgreSQL</strong> on RDS or Aurora. Early on you do not know every question you will ask of your data, and SQL lets you ask new ones without redesigning tables. Pick <strong>DynamoDB</strong> when you can list the access patterns up front, they are all lookups by key, and you need predictable latency at very high or very spiky traffic with almost nothing to operate, which is often the case in <a href="/guides/aws-lambda-vs-ecs-fargate">Lambda-based systems</a>.</p>
 
 <p>This page compares the two models. Which PostgreSQL service to run is a separate question, covered in <a href="/guides/aurora-vs-rds-postgresql">Aurora vs RDS for PostgreSQL</a>.</p>
 
@@ -101,7 +101,7 @@ aws dynamodb query \
 
 <h2>Where PostgreSQL wins, and what it costs you</h2>
 
-<p>PostgreSQL covers most of what a product needs in one place: relational data with constraints, JSON columns for the flexible parts, full-text search, a job queue and vector search. Migrations change the schema as the product changes, and every engineer and BI tool already speaks SQL.</p>
+<p>PostgreSQL covers most of what a product needs in one place: relational data with constraints, JSON columns for the flexible parts, <a href="/guides/postgresql-full-text-search">full-text search</a>, a job queue and vector search. Migrations change the schema as the product changes, and every engineer and BI tool already speaks SQL.</p>
 
 <p>The costs are real but ordinary:</p>
 

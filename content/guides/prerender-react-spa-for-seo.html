@@ -14,9 +14,9 @@
   ]
 }
 -->
-<p>Short answer: you do not have to migrate. Add a Node script that runs after <code>vite build</code> or <code>react-scripts build</code> and writes plain HTML files into the output folder, one per landing page, each with its own title, description, canonical URL, Open Graph tags and JSON-LD. Put a static summary inside <code>#root</code> on the home page, generate <code>sitemap.xml</code> from the same data, and add host rewrites so the URLs are clean. The React app is unchanged.</p>
+<p>Short answer: you do not have to migrate. Add a Node script that runs after <code>vite build</code> or <code>react-scripts build</code> and writes plain HTML files into the output folder, one per landing page, each with its own title, description, canonical URL, Open Graph tags and <a href="/guides/structured-data-for-business-websites">JSON-LD</a>. Put a static summary inside <code>#root</code> on the home page, generate <code>sitemap.xml</code> from the same data, and add host rewrites so the URLs are clean. The React app is unchanged.</p>
 
-<p>This site does exactly this. The portfolio is a Create React App SPA, and a script called <code>build-seo-pages.mjs</code> runs after the build to write the <code>/hire</code>, <code>/work</code> and <code>/guides</code> pages, including the one you are reading.</p>
+<p>This site does exactly this. The portfolio is a <a href="/guides/migrate-create-react-app">Create React App SPA</a>, and a script called <code>build-seo-pages.mjs</code> runs after the build to write the <code>/hire</code>, <code>/work</code> and <code>/guides</code> pages, including the one you are reading.</p>
 
 <h2>Why an empty #root hurts</h2>
 

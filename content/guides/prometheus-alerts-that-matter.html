@@ -177,7 +177,7 @@ receivers:
       - url: https://tickets.example.com/hooks/alertmanager
 </code></pre>
 
-<p>Grouping turns many firing instances of one problem into one notification. The inhibit rule suppresses the ticket-level alert for a job while a page for the same job is firing, so the on-call engineer sees one thing to act on. Check rule and config files in CI with <code>promtool check rules</code> and <code>amtool check-config</code> so a syntax error never silently disables alerting.</p>
+<p>Grouping turns many firing instances of one problem into one notification. The inhibit rule suppresses the ticket-level alert for a job while a page for the same job is firing, so the <a href="/guides/incident-response-small-team">on-call engineer</a> sees one thing to act on. Check rule and config files in CI with <code>promtool check rules</code> and <code>amtool check-config</code> so a syntax error never silently disables alerting.</p>
 
 <h2>Runbook links</h2>
 

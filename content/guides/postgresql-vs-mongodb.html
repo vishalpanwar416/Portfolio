@@ -37,7 +37,7 @@
 
 <h2>Why relational fits most products</h2>
 
-<p>Consider the first feature that touches two entities: placing an order reduces stock. In PostgreSQL the stock check, the stock change and the new order succeed or fail together, and the database refuses an order that points at a product that does not exist:</p>
+<p>Consider the first feature that touches two entities: placing an order <a href="/guides/design-inventory-system">reduces stock</a>. In PostgreSQL the stock check, the stock change and the new order succeed or fail together, and the database refuses an order that points at a product that does not exist:</p>
 
 <pre><code>BEGIN;
 UPDATE products SET stock = stock - 1 WHERE id = 1 AND stock &gt;= 1;
@@ -87,7 +87,7 @@ WHERE attrs @&gt; '{"color": "red"}';</code></pre>
 
 <h2>Operations and cost</h2>
 
-<p>PostgreSQL is available as a managed service from AWS, Google Cloud, Azure and many smaller providers, and the skills transfer between them. The work it asks of you is connection pooling, watching vacuum on busy tables, and careful schema changes; see <a href="/guides/zero-downtime-database-migrations">zero-downtime database migrations</a>.</p>
+<p>PostgreSQL is available as a managed service from AWS, Google Cloud, Azure and many smaller providers, and the skills transfer between them. The work it asks of you is <a href="/guides/postgresql-connection-pooling">connection pooling</a>, watching vacuum on busy tables, and careful schema changes; see <a href="/guides/zero-downtime-database-migrations">zero-downtime database migrations</a>.</p>
 
 <p>MongoDB is easiest on Atlas, its own managed service. Other "MongoDB-compatible" cloud databases implement the API to varying degrees, so test your queries before assuming they are interchangeable. Schema changes are not free either: without migrations, old and new document shapes live side by side and the code must handle both until you backfill.</p>
 

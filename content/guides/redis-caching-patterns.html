@@ -130,7 +130,7 @@ func refreshEarly(delta time.Duration, expiresAt time.Time, beta float64) bool {
 <h2>What not to cache</h2>
 
 <ul>
-<li><strong>Values you make decisions on</strong>: account balances, stock levels during checkout, permissions with long TTLs. A stale read here is a wrong charge or an access bug. Read the database.</li>
+<li><strong>Values you make decisions on</strong>: account balances, <a href="/guides/design-inventory-system">stock levels during checkout</a>, permissions with long TTLs. A stale read here is a wrong charge or an access bug. Read the database.</li>
 <li><strong>Cheap queries</strong>: a primary-key lookup on an indexed table often takes about as long as the Redis round trip that replaces it, and adds invalidation work for nothing.</li>
 <li><strong>Data that changes about as often as it is read</strong>: the hit rate will be low and every write pays for a delete.</li>
 <li><strong>Very large values</strong>: Redis runs commands on a single thread, so multi-megabyte values slow every other client. Cache the fields the response needs.</li>

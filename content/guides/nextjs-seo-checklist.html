@@ -15,7 +15,7 @@
   ]
 }
 -->
-<p>Short answer: give every page its own metadata and canonical, publish a sitemap and robots file from code, statically generate landing pages, put JSON-LD in server components, keep the main content out of client-only rendering, use <code>next/image</code> and <code>next/font</code>, return real redirects and 404s, and submit the result to Search Console. Each of the ten items below has the code and the mistake that usually goes with it.</p>
+<p>Short answer: give every page its own metadata and canonical, publish a sitemap and robots file from code, statically generate landing pages, put <a href="/guides/structured-data-for-business-websites">JSON-LD</a> in server components, keep the main content out of client-only rendering, use <code>next/image</code> and <code>next/font</code>, return real redirects and 404s, and submit the result to Search Console. Each of the ten items below has the code and the mistake that usually goes with it.</p>
 
 <p>The snippets are for current Next.js (15 and 16), where <code>params</code> is a Promise and must be awaited.</p>
 
@@ -127,7 +127,7 @@ export default function robots(): MetadataRoute.Robots {
 
 <p><code>generateStaticParams</code> in the example above makes Next.js render each service page at build time. Static HTML is served from the CDN with a fast, stable time to first byte. Check the route table printed by <code>next build</code>: landing pages should be listed as static or SSG. A page becomes dynamic when it reads <code>cookies()</code>, <code>headers()</code> or <code>searchParams</code>, or makes an uncached fetch, and that often happens by accident through a shared layout or header component.</p>
 
-<p>For content that changes between deploys, use time-based or on-demand revalidation so pages stay static but refresh. Sanero Media's site, which I built on Next.js 16, has 49 prerendered SEO routes.</p>
+<p>For content that changes between deploys, use <a href="/guides/nextjs-caching-explained">time-based or on-demand revalidation</a> so pages stay static but refresh. Sanero Media's site, which I built on Next.js 16, has 49 prerendered SEO routes.</p>
 
 <h2>5. JSON-LD in a server component</h2>
 

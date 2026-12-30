@@ -120,7 +120,7 @@ app.post("/webhooks/whatsapp", express.raw({ type: "application/json" }), async 
 <li>Check the reply, send it, and save it.</li>
 </ol>
 
-<p>Keep replies short and plain; long paragraphs read badly in a chat bubble. Reply in the customer's language, which current models handle well for Hindi, Hinglish and Arabic, but test with real messages from your customers. Let the model use a small set of tools, such as looking up an order or booking a slot, and keep anything involving money or cancellation behind a confirmation; the patterns are in <a href="/guides/llm-tool-calling-in-production">LLM tool calling in production</a>.</p>
+<p>Keep replies short and plain; long paragraphs read badly in a chat bubble. Reply in the customer's language, which current models handle well for Hindi, Hinglish and Arabic, but test with real messages from your customers. Let the model use a small set of tools, such as looking up an order or <a href="/guides/design-booking-system">booking a slot</a>, and keep anything involving money or cancellation behind a confirmation; the patterns are in <a href="/guides/llm-tool-calling-in-production">LLM tool calling in production</a>.</p>
 
 <p>Treat incoming messages as untrusted input. Anyone can text your number, so look up data by the verified sender number from the webhook, never by a number or order ID the customer simply claims, unless you verify it another way.</p>
 

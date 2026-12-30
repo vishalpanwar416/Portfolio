@@ -36,6 +36,12 @@ message if a file breaks the rules below.
 - Body: plain HTML with `h2`, `h3`, `p`, `ul`, `ol`, `table`, `pre><code>`, `strong`, `a`.
   No `h1`, no scripts or styles. Escape `<`, `>` and `&` inside code.
 
+## Related guides
+
+`related.json` lists the three guides shown under "Related guides" on each page. When you add a
+guide, give it an entry and add it to the entries of 2 or 3 guides on nearby topics, so other
+pages link to it. A guide without an entry gets the first ones from its category.
+
 ## Writing rules
 
 - One search intent per guide, and no two guides answering the same question. A page that

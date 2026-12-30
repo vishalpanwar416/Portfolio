@@ -327,6 +327,23 @@ for (const k of ['title', 'h1']) {
   const seen = new Map()
   for (const g of guides) { if (seen.has(g[k])) throw new Error(`guides ${seen.get(g[k])} and ${g.slug} share the same ${k}`); seen.set(g[k], g.slug) }
 }
+// "Related guides" cards: hand-picked in content/guides/related.json, topped up from the same
+// category or service, so that no guide depends on its place in the alphabet for links.
+const RELATED_FILE = join(GUIDES_DIR, 'related.json')
+const relatedPicks = existsSync(RELATED_FILE) ? JSON.parse(readFileSync(RELATED_FILE, 'utf8')) : {}
+const guideBy = Object.fromEntries(guides.map((g) => [g.slug, g]))
+for (const [slug, picks] of Object.entries(relatedPicks)) {
+  for (const s of [slug, ...picks]) if (!guideBy[s]) throw new Error(`content/guides/related.json: unknown guide "${s}" (under "${slug}")`)
+  if (picks.includes(slug)) throw new Error(`content/guides/related.json: "${slug}" lists itself`)
+}
+const relatedTo = (g) => {
+  const others = guides.filter((x) => x.slug !== g.slug)
+  return [...new Set([
+    ...(relatedPicks[g.slug] || []).map((s) => guideBy[s]),
+    ...others.filter((x) => x.category === g.category),
+    ...others.filter((x) => x.services.some((s) => g.services.includes(s))),
+  ])].slice(0, 3)
+}
 const guideCard = (g) => `<a class="card" href="/guides/${g.slug}"><p class="eyebrow" style="margin-bottom:8px">${esc(g.category)} · ${g.minutes} min</p><h3>${esc(g.h1)}</h3><p>${esc(g.summary)}</p><span class="more">Read the guide →</span></a>`
 const guidesByCat = CATEGORIES.map((c) => [c, guides.filter((g) => g.category === c)]).filter(([, list]) => list.length)
 
@@ -349,7 +366,7 @@ ${enquiryForm('')}`,
 for (const g of guides) {
   const services = g.services.map((slug) => svcBy[slug])
   const cases = g.caseStudies.map((slug) => csBy[slug])
-  const related = [...guides.filter((x) => x.slug !== g.slug && x.category === g.category), ...guides.filter((x) => x.slug !== g.slug && x.category !== g.category && x.services.some((s) => g.services.includes(s)))].slice(0, 3)
+  const related = relatedTo(g)
   const url = `${SITE}/guides/${g.slug}`
   const modified = g.mod > g.date ? g.mod : g.date
   write(`guides/${g.slug}`, page({

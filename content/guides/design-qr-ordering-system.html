@@ -15,7 +15,7 @@
   ]
 }
 -->
-<p>Short answer: a QR ordering system is a multi-tenant web app with four parts: a menu read path that is cached hard, an order write path that is idempotent, a state machine that the kitchen drives, and a one-way real-time channel to the kitchen display. One API service and one database carry it a long way. The difficult parts are not scale, they are duplicate orders on bad Wi-Fi, stale menus and a kitchen screen that silently stops updating.</p>
+<p>Short answer: a QR ordering system is a <a href="/guides/design-multi-tenant-saas">multi-tenant web app</a> with four parts: a menu read path that is cached hard, an order write path that is idempotent, a state machine that the kitchen drives, and a one-way real-time channel to the kitchen display. One API service and one database carry it a long way. The difficult parts are not scale, they are duplicate orders on bad Wi-Fi, stale menus and a kitchen screen that silently stops updating.</p>
 
 <h2>The flow, end to end</h2>
 
@@ -129,7 +129,7 @@ CREATE INDEX orders_open_idx
 120,000 / 3,600                                      = about 33 writes per second
 </code></pre>
 
-<p>Each order also causes a handful of status updates and reads, so plan for a few hundred requests per second at the API, with menu reads absorbed by the CDN. That is well inside what a single PostgreSQL or MongoDB primary and two or three stateless API instances handle. Long-lived connections are the other number: one or two kitchen displays per restaurant is about a thousand open streams, which is small. Guest-side live order status multiplies that by occupied tables, and polling every few seconds is often the simpler choice there.</p>
+<p>Each order also causes a handful of status updates and reads, so plan for a few hundred requests per second at the API, with menu reads absorbed by the CDN. That is well inside what a single PostgreSQL or MongoDB primary and two or three stateless API instances handle. Long-lived connections are the other number: one or two kitchen displays per restaurant is about a thousand open streams, which is small. Guest-side live order status multiplies that by occupied tables, and <a href="/guides/websockets-vs-sse-vs-long-polling">polling every few seconds</a> is often the simpler choice there.</p>
 
 <p>The traffic shape matters more than the average: almost all of it arrives in two windows, lunch and dinner, and for a single-city product they hit every tenant at once. Autoscaling that needs five minutes to react is too slow for a rush that starts at 8 pm, so keep a warm minimum.</p>
 

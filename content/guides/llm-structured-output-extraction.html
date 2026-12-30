@@ -71,7 +71,7 @@
 
 <h2>Call the model with the schema</h2>
 
-<p>With an OpenAI-compatible Chat Completions API, the schema goes in <code>response_format</code>. Anthropic's API offers the same guarantee through its own structured output options, and Ollama accepts a JSON schema in its <code>format</code> parameter; check which schema keywords your provider supports, since none supports all of JSON Schema.</p>
+<p>With an OpenAI-compatible Chat Completions API, the schema goes in <code>response_format</code>. Anthropic's API offers the same guarantee through its own structured output options, and <a href="/guides/self-hosted-llm-ollama-openai-api">Ollama</a> accepts a JSON schema in its <code>format</code> parameter; check which schema keywords your provider supports, since none supports all of JSON Schema.</p>
 
 <pre><code>import json
 from openai import OpenAI
