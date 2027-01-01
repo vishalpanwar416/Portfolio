@@ -43,7 +43,7 @@ export function useCollection(name, max) {
       let page = ''
       try {
         do {
-          const r = await api(`/api/admin/pipeline?name=${name}${max ? `&limit=${max}` : ''}${page ? `&page=${encodeURIComponent(page)}` : ''}`)
+          const r = await api(`/api/admin/pipeline?name=${name}${max ? `&limit=${max}` : ''}${page ? `&page=${encodeURIComponent(page)}` : ''}`, { first: true })
           if (!on) return
           rows = [...rows, ...(r.rows || [])]
           page = r.next
@@ -80,7 +80,7 @@ const thumbs = new Map() // "collection/id" → promise of a data URI or null
 let waiting = []
 async function fetchThumbs(name, batch) {
   try {
-    const r = await api(`/api/admin/pipeline?name=${name}&thumbs=${batch.map((w) => encodeURIComponent(w.id)).join(',')}`)
+    const r = await api(`/api/admin/pipeline?name=${name}&thumbs=${batch.map((w) => encodeURIComponent(w.id)).join(',')}`, { first: true })
     batch.forEach((w) => w.done(r.thumbs?.[w.id] || null))
   } catch {
     // Not kept, so the next time the card is shown it tries again.

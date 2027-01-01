@@ -278,12 +278,32 @@ export function downloadCsv(filename, rows) {
 
 // ── API ────────────────────────────────────────────────
 
-export async function api(path, options = {}) {
+// The AWS account runs 10 function calls at once, shared with Sanero's lead
+// alerts and portals, and answers 429 beyond that. So the dashboard keeps to 6
+// and queues the rest.
+const MAX_CALLS = 6
+let calls = 0
+const queue = []
+const nextCall = () => { if (calls < MAX_CALLS && queue.length) { calls += 1; queue.shift()() } }
+async function inTurn(run, first) {
+  await new Promise((go) => { queue[first ? 'unshift' : 'push'](go); nextCall() })
+  try { return await run() } finally { calls -= 1; nextCall() }
+}
+const pause = (t) => new Promise((done) => { setTimeout(done, t) })
+
+/** Call the admin API. `first` puts it ahead of what is already queued: for what the open page is waiting on. */
+export async function api(path, { first, ...options } = {}) {
   const token = await auth.currentUser.getIdToken()
-  const res = await fetch(path, {
+  const send = () => inTurn(() => fetch(path, {
     ...options,
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...options.headers },
-  })
+  }), first)
+  let res = await send()
+  // 429 comes before the function runs, so sending it again can't do anything twice.
+  for (let tries = 1; res.status === 429 && tries <= 3; tries += 1) {
+    await pause(tries * 700 + Math.random() * 300)
+    res = await send()
+  }
   const body = await res.json().catch(() => ({}))
   if (!res.ok) throw Object.assign(new Error(body.error || `HTTP ${res.status}`), { status: res.status })
   return body
