@@ -8,7 +8,8 @@ import { getFirestore } from 'firebase/firestore'
 const app = initializeApp(
   {
     apiKey: 'AIzaSyB1aYOBER1WzSVi6JZllr0XmxaZF79jaQM',
-    authDomain: 'vishalpanwar-in.firebaseapp.com',
+    // Live, sign-in runs on the dashboard's own address (cloudflare/worker.js passes it on).
+    authDomain: window.location.hostname === 'admin.vishalpanwar.in' ? window.location.hostname : 'vishalpanwar-in.firebaseapp.com',
     projectId: 'vishalpanwar-in',
   },
   'vp-admin'

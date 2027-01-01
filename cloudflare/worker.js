@@ -41,6 +41,17 @@ export default {
     // already go to https in one hop. Preview workers.dev and localhost as they are.
     if (url.protocol === 'http:' && host.endsWith('vishalpanwar.in')) return Response.redirect(`https://${host}${path}${url.search}`, 301)
 
+    // Google sign-in for the admin and the study pages runs on the page's own
+    // address (authDomain), passed on to Firebase here. Run on firebaseapp.com
+    // instead, a full-page sign-in comes back signed out: browsers keep the two
+    // sites' storage apart. Sent as is: the page opens one of these in a frame.
+    if (/^\/__\/(auth|firebase)\//.test(path)) {
+      const headers = new Headers(request.headers)
+      for (const name of ['host', 'cookie', 'authorization']) headers.delete(name)
+      const body = request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body
+      return fetch('https://vishalpanwar-in.firebaseapp.com' + path + url.search, { method: request.method, headers, body, redirect: 'manual' })
+    }
+
     // The admin API runs on AWS Lambda (the vp-monitor repo). The dashboard calls
     // it on its own origin, so pass those requests straight through.
     if (path.startsWith('/api/')) {

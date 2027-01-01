@@ -274,11 +274,12 @@ const SITE = "https://www.faangplus.com";
 const KEY = "fp-checklist-done";        // ticks only, as the first version saved them
 const STATE_KEY = "fp-checklist-state"; // ticks, revisions, notes and plan
 const TAB_KEY = "fp-checklist-tab";
+const REDIRECT_KEY = "fp-checklist-signing-in"; // set while a full-page sign-in is under way
 const SYNC_KEY = "fp-checklist-sync";   // uid this browser last merged with, so later loads take the account's copy
 // Same vishalpanwar-in project as the admin dashboard. Each Google account syncs to vp_sdc_users/<uid>,
 // which only that account can read or write (firestore.rules in vp-monitor).
 const FB = "https://www.gstatic.com/firebasejs/12.19.0/";
-const FB_CONFIG = { apiKey: "AIzaSyB1aYOBER1WzSVi6JZllr0XmxaZF79jaQM", authDomain: "vishalpanwar-in.firebaseapp.com", projectId: "vishalpanwar-in" };
+const FB_CONFIG = { apiKey: "AIzaSyB1aYOBER1WzSVi6JZllr0XmxaZF79jaQM", authDomain: ["learn.vishalpanwar.in", "vishalpanwar.in"].includes(location.hostname) ? location.hostname : "vishalpanwar-in.firebaseapp.com", projectId: "vishalpanwar-in" };
 // Days until a ticked lesson is due again, after 0, 1, 2 and 3+ revisions.
 const GAPS = [7, 14, 30, 60];
 const EXT = '<svg class="ext" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>';
@@ -761,7 +762,13 @@ $("#sync").addEventListener("click", async () => {
   try {
     const fb = await loadFirebase();
     sync.state = "connecting"; status();
-    await fb.au.signInWithPopup(fb.auth, new fb.au.GoogleAuthProvider());
+    const google = new fb.au.GoogleAuthProvider();
+    try { await fb.au.signInWithPopup(fb.auth, google) } catch (e) {
+      if (e.code !== "auth/popup-blocked" && e.code !== "auth/operation-not-supported-in-this-environment") throw e;
+      // No popups here (some phones and in-app browsers): go through a full-page sign-in and come back.
+      try { sessionStorage.setItem(REDIRECT_KEY, "1") } catch {}
+      await fb.au.signInWithRedirect(fb.auth, google);
+    }
   } catch (e) {
     sync.state = "off";
     status(e.code === "auth/popup-closed-by-user" || e.code === "auth/cancelled-popup-request" ? ""
@@ -781,6 +788,16 @@ $("#reset").addEventListener("click", (e) => {
 
 render();
 status();
+// Back from a full-page sign-in: loading Firebase finishes it.
+try {
+  if (sessionStorage.getItem(REDIRECT_KEY)) {
+    sessionStorage.removeItem(REDIRECT_KEY);
+    sync.state = "connecting"; status();
+    loadFirebase().then((fb) => fb.au.getRedirectResult(fb.auth)).then(
+      (r) => { if (!r && !sync.user) { sync.state = "off"; status() } },
+      (e) => { sync.state = "off"; status(`Couldn't sign in (${e.code || e.message})`) });
+  }
+} catch {}
 // Signed in here before: reconnect quietly so this tab picks up changes from other devices.
 try { if (localStorage.getItem(SYNC_KEY)) loadFirebase().catch(() => { sync.state = "error"; status() }) } catch {}
 </script>
