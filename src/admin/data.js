@@ -2,7 +2,7 @@
 // Firestore collection (site notes *and* project records) and uptime checks.
 //
 // Project records live in vp_sites as `proj-<slug>` docs with kind:'project'
-// so they fall under the existing owner-only rule in sanero-next's
+// so they fall under the existing owner-only rule in vp-monitor's
 // firestore.rules. They are the only copy: add, edit, hide and remove
 // projects from the dashboard (the server reads the same docs).
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -351,7 +351,7 @@ export function useAdminData() {
         setDocsError(null)
       },
       // Most likely permission-denied: the vp_sites rule isn't deployed on
-      // sanero-media. Say so rather than leaving pages on "Loading…".
+      // vishalpanwar-in. Say so rather than leaving pages on "Loading…".
       (e) => { setDocsError(e.code || e.message); setDocsReady(true) }
     ),
     []

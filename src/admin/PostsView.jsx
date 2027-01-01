@@ -3,14 +3,12 @@
 //
 // Media-man mirrors these into sanero-media with the Admin SDK
 // (src/lib/firestore.js there): Sanero into media_posts / media_runs, Table Tap
-// into tabletap_posts / tabletap_runs. Read-only here; the rules for both live
-// in sanero-next/firestore.rules. Posters are inlined as a small `thumb` data
+// into tabletap_posts / tabletap_runs. That is another Firebase project, so
+// they come through the admin API (/api/admin/pipeline). Read-only. Posters are inlined as a small `thumb` data
 // URI because the URL a post was published from expires.
 import { useEffect, useMemo, useState } from 'react'
-import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore'
 import { ExternalLink, Search, X } from 'lucide-react'
-import { db } from './firebase'
-import { timeAgo } from './data'
+import { api, timeAgo } from './data'
 import { Badge, Empty, Glass, Input, Section, Stat, cx } from './ui'
 
 export const BRANDS = [
@@ -31,22 +29,36 @@ export const ms = (v) => (v?.toMillis ? v.toMillis() : Date.parse(v || '') || 0)
 const when = (p) => ms(p.publishedAt) || ms(p.createdAt)
 const day = (t) => (t ? new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—')
 
-/** Live snapshot of one collection; error is the Firestore code (permission-denied when the rule isn't deployed). */
-export function useCollection(name, order, max) {
+async function fetchRows(name, max) {
+  const rows = []
+  let page = ''
+  do {
+    const r = await api(`/api/admin/pipeline?name=${name}${max ? `&limit=${max}` : ''}${page ? `&page=${encodeURIComponent(page)}` : ''}`)
+    rows.push(...(r.rows || []))
+    page = r.next
+  } while (page)
+  return rows
+}
+
+/** One pipeline collection, newest first: all of it, or the latest `max`. Loaded when the page opens. */
+export function useCollection(name, max) {
   const [state, setState] = useState({ rows: null, error: null })
-  useEffect(() => onSnapshot(
-    query(collection(db, name), orderBy(order, 'desc'), ...(max ? [limit(max)] : [])),
-    (snap) => setState({ rows: snap.docs.map((d) => ({ id: d.id, ...d.data() })), error: null }),
-    (e) => setState({ rows: [], error: e.code || e.message })
-  ), [name, order, max])
+  useEffect(() => {
+    let on = true
+    fetchRows(name, max).then(
+      (rows) => on && setState({ rows, error: null }),
+      (e) => on && setState({ rows: [], error: e.message })
+    )
+    return () => { on = false }
+  }, [name, max])
   return state
 }
 
 export function usePipeline() {
-  const ttPosts = useCollection('tabletap_posts', 'createdAt')
-  const snPosts = useCollection('media_posts', 'createdAt')
-  const ttRuns = useCollection('tabletap_runs', 'at', 40)
-  const snRuns = useCollection('media_runs', 'at', 40)
+  const ttPosts = useCollection('tabletap_posts')
+  const snPosts = useCollection('media_posts')
+  const ttRuns = useCollection('tabletap_runs', 40)
+  const snRuns = useCollection('media_runs', 40)
   const tag = (res, brand) => (res.rows || []).map((r) => ({ ...r, brandKey: brand }))
   return {
     ready: [ttPosts, snPosts].every((r) => r.rows),
@@ -194,7 +206,6 @@ export default function PostsView() {
       {brandErrors.map((b) => (
         <div key={b.key} className="rounded-2xl border border-amber-400/20 bg-amber-400/[0.06] px-4 py-3 text-sm text-amber-200">
           Can’t read {b.label} posts ({errors[b.key]}).
-          {errors[b.key] === 'permission-denied' && <> Deploy the <code>{b.posts}</code> rule: <code>firebase deploy --only firestore:rules</code> in sanero-next.</>}
         </div>
       ))}
 

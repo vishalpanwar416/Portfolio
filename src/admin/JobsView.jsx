@@ -251,7 +251,7 @@ export default function JobsView() {
       {error && (
         <div className="rounded-2xl border border-amber-400/20 bg-amber-400/[0.06] px-4 py-3 text-sm text-amber-200">
           Can’t read saved jobs ({error}).
-          {error === 'permission-denied' && <> Deploy the <code>vp_jobs</code> rule: <code>firebase deploy --only firestore:rules --project sanero-media</code> in sanero-next.</>}
+          {error === 'permission-denied' && <> Deploy the <code>vp_jobs</code> rule: <code>firebase deploy --only firestore:rules --project vishalpanwar-in</code> in vp-monitor.</>}
         </div>
       )}
 

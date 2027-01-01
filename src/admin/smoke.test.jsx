@@ -21,15 +21,15 @@ jest.mock('./firebase', () => ({ auth: { currentUser: { getIdToken: async () => 
 // Pipeline posts (PostsView) arrive through onSnapshot; one sample per brand.
 // Saved openings (JobsView) also arrive through onSnapshot, as vp-monitor's jobs route stores them.
 const JOBS = () => require('./__fixtures__/jobs.json').map((j, i) => ({ id: `fp-${j.sourceId}`, data: () => ({ ...j, ...(i === 3 ? { status: 'applied', appliedOn: '2026-11-14', notes: 'Referral from Riya' } : {}) }) }))
-const POST = (brand) => ({ id: `${brand}-1`, data: () => ({ postId: `${brand}-1`, title: `${brand} sample post`, caption: 'caption', pillar: 'product', state: 'published', createdAt: '2026-11-13T10:00:00.000Z', publishedAt: '2026-11-13T12:00:00.000Z', permalink: 'https://instagram.com/p/x', metrics: { likes: 12, comments: 3, reach: 400 } }) })
+const POST = (brand) => ({ id: `${brand}-1`, postId: `${brand}-1`, title: `${brand} sample post`, caption: 'caption', pillar: 'product', state: 'published', createdAt: '2026-11-13T10:00:00.000Z', publishedAt: '2026-11-13T12:00:00.000Z', permalink: 'https://instagram.com/p/x', metrics: { likes: 12, comments: 3, reach: 400 } })
 // Pipeline run records (LogsView): one full slot-run log and one failed prepare per brand.
 const RUNS = (name) => [
-  { id: `${name}-r1`, data: () => ({ step: 'run', ok: true, postId: `${name}-reel`, summary: `✅ ${name} posted`, log: `brand: ${name}\nPublished! IG media id: 1`, durationS: 12.4, at: '2026-11-20T06:01:00.000Z' }) },
-  { id: `${name}-r2`, data: () => ({ step: 'prepare', ok: false, error: 'all image hosts failed', summary: `Prepare failed: ${name} hosts down`, log: '[imagehost] uguu failed, trying next: fetch failed', at: '2026-11-20T05:00:00.000Z' }) },
+  { id: `${name}-r1`, step: 'run', ok: true, postId: `${name}-reel`, summary: `✅ ${name} posted`, log: `brand: ${name}\nPublished! IG media id: 1`, durationS: 12.4, at: '2026-11-20T06:01:00.000Z' },
+  { id: `${name}-r2`, step: 'prepare', ok: false, error: 'all image hosts failed', summary: `Prepare failed: ${name} hosts down`, log: '[imagehost] uguu failed, trying next: fetch failed', at: '2026-11-20T05:00:00.000Z' },
 ]
 jest.mock('firebase/firestore', () => ({
   collection: (_, name) => ({ name }), doc: () => ({}), query: (c) => c, orderBy: () => ({}), limit: () => ({}),
-  onSnapshot: (ref, ok) => { if (ref?.name?.endsWith('_posts')) ok({ docs: [POST(ref.name)] }); if (ref?.name?.endsWith('_runs')) ok({ docs: RUNS(ref.name) }); if (ref?.name === 'vp_jobs') ok({ docs: JOBS() }); return () => {} },
+  onSnapshot: (ref, ok) => { if (ref?.name === 'vp_jobs') ok({ docs: JOBS() }); return () => {} },
   setDoc: async () => {}, deleteDoc: async () => {},
 }))
 global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({}) }))
@@ -205,15 +205,25 @@ test('portfolio editor explains a Firestore read failure instead of loading fore
   expect(screen.getByText(/can't load or save/)).toBeTruthy()
 })
 
-test('posts tab lists pipeline posts from both brands', () => {
+// The admin API's answer for one pipeline collection.
+const pipelineApi = () => {
+  global.fetch = jest.fn(async (url) => {
+    const name = new URL(url, 'https://x').searchParams.get('name') || ''
+    return { ok: true, json: async () => ({ rows: name.endsWith('_posts') ? [POST(name)] : name.endsWith('_runs') ? RUNS(name) : [], next: null }) }
+  })
+}
+
+test('posts tab lists pipeline posts from both brands', async () => {
+  pipelineApi()
   render(<MarketingView data={data} go={go} tab="posts" />)
-  expect(screen.getByText('tabletap_posts sample post')).toBeTruthy()
-  expect(screen.getByText('media_posts sample post')).toBeTruthy()
+  expect(await screen.findByText('tabletap_posts sample post')).toBeTruthy()
+  expect(await screen.findByText('media_posts sample post')).toBeTruthy()
 })
 
-test('logs tab lists run records from both brands and opens a full log', () => {
+test('logs tab lists run records from both brands and opens a full log', async () => {
+  pipelineApi()
   render(<MarketingView data={data} go={go} tab="logs" />)
-  expect(screen.getByText('✅ tabletap_runs posted')).toBeTruthy()
+  expect(await screen.findByText('✅ tabletap_runs posted')).toBeTruthy()
   expect(screen.getByText('Prepare failed: media_runs hosts down')).toBeTruthy()
   fireEvent.click(screen.getByText('Failures only'))
   expect(screen.queryByText('✅ tabletap_runs posted')).toBeNull()

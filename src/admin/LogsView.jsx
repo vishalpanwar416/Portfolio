@@ -73,8 +73,8 @@ function Row({ r }) {
 }
 
 export default function LogsView() {
-  const tt = useCollection('tabletap_runs', 'at', 150)
-  const sn = useCollection('media_runs', 'at', 150)
+  const tt = useCollection('tabletap_runs', 150)
+  const sn = useCollection('media_runs', 150)
   const [brand, setBrand] = useState('all')
   const [kind, setKind] = useState('all')
   const [failedOnly, setFailedOnly] = useState(false)

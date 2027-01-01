@@ -3,7 +3,7 @@
 // everyone with access (with their Google sign-in details), plus the lock
 // switch, block list and paused workspaces that firestore.rules enforce.
 // Reads and writes go through /api/admin/docs (the
-// docs site's own Firestore collections in sanero-media). Writing the
+// docs site's own Firestore collections in vishalpanwar-in). Writing the
 // documents themselves stays in the docs site's dashboard.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Ban, Copy, ExternalLink, FileText, Globe, HardDrive, Lock, Pause, Play, Plus, RefreshCw, Search, ShieldCheck, ShieldOff, Trash2, Users, X } from 'lucide-react'
@@ -332,11 +332,11 @@ function PeopleTab({ data, act }) {
       {data.users?.error ? (
         <div className="mt-4 rounded-xl border border-white/[0.06] bg-black/30 p-3 text-xs text-zinc-400">
           Sign-in details (name, photo, joined, last sign-in) need one permission: {data.users.error}. Run once:
-          <pre className="mt-1.5 overflow-x-auto rounded-lg bg-black/50 px-2 py-1.5 font-mono text-[11px] text-zinc-300">{`gcloud projects add-iam-policy-binding sanero-media --member serviceAccount:${data.users.account || 'vp-control@sanero-media.iam.gserviceaccount.com'} --role roles/firebaseauth.viewer --condition=None`}</pre>
+          <pre className="mt-1.5 overflow-x-auto rounded-lg bg-black/50 px-2 py-1.5 font-mono text-[11px] text-zinc-300">{`gcloud projects add-iam-policy-binding vishalpanwar-in --member serviceAccount:${data.users.account || 'vp-control@sanero-media.iam.gserviceaccount.com'} --role roles/firebaseauth.viewer --condition=None`}</pre>
         </div>
       ) : data.users?.withoutAccess?.length > 0 && (
         <div className="mt-5 border-t border-white/[0.06] pt-4">
-          <h3 className="mb-1 text-xs font-medium uppercase tracking-wider text-zinc-500">Other accounts on sanero-media · {data.users.withoutAccess.length}</h3>
+          <h3 className="mb-1 text-xs font-medium uppercase tracking-wider text-zinc-500">Other accounts on vishalpanwar-in · {data.users.withoutAccess.length}</h3>
           <p className="mb-2 text-[11px] text-zinc-600">Google accounts that signed in to Sanero or Learn but have no docs access. Blocking here only keeps them out of Docs if someone shares with them later.</p>
           <ul className="divide-y divide-white/[0.05]">
             {data.users.withoutAccess.map((u) => (
