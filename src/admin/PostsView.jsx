@@ -29,26 +29,31 @@ export const ms = (v) => (v?.toMillis ? v.toMillis() : Date.parse(v || '') || 0)
 const when = (p) => ms(p.publishedAt) || ms(p.createdAt)
 const day = (t) => (t ? new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—')
 
-async function fetchRows(name, max) {
-  const rows = []
-  let page = ''
-  do {
-    const r = await api(`/api/admin/pipeline?name=${name}${max ? `&limit=${max}` : ''}${page ? `&page=${encodeURIComponent(page)}` : ''}`)
-    rows.push(...(r.rows || []))
-    page = r.next
-  } while (page)
-  return rows
-}
-
-/** One pipeline collection, newest first: all of it, or the latest `max`. Loaded when the page opens. */
+/**
+ * One pipeline collection, newest first: all of it, or the latest `max`. Loaded
+ * when the page opens, a page at a time: `rows` grows as they arrive and `done`
+ * turns true once nothing more is coming.
+ */
 export function useCollection(name, max) {
-  const [state, setState] = useState({ rows: null, error: null })
+  const [state, setState] = useState({ rows: null, error: null, done: false })
   useEffect(() => {
     let on = true
-    fetchRows(name, max).then(
-      (rows) => on && setState({ rows, error: null }),
-      (e) => on && setState({ rows: [], error: e.message })
-    )
+    const load = async () => {
+      let rows = []
+      let page = ''
+      try {
+        do {
+          const r = await api(`/api/admin/pipeline?name=${name}${max ? `&limit=${max}` : ''}${page ? `&page=${encodeURIComponent(page)}` : ''}`)
+          if (!on) return
+          rows = [...rows, ...(r.rows || [])]
+          page = r.next
+          setState({ rows, error: null, done: !page })
+        } while (page)
+      } catch (e) {
+        if (on) setState({ rows, error: e.message, done: true })
+      }
+    }
+    load()
     return () => { on = false }
   }, [name, max])
   return state
@@ -61,7 +66,8 @@ export function usePipeline() {
   const snRuns = useCollection('media_runs', 40)
   const tag = (res, brand) => (res.rows || []).map((r) => ({ ...r, brandKey: brand }))
   return {
-    ready: [ttPosts, snPosts].every((r) => r.rows),
+    // Every post is in. The calendar matches plans against the full list, so it waits for this.
+    ready: ttPosts.done && snPosts.done,
     errors: { tabletap: ttPosts.error || ttRuns.error, sanero: snPosts.error || snRuns.error },
     posts: [...tag(ttPosts, 'tabletap'), ...tag(snPosts, 'sanero')].sort((a, b) => when(b) - when(a)),
     runs: [...tag(ttRuns, 'tabletap'), ...tag(snRuns, 'sanero')].sort((a, b) => ms(b.at) - ms(a.at)).slice(0, 40),
@@ -196,9 +202,11 @@ export default function PostsView() {
 
   const chip = (active, onClick, label, n) => (
     <button onClick={onClick} className={cx('inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition', active ? 'border-white/25 bg-white/[0.1] text-white' : 'border-white/[0.08] bg-white/[0.03] text-zinc-400 hover:text-zinc-100')}>
-      {label} <span className="tabular-nums text-zinc-500">{n}</span>
+      {label} <span className="tabular-nums text-zinc-500">{ready ? n : n ? `${n}…` : '…'}</span>
     </button>
   )
+  // A total from half the posts would be wrong, so it waits for the rest.
+  const total = (v) => (ready ? v : '…')
   const brandErrors = BRANDS.filter((b) => errors[b.key])
 
   return (
@@ -214,12 +222,18 @@ export default function PostsView() {
         {BRANDS.map((b) => chip(brand === b.key, () => setBrand(b.key), b.label, posts.filter((p) => p.brandKey === b.key).length))}
       </div>
 
+      {!ready && (
+        <div role="status" className="text-sm text-zinc-500">
+          {posts.length ? `Loading older posts… ${posts.length} so far. Totals appear once all are in.` : 'Loading posts…'}
+        </div>
+      )}
+
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <Stat label="Published" value={fmt(published.length)} sub={`${week} in the last 7 days`} />
-        <Stat label="Queued" value={fmt(count((p) => p.state === 'queued'))} sub="waiting to go out" />
-        <Stat label="Avg likes" value={avgLikes === null ? '—' : fmt(avgLikes)} sub={`${withMetrics.length} posts with metrics`} />
-        <Stat label="Total reach" value={fmt(reach)} sub="published posts" />
-        <Stat label="AI spend" value={`$${cost.toFixed(2)}`} sub="generation cost" />
+        <Stat label="Published" value={total(fmt(published.length))} sub={ready ? `${week} in the last 7 days` : 'loading'} />
+        <Stat label="Queued" value={total(fmt(count((p) => p.state === 'queued')))} sub="waiting to go out" />
+        <Stat label="Avg likes" value={total(avgLikes === null ? '—' : fmt(avgLikes))} sub={ready ? `${withMetrics.length} posts with metrics` : 'loading'} />
+        <Stat label="Total reach" value={total(fmt(reach))} sub="published posts" />
+        <Stat label="AI spend" value={total(`$${cost.toFixed(2)}`)} sub="generation cost" />
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -230,8 +244,7 @@ export default function PostsView() {
         </div>
       </div>
 
-      {!ready ? <div className="text-sm text-zinc-500">Loading posts…</div>
-        : list.length === 0 ? <Empty>No posts match.</Empty> : (
+      {list.length === 0 ? (ready && <Empty>No posts match.</Empty>) : (
           <>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6">
               {list.slice(0, shown).map((p) => <PostCard key={`${p.brandKey}-${p.id}`} p={p} onOpen={setOpen} />)}

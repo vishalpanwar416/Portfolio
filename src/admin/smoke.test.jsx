@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import projectsJson from './__fixtures__/projects.json' // test data only; the app reads projects from Firestore
 import OverviewView from './OverviewView'
 import ProjectsView from './ProjectsView'
@@ -218,6 +218,27 @@ test('posts tab lists pipeline posts from both brands', async () => {
   render(<MarketingView data={data} go={go} tab="posts" />)
   expect(await screen.findByText('tabletap_posts sample post')).toBeTruthy()
   expect(await screen.findByText('media_posts sample post')).toBeTruthy()
+})
+
+test('posts tab shows the first posts while older ones load, and totals once all are in', async () => {
+  let release
+  const gate = new Promise((r) => { release = r })
+  global.fetch = jest.fn(async (url) => {
+    const p = new URL(url, 'https://x').searchParams
+    const name = p.get('name') || ''
+    if (!name.endsWith('_posts')) return { ok: true, json: async () => ({ rows: [] }) }
+    if (!p.get('page')) return { ok: true, json: async () => ({ rows: [POST(name)], next: 'two' }) }
+    await gate
+    return { ok: true, json: async () => ({ rows: [{ ...POST(name), id: `${name}-2`, title: `${name} older post` }], next: null }) }
+  })
+  render(<MarketingView data={data} go={go} tab="posts" />)
+  expect(screen.getByRole('status').textContent).toBe('Loading posts…')
+  expect(await screen.findByText('tabletap_posts sample post')).toBeTruthy()
+  expect(await screen.findByText(/2 so far/)).toBeTruthy()
+  expect(screen.queryByText('media_posts older post')).toBeNull()
+  release()
+  expect(await screen.findByText('media_posts older post')).toBeTruthy()
+  await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
 })
 
 test('logs tab lists run records from both brands and opens a full log', async () => {
