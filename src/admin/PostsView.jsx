@@ -4,9 +4,9 @@
 // Media-man mirrors these into sanero-media with the Admin SDK
 // (src/lib/firestore.js there): Sanero into media_posts / media_runs, Table Tap
 // into tabletap_posts / tabletap_runs. That is another Firebase project, so
-// they come through the admin API (/api/admin/pipeline). Read-only. Posters are inlined as a small `thumb` data
+// they come through the admin API (/api/admin/pipeline). Read-only. Posters are kept as a small `thumb` data
 // URI because the URL a post was published from expires.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ExternalLink, Search, X } from 'lucide-react'
 import { api, timeAgo } from './data'
 import { Badge, Empty, Glass, Input, Section, Stat, cx } from './ui'
@@ -74,14 +74,69 @@ export function usePipeline() {
   }
 }
 
+// Pictures, asked for once each and a few at a time: every card that comes into
+// view within the same moment shares one request (the API takes 24 at most).
+const thumbs = new Map() // "collection/id" → promise of a data URI or null
+let waiting = []
+async function fetchThumbs(name, batch) {
+  try {
+    const r = await api(`/api/admin/pipeline?name=${name}&thumbs=${batch.map((w) => encodeURIComponent(w.id)).join(',')}`)
+    batch.forEach((w) => w.done(r.thumbs?.[w.id] || null))
+  } catch {
+    // Not kept, so the next time the card is shown it tries again.
+    batch.forEach((w) => { thumbs.delete(`${name}/${w.id}`); w.done(null) })
+  }
+}
+function getThumb(name, id) {
+  const key = `${name}/${id}`
+  if (!thumbs.has(key)) {
+    thumbs.set(key, new Promise((done) => {
+      if (!waiting.length) {
+        setTimeout(() => {
+          const all = waiting
+          waiting = []
+          for (const c of new Set(all.map((w) => w.name))) {
+            const mine = all.filter((w) => w.name === c)
+            for (let i = 0; i < mine.length; i += 24) fetchThumbs(c, mine.slice(i, i + 24))
+          }
+        }, 60)
+      }
+      waiting.push({ name, id, done })
+    }))
+  }
+  return thumbs.get(key)
+}
+
+/** A post's picture, loaded once `ref` is near the screen (or at once with `now`). undefined while loading, null when there is none. */
+function useThumb(p, now = false) {
+  const ref = useRef(null)
+  const [src, setSrc] = useState(undefined)
+  const name = BRANDS.find((b) => b.key === p.brandKey)?.posts
+  useEffect(() => {
+    let on = true
+    const load = () => getThumb(name, p.id).then((v) => on && setSrc(v))
+    if (now || !ref.current || !window.IntersectionObserver) {
+      load()
+      return () => { on = false }
+    }
+    const io = new IntersectionObserver((seen) => {
+      if (seen.some((e) => e.isIntersecting)) { io.disconnect(); load() }
+    }, { rootMargin: '300px' })
+    io.observe(ref.current)
+    return () => { on = false; io.disconnect() }
+  }, [name, p.id, now])
+  return [ref, src]
+}
+
 const brandLabel = (k) => BRANDS.find((b) => b.key === k)?.label || k
 
 function PostCard({ p, onOpen }) {
+  const [ref, src] = useThumb(p)
   const m = p.metrics || {}
   return (
-    <button onClick={() => onOpen(p)} className="group overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.03] text-left transition hover:border-white/20">
+    <button ref={ref} onClick={() => onOpen(p)} className="group overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.03] text-left transition hover:border-white/20">
       <div className="relative aspect-[4/5] bg-white/[0.04]">
-        {p.thumb && <img src={p.thumb} alt="" loading="lazy" className={cx('h-full w-full object-cover', p.state === 'discarded' && 'opacity-40 grayscale')} />}
+        {src && <img src={src} alt="" className={cx('h-full w-full object-cover', p.state === 'discarded' && 'opacity-40 grayscale')} />}
         <div className="absolute left-2 top-2 flex gap-1"><Badge tone={stateTone(p.state)}>{p.state}</Badge></div>
       </div>
       <div className="space-y-1 p-3">
@@ -102,6 +157,7 @@ function PostCard({ p, onOpen }) {
 }
 
 function PostDetail({ p, onClose }) {
+  const [, src] = useThumb(p, true)
   useEffect(() => {
     const on = (e) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', on)
@@ -131,7 +187,7 @@ function PostDetail({ p, onClose }) {
         <button onClick={onClose} className="absolute right-3 top-3 text-zinc-500 hover:text-white" aria-label="Close"><X size={18} /></button>
         <div className="grid gap-5 md:grid-cols-[minmax(0,18rem)_1fr]">
           <div>
-            {p.thumb ? <img src={p.thumb} alt="" className="w-full rounded-xl border border-white/10" /> : <Empty>No poster.</Empty>}
+            {src ? <img src={src} alt="" className="w-full rounded-xl border border-white/10" /> : <Empty>{src === undefined ? 'Loading poster…' : 'No poster.'}</Empty>}
             {p.permalink && (
               <a href={p.permalink} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-1.5 text-sm text-zinc-300 hover:text-white">
                 <ExternalLink size={14} /> Open on Instagram

@@ -241,6 +241,29 @@ test('posts tab shows the first posts while older ones load, and totals once all
   await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
 })
 
+test('posts tab asks for a picture only when its card comes into view', async () => {
+  const real = global.IntersectionObserver
+  const cards = []
+  global.IntersectionObserver = class { constructor(cb) { this.cb = cb } observe(el) { cards.push({ el, show: () => this.cb([{ isIntersecting: true }]) }) } unobserve() {} disconnect() {} }
+  const asked = []
+  global.fetch = jest.fn(async (url) => {
+    const p = new URL(url, 'https://x').searchParams
+    const name = p.get('name') || ''
+    if (p.get('thumbs')) { if (p.get('thumbs').includes('-pic')) asked.push(`${name}:${p.get('thumbs')}`); return { ok: true, json: async () => ({ thumbs: { [p.get('thumbs')]: 'data:image/webp;base64,AA' } }) } }
+    return { ok: true, json: async () => ({ rows: name.endsWith('_posts') ? [{ ...POST(name), id: `${name}-pic` }] : [], next: null }) }
+  })
+  try {
+    const { container } = render(<MarketingView data={data} go={go} tab="posts" />)
+    await screen.findByText('media_posts sample post')
+    await screen.findByText('tabletap_posts sample post')
+    await new Promise((r) => setTimeout(r, 120))
+    expect(asked).toEqual([])
+    cards.find((c) => c.el.textContent.includes('media_posts sample post')).show()
+    await waitFor(() => expect(container.querySelectorAll('img[src^="data:image/webp"]').length).toBe(1))
+    expect(asked).toEqual(['media_posts:media_posts-pic'])
+  } finally { global.IntersectionObserver = real }
+})
+
 test('logs tab lists run records from both brands and opens a full log', async () => {
   pipelineApi()
   render(<MarketingView data={data} go={go} tab="logs" />)
